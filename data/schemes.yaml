@@ -1,0 +1,141 @@
+# Additional and selective licensing designations.
+#
+# This file is the highest-risk part of the system. Every entry must be taken
+# from the council's own designation notice, with the notice URL recorded, and
+# every entry must carry a start and end date. A designation that has lapsed
+# turns every flag derived from it into a false accusation.
+#
+# Designations normally cover named wards, not postcode districts. The
+# `postcode_outward` list below is a coarse proxy that will misclassify
+# properties near ward boundaries in both directions. Where accuracy matters,
+# replace it with a point-in-polygon test against the ward boundary using the
+# UPRN coordinates from OS Open UPRN (open data) rather than trusting this.
+#
+# Researched 2026-09-07 for the five councils currently in data/ (Stockport,
+# Manchester, Barking and Dagenham, Waltham Forest, Lambeth). Confidence
+# level and source are recorded per entry in `notes`. Designations that exist
+# but could not be safely geocoded with the postcode-proxy mechanism (a real
+# ward list with no reliable postcode mapping would either fabricate
+# precision that doesn't exist, or - via `wards` alone - match nothing at
+# all per Designation.covers()) are listed as comments below rather than as
+# entries, per this file's own rule: a wrong or over-broad geography turns
+# real flags into false accusations, so omission beats a guess.
+#
+# Confirmed NO designation:
+# - Stockport: only mandatory HMO licensing (national threshold, already
+#   handled without a designation entry). No additional or selective
+#   scheme found on stockport.gov.uk or via cross-referenced third-party
+#   trackers. (Stockport is separately proposing an Article 4 direction for
+#   C3->C4 HMO conversions - a planning control, not Part 3 licensing, and
+#   out of scope here.)
+#
+# Known but NOT encoded (geography and/or dates not safely verifiable):
+# - Manchester: one selective designation covering Miles Platting and Newton
+#   Heath ward (two sub-areas: "Droylsden Road area" and "Scotland Street
+#   area"), reportedly 2025-05-24 to 2030-05-23. manchester.gov.uk blocked
+#   automated fetches of the primary notice; only corroborated via search
+#   snippets, so treat as moderate not verified confidence. Manchester's M-
+#   postcode districts don't isolate this single ward pair from the rest of
+#   the city, so there is no safe postcode_outward proxy narrow enough to
+#   use without badly over-including. Verify against manchester.gov.uk's
+#   PDF notice directly (search "Miles Platting Newton Heath public notice
+#   selective licensing site:manchester.gov.uk") before adding.
+# - Waltham Forest additional HMO licensing: council's own page
+#   (walthamforest.gov.uk/.../additional-hmo-licensing) confirms a 3+
+#   occupant threshold and an end date of 2030-05-31, but does not state
+#   the household threshold or the geography (borough-wide vs a subset of
+#   wards), and gives only "April 2025" for the start, not an exact date.
+# - Lambeth selective licensing, 4-ward designation (Knights Hill; Streatham
+#   Common & Vale; Streatham Hill East; Streatham St Leonards): dates
+#   verified directly from the council's own PDF notice (2024-09-02 to
+#   2029-09-01,
+#   https://www.lambeth.gov.uk/sites/default/files/2024-09/Designation%20of%204%20Wards%20Public%20Notice%20Final.pdf)
+#   but these four wards sit within the SW16 postcode area alongside many
+#   other wards not covered by this designation, so SW16 alone would badly
+#   over-include. No entry added until a ward-level proxy exists.
+# - Lambeth selective licensing, 19-ward designation (Brixton and Clapham
+#   area wards, Streatham Hill West & Thornton, Streatham Wells, West
+#   Dulwich, and others): ward list corroborated on lambeth.gov.uk itself,
+#   but exact start/end dates found only on a third-party compliance site,
+#   not a primary council notice - not included until verified.
+
+- council: Barking and Dagenham
+  scheme: additional
+  start: "2025-01-09"
+  end: "2030-01-08"
+  min_occupants: 3
+  min_households: 2
+  postcode_outward: ["RM8", "RM9", "RM10", "IG11"]
+  notes: >
+    Verified end date/threshold corroborated across NRLA, hmokit.co.uk and
+    londonpropertylicensing.co.uk; the council's own PDF
+    (lbbd.gov.uk/sites/default/files/2025-01/Additional Licensing of Houses
+    - FINAL.pdf) did not extract as text so was not read directly - treat as
+    high-confidence secondary-source corroboration, not primary-verified.
+    Applies borough-wide per council pages ("across Barking and Dagenham" /
+    "all HMOs"); postcode_outward here is the borough's own outward codes
+    (confirmed against the addresses in data/HMO List.pdf), not a ward
+    proxy. Researched 2026-09-07.
+
+- council: Barking and Dagenham
+  scheme: selective
+  start: "2025-04-06"
+  end: "2030-04-05"
+  postcode_outward: ["RM8", "RM9", "RM10", "IG11"]
+  wards: [
+    "Alibon", "Barking Riverside", "Beam", "Becontree", "Abbey",
+    "Gascoigne", "Northbury", "Lastbrook", "Rush Green",
+    "Chadwell Heath", "Eastbury", "Goresbrook", "Heath", "Longbridge",
+    "Mayesbrook", "Parsloes", "Thames View", "Valence", "Village", "Whalebone",
+  ]
+  notes: >
+    Dates and ward list read directly from the council's own public notice
+    PDF, a primary source:
+    https://www.lbbd.gov.uk/sites/default/files/2025-01/Public%20Notice%20-%20Selective%20Licensing%20Designation.pdf
+    - high confidence. The notice designates three named areas covering
+    effectively the whole borough (21 named wards, consistent with Barking
+    and Dagenham's known history of borough-wide selective licensing), so
+    the borough's outward postcodes are used as the coverage proxy rather
+    than treating `wards` as functional (it isn't - see Designation.covers
+    docstring). Researched 2026-09-07.
+
+- council: Waltham Forest
+  scheme: selective
+  start: "2025-05-01"
+  end: "2030-04-30"
+  postcode_outward: ["E4", "E10", "E11", "E17"]
+  notes: >
+    End date ("runs until 30 April 2030") and geography confirmed from the
+    council's own page: walthamforest.gov.uk/housing/private-sector-housing/private-rented-property-licensing-prpl/selective-licensing-scheme.
+    Start date is NOT verified to the day - the page only says "In May
+    2025, we launched"; 2025-05-01 is an approximation and could be off by
+    up to ~30 days. Given the scheme has been in force for well over a
+    year as of this research date, that uncertainty has no practical effect
+    on any current triage run. GEOGRAPHY CAVEAT: the scheme excludes three
+    wards (Hatch Lane, Highams Park North, Endlebury), which fall under
+    additional HMO licensing instead - Designation.covers() has no
+    exclusion mechanism, so this postcode-outward proxy will incorrectly
+    flag properties in those three wards as selective-licensed too. Known
+    over-inclusion, not yet fixed. Researched 2026-09-07.
+
+- council: Lambeth
+  scheme: additional
+  start: "2021-12-09"
+  end: "2026-12-08"
+  min_occupants: 3
+  min_households: 2
+  postcode_outward: ["SW2", "SW4", "SW8", "SW9", "SW16", "SE5", "SE11", "SE24", "SE27"]
+  notes: >
+    Read directly from the council's own public notice PDF, a primary
+    source:
+    https://www.lambeth.gov.uk/sites/default/files/2021-09/public-notice-additional-hmo-licensing.pdf
+    - high confidence. Notice states borough-wide coverage ("the whole of
+    the area in its district"); postcode_outward here is Lambeth's own
+    outward codes (confirmed against the addresses in
+    data/HMO Register IRN37500971.pdf), not a ward proxy.
+    EXPIRY WARNING: this designation ends 2026-12-08, which is within
+    months of this file's research date (2026-09-07). Housing Act 2004
+    designations run a maximum of 5 years and typically get renewed, but
+    renewal is not automatic - re-verify this entry against
+    lambeth.gov.uk before trusting any additional-licensing flag generated
+    after that date; do not assume renewal. Researched 2026-09-07.

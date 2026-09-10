@@ -1,0 +1,31 @@
+[project]
+name = "landlord-radar"
+version = "0.1.0"
+description = "Cross-references UK rental adverts against public licensing registers to surface probable regulatory breaches"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "duckdb>=1.5.5",
+    "openpyxl>=3.1.5",
+    "pandas>=3.0.5",
+    "pdfplumber>=0.11.10",
+    "pydantic>=2.13.5",
+    "pyyaml>=6.0.3",
+    "rapidfuzz>=3.14.6",
+    "rich>=15.0.0",
+    "scipy>=1.14",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.7,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
+
+[tool.uv.workspace]
+members = [
+    "openrent_hmo_scraper",
+]

@@ -1,0 +1,272 @@
+"""Which licence, if any, does a given listing require?
+
+This module exists because the threshold is not a constant. Mandatory HMO
+licensing is England-wide, but additional and selective schemes are council
+designations with their own occupancy thresholds, their own geographies (often
+named wards rather than postcodes) and, critically, their own start and end
+dates. A designation that lapsed last year turns every flag derived from it
+into a false positive.
+
+Everything here is deliberately conservative: where the scheme registry does
+not positively establish that a licence was required on the date the listing
+was seen, no requirement is asserted.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+from .normalise import CanonAddress
+from .schema import Listing, SchemeType, Tenure
+
+# Mandatory licensing under the Licensing of Houses in Multiple Occupation
+# (Prescribed Descriptions) (England) Order 2018: 5 or more occupants forming
+# 2 or more households, sharing amenities. No storey threshold since Oct 2018.
+MANDATORY_MIN_OCCUPANTS = 5
+MANDATORY_MIN_HOUSEHOLDS = 2
+
+SELF_CONTAINED_TYPES = {
+    "flat", "apartment", "studio", "purpose built flat", "maisonette",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Designation:
+    """One additional or selective licensing designation."""
+
+    council: str
+    scheme: SchemeType
+    start: dt.date
+    end: dt.date | None
+    min_occupants: int | None = None
+    min_households: int | None = None
+    postcode_outward: tuple[str, ...] = ()
+    wards: tuple[str, ...] = ()
+    notes: str = ""
+
+    def in_force_on(self, when: dt.date) -> bool:
+        if when < self.start:
+            return False
+        return self.end is None or when <= self.end
+
+    def covers(self, addr: CanonAddress, *, ward: str | None = None) -> bool:
+        """Geographic coverage.
+
+        ``postcode_outward``, when given, always takes precedence - it is a
+        coarse proxy for ward-based designations and will both over- and
+        under-include at boundaries (see e.g. schemes.yaml's Waltham Forest
+        entry, which knowingly over-includes three excluded wards), but every
+        entry that carries it was deliberately set up to use it (see e.g.
+        Barking and Dagenham's selective entry, whose own notes say its
+        ``wards`` list is recorded but not functional for exactly this
+        reason) - falling through to ward matching instead would silently
+        change already-verified behaviour.
+
+        Otherwise, ``wards`` is matched against ``ward`` - the caller's own
+        resolution of ``addr``'s postcode to an ONS admin_ward, typically via
+        councils.fetch_postcode_areas (backlog item 3: postcode-to-ward
+        resolution via ONS NSPL, done through postcodes.io rather than a raw
+        NSPL download - see councils.py's module docstring). ``ward=None``
+        (no resolution available this run, e.g. --resolve-councils wasn't
+        passed) means a wards-only designation covers nothing rather than
+        everywhere - the reverse of what an empty postcode_outward means
+        when wards is also empty. Silently matching every address in the
+        country against a single-ward designation is a far worse failure
+        than under-matching one that hasn't been resolved yet.
+
+        A designation with neither ``postcode_outward`` nor ``wards`` set
+        applies with no sub-borough geography at all (a genuinely
+        borough-wide scheme) and covers everywhere.
+        """
+        if self.postcode_outward:
+            return addr.postcode_outward in self.postcode_outward
+        if self.wards:
+            return ward is not None and ward in self.wards
+        return True
+
+
+@dataclass(frozen=True, slots=True)
+class Requirement:
+    scheme: SchemeType
+    required: bool
+    confidence: float
+    reason: str
+    statute: str
+    designation: Designation | None = None
+
+
+def load_designations(path: str | Path) -> list[Designation]:
+    """Load the scheme registry from YAML.
+
+    Keeping this as data rather than code matters because it has to be
+    maintained by hand from council designation notices, and it will be the
+    most frequently wrong part of the system.
+    """
+    raw = yaml.safe_load(Path(path).read_text()) or []
+    out: list[Designation] = []
+    for row in raw:
+        out.append(
+            Designation(
+                council=row["council"],
+                scheme=SchemeType(row["scheme"]),
+                start=dt.date.fromisoformat(row["start"]),
+                end=dt.date.fromisoformat(row["end"]) if row.get("end") else None,
+                min_occupants=row.get("min_occupants"),
+                min_households=row.get("min_households"),
+                postcode_outward=tuple(row.get("postcode_outward", ())),
+                wards=tuple(row.get("wards", ())),
+                notes=row.get("notes", ""),
+            )
+        )
+    return out
+
+
+def infer_households(listing: Listing) -> tuple[int | None, float]:
+    """Estimate household count and how confident we are.
+
+    "Household" is the load-bearing term and adverts almost never state it. A
+    room-only let is by definition multiple households. A whole-property let to
+    a single family is one household however many bedrooms it has, which is why
+    bedroom count alone cannot establish a licensing requirement.
+    """
+    if listing.tenure is Tenure.ROOM_ONLY:
+        return (listing.implied_occupants or 2), 0.92
+    if listing.tenure is Tenure.STUDIO:
+        return 1, 0.90
+
+    text = listing.description.lower()
+    sharer_markers = (
+        "house share", "houseshare", "flat share", "flatshare", "hmo",
+        "sharers", "students", "professional sharers", "per room", "pppw",
+        "per person per week", "bills included", "all bills inc",
+    )
+    family_markers = (
+        "family home", "ideal for a family", "single family", "no sharers",
+        "not suitable for sharers", "family only",
+    )
+    if any(m in text for m in family_markers):
+        return 1, 0.85
+    hits = sum(1 for m in sharer_markers if m in text)
+    if hits >= 2:
+        return (listing.implied_occupants or 2), 0.85
+    if hits == 1:
+        return (listing.implied_occupants or 2), 0.65
+    return None, 0.30
+
+
+def is_self_contained(listing: Listing) -> bool:
+    pt = (listing.property_type or "").lower()
+    if listing.tenure is Tenure.STUDIO:
+        return True
+    return any(t in pt for t in SELF_CONTAINED_TYPES)
+
+
+def required_licences(
+    listing: Listing,
+    designations: list[Designation],
+    *,
+    council: str | None = None,
+    ward: str | None = None,
+) -> list[Requirement]:
+    """All licence types this listing plausibly required on the date seen.
+
+    ``ward`` is the listing's resolved ONS admin_ward (see councils.py and
+    Designation.covers), only used by ward-only designations - most callers
+    pass ``council=None, ward=None`` (geography-only matching; see
+    triage_listing's own docstring on why council filtering is off by
+    default) and it is simply ignored by every postcode_outward-based or
+    borough-wide designation.
+    """
+    out: list[Requirement] = []
+    occupants = listing.implied_occupants
+    households, hh_conf = infer_households(listing)
+
+    # --- Selective licensing: applies to the let regardless of sharing -----
+    for d in designations:
+        if d.scheme is not SchemeType.SELECTIVE:
+            continue
+        if council and d.council != council:
+            continue
+        if not d.in_force_on(listing.seen) or not d.covers(listing.address, ward=ward):
+            continue
+        out.append(
+            Requirement(
+                scheme=SchemeType.SELECTIVE,
+                required=True,
+                confidence=0.85 if listing.address.postcode_inward else 0.60,
+                reason=(
+                    f"{d.council} selective licensing designation in force on "
+                    f"{listing.seen.isoformat()}; applies to all private lets "
+                    "in the designated area irrespective of occupancy."
+                ),
+                statute="Housing Act 2004 Part 3",
+                designation=d,
+            )
+        )
+
+    if is_self_contained(listing):
+        # A self-contained unit is not an HMO unless the building is a s.257
+        # conversion, which cannot be established from an advert.
+        return out
+
+    if occupants is None:
+        return out
+
+    # --- Mandatory HMO licensing -------------------------------------------
+    if occupants >= MANDATORY_MIN_OCCUPANTS and (households or 0) >= MANDATORY_MIN_HOUSEHOLDS:
+        out.append(
+            Requirement(
+                scheme=SchemeType.MANDATORY,
+                required=True,
+                confidence=round(min(0.95, hh_conf), 3),
+                reason=(
+                    f"Advertised for {occupants} occupants in an apparent "
+                    f"{households}-household share, meeting the England-wide "
+                    "mandatory threshold of 5+ occupants in 2+ households."
+                ),
+                statute=(
+                    "Housing Act 2004 s.61; Licensing of HMOs (Prescribed "
+                    "Descriptions) (England) Order 2018"
+                ),
+            )
+        )
+
+    # --- Additional licensing ----------------------------------------------
+    for d in designations:
+        if d.scheme is not SchemeType.ADDITIONAL:
+            continue
+        if council and d.council != council:
+            continue
+        if not d.in_force_on(listing.seen) or not d.covers(listing.address, ward=ward):
+            continue
+        min_occ = d.min_occupants or 3
+        min_hh = d.min_households or 2
+        if occupants >= min_occ and (households or 0) >= min_hh:
+            # Geography-match confidence: postcode_outward and a resolved
+            # ward match are both a real, verified designation-area hit
+            # (equally trusted here, though outward is a coarser proxy on
+            # boundary cases - see covers' own docstring); a borough-wide
+            # designation with neither field set is the same trust level it
+            # always was. The ward branch was unreachable before councils.py
+            # existed - covers() could never return True for a wards-only
+            # designation - so this is the first time it fires in practice.
+            geo_confidence = 0.9 if (d.postcode_outward or d.wards) else 0.75
+            out.append(
+                Requirement(
+                    scheme=SchemeType.ADDITIONAL,
+                    required=True,
+                    confidence=round(min(0.88, hh_conf) * geo_confidence, 3),
+                    reason=(
+                        f"{d.council} additional licensing designation "
+                        f"({min_occ}+ occupants, {min_hh}+ households) in force "
+                        f"on {listing.seen.isoformat()}."
+                    ),
+                    statute="Housing Act 2004 s.56",
+                    designation=d,
+                )
+            )
+    return out

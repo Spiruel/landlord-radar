@@ -1,0 +1,390 @@
+"""UK address normalisation.
+
+The whole system rests on this module. Register entries, listings and EPC rows
+all arrive as free text written by different people to different conventions,
+and everything downstream is only as good as the canonical form produced here.
+
+Design notes
+------------
+* We deliberately do *not* try to resolve to a single "true" address. We produce
+  a structured canonical form and let :mod:`landlord_radar.linkage` reason
+  probabilistically about which register entries a listing could refer to.
+* Multi-unit register entries ("Flats 1-6, 23 Example Road") are expanded to
+  their constituent units by :func:`expand_unit_ranges`, because a licence for
+  the building is not a licence for each flat and the count matters.
+* Sub-building information is kept separate from the primary number. A listing
+  for "Flat 3, 23 Example Road" and a licence for "23 Example Road" are a
+  *partial* match, not a full one, and that distinction carries most of the
+  discriminating power in flat-heavy stock.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+# ---------------------------------------------------------------------------
+# Postcodes
+# ---------------------------------------------------------------------------
+
+# Deliberately permissive: we want to recover postcodes from dirty text, and
+# validate separately. Handles missing space, lowercase, and O/0 confusion.
+_POSTCODE_RE = re.compile(
+    r"\b(?P<outward>[A-Z]{1,2}[0-9][A-Z0-9]?)\s*(?P<inward>[0-9][A-Z]{2})\b",
+    re.IGNORECASE,
+)
+
+# Outward code on its own, as OpenRent and Rightmove often publish ("LS6").
+_OUTWARD_ONLY_RE = re.compile(r"\b(?P<outward>[A-Z]{1,2}[0-9][A-Z0-9]?)\b", re.IGNORECASE)
+
+
+def parse_postcode(text: str) -> tuple[str | None, str | None]:
+    """Return ``(outward, inward)``, either of which may be ``None``.
+
+    A full postcode is worth roughly 15 bits of information in a UK context, so
+    recovering even the outward code from a vague listing is high value.
+    """
+    if not text:
+        return None, None
+    m = _POSTCODE_RE.search(text)
+    if m:
+        return m.group("outward").upper(), m.group("inward").upper()
+    # No full postcode. Look for a bare outward code, but only if it appears as
+    # its own token surrounded by non-street context, to avoid matching house
+    # numbers or flat identifiers.
+    for m in _OUTWARD_ONLY_RE.finditer(text.upper()):
+        token = m.group("outward")
+        if any(ch.isdigit() for ch in token) and any(ch.isalpha() for ch in token):
+            return token, None
+    return None, None
+
+
+# ---------------------------------------------------------------------------
+# Street type canonicalisation
+# ---------------------------------------------------------------------------
+
+_STREET_TYPES = {
+    "road": "rd", "rd": "rd",
+    "street": "st", "st": "st", "str": "st",
+    "avenue": "ave", "ave": "ave", "av": "ave",
+    "lane": "ln", "ln": "ln",
+    "drive": "dr", "dr": "dr",
+    "close": "cl", "cl": "cl",
+    "grove": "gv", "gv": "gv",
+    "terrace": "ter", "terr": "ter", "ter": "ter",
+    "place": "pl", "pl": "pl",
+    "court": "ct", "ct": "ct",
+    "crescent": "cres", "cres": "cres",
+    "gardens": "gdns", "gdn": "gdns", "gdns": "gdns", "garden": "gdns",
+    "square": "sq", "sq": "sq",
+    "walk": "wlk", "wlk": "wlk",
+    "way": "way",
+    "hill": "hill",
+    "park": "pk", "pk": "pk",
+    "mount": "mt", "mt": "mt",
+    "view": "vw", "vw": "vw",
+    "rise": "rise",
+    "mews": "mews",
+    "parade": "pde", "pde": "pde",
+    "buildings": "bldgs", "bldgs": "bldgs",
+    "north": "n", "south": "s", "east": "e", "west": "w",
+}
+
+_NOISE_TOKENS = {
+    "the", "of", "uk", "england", "wales",
+    # Locality words that appear inconsistently and add no discriminating power
+    # once postcode is known.
+    "city", "centre", "center",
+}
+
+_SUB_BUILDING_WORDS = {
+    "flat", "flats", "apartment", "apartments", "apt", "unit", "units",
+    "room", "rooms", "bedsit", "studio", "annexe", "annex", "maisonette",
+}
+
+_FLOOR_WORDS = {
+    "basement": "bsmt", "lower": "lower", "ground": "gf", "first": "1f",
+    "second": "2f", "third": "3f", "fourth": "4f", "top": "top", "attic": "attic",
+    "gff": "gf", "fff": "1f",
+}
+
+_PUNCT_RE = re.compile(r"[^\w\s/&-]")
+_WS_RE = re.compile(r"\s+")
+
+
+def _tokens(text: str) -> list[str]:
+    text = text.lower().replace("'", "")
+    text = _PUNCT_RE.sub(" ", text)
+    return [t for t in _WS_RE.sub(" ", text).strip().split(" ") if t]
+
+
+# ---------------------------------------------------------------------------
+# Primary number and suffix
+# ---------------------------------------------------------------------------
+
+_NUMBER_SUFFIX_RE = re.compile(r"^(?P<num>\d{1,5})(?P<suffix>[a-z]?)$")
+_RANGE_RE = re.compile(r"^(?P<lo>\d{1,5})\s*(?:-|to|/)\s*(?P<hi>\d{1,5})$")
+
+
+@dataclass(frozen=True, slots=True)
+class CanonAddress:
+    """Canonical, comparable form of a UK address.
+
+    ``street_key`` is the normalised street name with the type abbreviated, so
+    "Example Road" and "Example Rd" collapse to ``"example rd"``.
+    ``primary_number`` is the building number on the street; ``sub_building`` is
+    the flat/room/floor identifier within it.
+    """
+
+    street_key: str | None
+    primary_number: int | None
+    number_suffix: str | None
+    sub_building: str | None
+    postcode_outward: str | None
+    postcode_inward: str | None
+    building_name: str | None = None
+    raw: str = ""
+    # Set when the source described a range of units, e.g. "Flats 1-6".
+    unit_count_hint: int | None = None
+
+    @property
+    def postcode(self) -> str | None:
+        if self.postcode_outward and self.postcode_inward:
+            return f"{self.postcode_outward} {self.postcode_inward}"
+        return self.postcode_outward
+
+    @property
+    def number_key(self) -> str | None:
+        if self.primary_number is None:
+            return None
+        return f"{self.primary_number}{self.number_suffix or ''}"
+
+    @property
+    def is_street_only(self) -> bool:
+        """True when we know the street but not which building on it.
+
+        This is the normal case for OpenRent and much of Rightmove, and it is
+        the reason the pipeline is probabilistic rather than a simple join.
+        """
+        return self.street_key is not None and self.primary_number is None
+
+    def blocking_keys(self) -> list[str]:
+        """Cheap keys for candidate generation. Recall matters more than
+        precision here; scoring does the discriminating."""
+        keys: list[str] = []
+        if self.postcode_inward and self.postcode_outward:
+            keys.append(f"pc:{self.postcode_outward}{self.postcode_inward}")
+        if self.postcode_outward and self.street_key:
+            keys.append(f"ow_st:{self.postcode_outward}|{self.street_key}")
+        if self.street_key:
+            keys.append(f"st:{self.street_key}")
+            first = self.street_key.split(" ")[0]
+            if len(first) > 3:
+                keys.append(f"stp:{first}")
+        return keys
+
+
+def _parse_sub_building(tokens: list[str]) -> tuple[str | None, list[str], int | None]:
+    """Extract a sub-building identifier from the leading tokens.
+
+    Returns ``(sub_building, remaining_tokens, unit_count_hint)``.
+    """
+    if not tokens:
+        return None, tokens, None
+
+    # Floor descriptions: "ground floor flat", "basement flat".
+    if tokens[0] in _FLOOR_WORDS:
+        floor = _FLOOR_WORDS[tokens[0]]
+        rest = tokens[1:]
+        while rest and rest[0] in {"floor", "flat", "fl"}:
+            rest = rest[1:]
+        return floor, rest, None
+
+    if tokens[0] in _SUB_BUILDING_WORDS:
+        rest = tokens[1:]
+        if not rest:
+            return tokens[0], rest, None
+        # "flats 1-6" / "rooms 1 to 5"
+        joined = " ".join(rest[:3])
+        rng = _RANGE_RE.match(rest[0]) or _RANGE_RE.match(joined.split(",")[0].strip())
+        if rng is None and len(rest) >= 3:
+            rng = _RANGE_RE.match(f"{rest[0]}-{rest[2]}") if rest[1] in {"-", "to"} else None
+        if rng:
+            lo, hi = int(rng.group("lo")), int(rng.group("hi"))
+            consumed = 1 if _RANGE_RE.match(rest[0]) else 3
+            if hi >= lo:
+                return f"{tokens[0]} {lo}-{hi}", rest[consumed:], hi - lo + 1
+        m = _NUMBER_SUFFIX_RE.match(rest[0])
+        if m:
+            return f"{tokens[0]} {rest[0]}", rest[1:], None
+        return tokens[0], rest, None
+
+    # Bare "3A, 23 Example Road" style where the first token is a flat letter.
+    return None, tokens, None
+
+
+def normalise_address(raw: str, *, postcode_hint: str | None = None) -> CanonAddress:
+    """Parse a free-text UK address into :class:`CanonAddress`.
+
+    ``postcode_hint`` lets callers supply a postcode held in a separate column,
+    which is common in council register exports.
+    """
+    raw = (raw or "").strip()
+    outward, inward = parse_postcode(raw)
+    if postcode_hint and not inward:
+        h_out, h_in = parse_postcode(postcode_hint)
+        outward, inward = h_out or outward, h_in or inward
+
+    # Strip the postcode from the working text so it cannot be mistaken for a
+    # building number.
+    work = _POSTCODE_RE.sub(" ", raw)
+
+    # Split on commas: the first non-empty segment usually holds sub-building
+    # and/or number, the next holds the street.
+    segments = [s.strip() for s in work.split(",") if s.strip()]
+    if not segments:
+        return CanonAddress(None, None, None, None, outward, inward, raw=raw)
+
+    tokens = _tokens(segments[0])
+    sub_building, tokens, unit_hint = _parse_sub_building(tokens)
+
+    # If the first segment is exhausted by the sub-building, move to the next.
+    seg_idx = 0
+    while not tokens and seg_idx + 1 < len(segments):
+        seg_idx += 1
+        tokens = _tokens(segments[seg_idx])
+        if sub_building is None:
+            sub_building, tokens, unit_hint = _parse_sub_building(tokens)
+
+    primary_number: int | None = None
+    number_suffix: str | None = None
+    building_name: str | None = None
+
+    if tokens:
+        # A leading range on the street itself: "23-25 Example Road" is one
+        # building holding of two plots; keep the low number and record the hint.
+        rng = _RANGE_RE.match(tokens[0])
+        if rng is None and len(tokens) >= 3 and tokens[1] == "-":
+            rng = _RANGE_RE.match(f"{tokens[0]}-{tokens[2]}")
+            if rng:
+                tokens = [f"{tokens[0]}-{tokens[2]}"] + tokens[3:]
+        if rng:
+            primary_number = int(rng.group("lo"))
+            hi = int(rng.group("hi"))
+            if unit_hint is None and hi >= primary_number:
+                unit_hint = hi - primary_number + 1
+            tokens = tokens[1:]
+        else:
+            m = _NUMBER_SUFFIX_RE.match(tokens[0])
+            if m:
+                primary_number = int(m.group("num"))
+                number_suffix = m.group("suffix") or None
+                tokens = tokens[1:]
+
+    # Whatever remains, plus any later segments before the locality, is street.
+    street_tokens = list(tokens)
+    if not street_tokens and seg_idx + 1 < len(segments):
+        street_tokens = _tokens(segments[seg_idx + 1])
+        m = _NUMBER_SUFFIX_RE.match(street_tokens[0]) if street_tokens else None
+        if m:
+            primary_number = primary_number or int(m.group("num"))
+            number_suffix = number_suffix or (m.group("suffix") or None)
+            street_tokens = street_tokens[1:]
+
+    street_tokens = [t for t in street_tokens if t not in _NOISE_TOKENS]
+    canon_tokens = [_STREET_TYPES.get(t, t) for t in street_tokens]
+
+    # If nothing numeric was found and the leading tokens look like a name
+    # ("Rosebank House"), record it as a building name.
+    if primary_number is None and canon_tokens and len(canon_tokens) > 2:
+        if canon_tokens[-1] in {"house", "hall", "lodge", "villas", "manor"}:
+            building_name = " ".join(canon_tokens)
+
+    street_key = " ".join(canon_tokens) if canon_tokens else None
+    if street_key in {"", "flat", "room"}:
+        street_key = None
+
+    return CanonAddress(
+        street_key=street_key,
+        primary_number=primary_number,
+        number_suffix=number_suffix,
+        sub_building=sub_building,
+        postcode_outward=outward,
+        postcode_inward=inward,
+        building_name=building_name,
+        raw=raw,
+        unit_count_hint=unit_hint,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Unit range expansion
+# ---------------------------------------------------------------------------
+
+_EXPAND_RE = re.compile(r"^(?P<word>[a-z]+)\s+(?P<lo>\d+)-(?P<hi>\d+)$")
+
+
+def expand_unit_ranges(addr: CanonAddress, *, max_units: int = 40) -> list[CanonAddress]:
+    """Expand ``Flats 1-6, 23 Example Road`` into six single-unit addresses.
+
+    Register exports use ranges heavily. Expanding them means a listing for
+    "Flat 4" can match exactly rather than fuzzily, and it also gives an honest
+    denominator when counting licensed units in a building.
+    """
+    if not addr.sub_building:
+        return [addr]
+    m = _EXPAND_RE.match(addr.sub_building)
+    if not m:
+        return [addr]
+    lo, hi = int(m.group("lo")), int(m.group("hi"))
+    if hi < lo or (hi - lo + 1) > max_units:
+        return [addr]
+    word = m.group("word").rstrip("s")
+    out: list[CanonAddress] = []
+    for n in range(lo, hi + 1):
+        out.append(
+            CanonAddress(
+                street_key=addr.street_key,
+                primary_number=addr.primary_number,
+                number_suffix=addr.number_suffix,
+                sub_building=f"{word} {n}",
+                postcode_outward=addr.postcode_outward,
+                postcode_inward=addr.postcode_inward,
+                building_name=addr.building_name,
+                raw=addr.raw,
+                unit_count_hint=None,
+            )
+        )
+    return out
+
+
+@dataclass(slots=True)
+class NormalisationStats:
+    """Kept so ingest quality is measurable rather than assumed."""
+
+    total: int = 0
+    no_street: int = 0
+    no_number: int = 0
+    no_postcode: int = 0
+    expanded_units: int = 0
+    problems: list[str] = field(default_factory=list)
+
+    def observe(self, addr: CanonAddress) -> None:
+        self.total += 1
+        if addr.street_key is None:
+            self.no_street += 1
+            self.problems.append(addr.raw)
+        if addr.primary_number is None:
+            self.no_number += 1
+        if addr.postcode_outward is None:
+            self.no_postcode += 1
+
+    def summary(self) -> dict[str, float | int]:
+        t = max(self.total, 1)
+        return {
+            "total": self.total,
+            "street_parse_rate": round(1 - self.no_street / t, 4),
+            "number_parse_rate": round(1 - self.no_number / t, 4),
+            "postcode_rate": round(1 - self.no_postcode / t, 4),
+            "expanded_units": self.expanded_units,
+        }

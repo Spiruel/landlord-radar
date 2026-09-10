@@ -1,0 +1,256 @@
+"""Breaches detectable from the advert alone, with no address matching.
+
+This is the cheapest tier in the system and should be built first. It needs no
+register join, so it has no identification uncertainty: ``p_identity`` is 1.0
+because the advert itself is the evidence and the advertiser is named on it.
+It is also the tier where a rules engine beats a language model outright, on
+cost, latency, determinism and auditability. An LLM is reserved for the
+residue: adverts whose wording is ambiguous enough that the rules abstain.
+
+Statutory basis for each rule is recorded on the flag, because a flag without a
+citation is not actionable by a reviewer.
+"""
+
+from __future__ import annotations
+
+import re
+
+from .schema import Flag, FlagKind, Listing, Severity
+
+# ---------------------------------------------------------------------------
+# Tenant Fees Act 2019: prohibited payments
+# ---------------------------------------------------------------------------
+
+# Permitted payments are exhaustively listed in Sch 1. Anything else charged in
+# connection with a tenancy is prohibited. These patterns target the charges
+# that persisted in adverts after commencement.
+_PROHIBITED_FEE_PATTERNS: list[tuple[str, str]] = [
+    (r"\badmin(?:istration)?\s+(?:fee|charge)\b", "administration fee"),
+    (r"\breferenc(?:ing|e)\s+(?:fee|charge|cost)\b", "referencing fee"),
+    (r"\bcredit\s+check\s+(?:fee|charge|cost)\b", "credit check fee"),
+    (r"\bte(?:nancy|nnancy)\s+set[\s-]?up\s+(?:fee|charge)\b", "tenancy set-up fee"),
+    (r"\binventory\s+(?:fee|charge)\b", "inventory fee"),
+    (r"\bcheck[\s-]?out\s+(?:fee|charge)\b", "check-out fee"),
+    (r"\brenewal\s+(?:fee|charge)\b", "renewal fee"),
+    (r"\bguarantor\s+(?:fee|charge)\b", "guarantor fee"),
+    (r"\bright\s+to\s+rent\s+(?:check\s+)?(?:fee|charge)\b", "right to rent check fee"),
+    (r"\bprofessional\s+clean(?:ing)?\s+(?:fee|charge)\s+(?:of|at)?\s*£", "mandatory cleaning fee"),
+]
+
+# Wording that looks like a fee but is a permitted payment, so must not fire.
+_FEE_EXCLUSIONS = [
+    r"\bno\s+admin(?:istration)?\s+fees?\b",
+    r"\bzero\s+admin\s+fees?\b",
+    r"\bno\s+tenant\s+fees?\b",
+    r"\bfee[\s-]?free\b",
+    r"\bno\s+referencing\s+fees?\b",
+    r"\bwe\s+do\s+not\s+charge\b",
+]
+
+# ---------------------------------------------------------------------------
+# Benefit and source-of-income exclusions
+# ---------------------------------------------------------------------------
+
+# Blanket "No DSS" advertising was found to be unlawful indirect discrimination
+# on grounds of sex and disability in county court rulings in 2020 (notably the
+# York and Birmingham cases brought with Shelter's support). These are not
+# binding precedent at appellate level, so the flag is framed as a likely
+# unlawful term rather than a settled breach.
+_DSS_PATTERNS: list[tuple[str, str]] = [
+    (r"\bno\s+d\.?s\.?s\.?\b", "no DSS"),
+    (r"\bno\s+housing\s+benefit\b", "no housing benefit"),
+    (r"\bno\s+universal\s+credit\b", "no Universal Credit"),
+    (r"\bno\s+benefits?\b(?!\s+(?:package|to))", "no benefits"),
+    (r"\bnot\s+suitable\s+for\s+(?:those\s+on\s+)?benefits?\b", "not suitable for benefits"),
+    (r"\bworking\s+(?:tenants|applicants)\s+only\b", "working tenants only"),
+    (r"\bemployed\s+(?:tenants|applicants)\s+only\b", "employed only"),
+]
+
+# Weaker signal: widely used, arguably lawful, and included only as INFO so it
+# never drives an accusation on its own.
+_SOFT_EXCLUSION_PATTERNS = [
+    (r"\bprofessionals?\s+only\b", "professionals only"),
+    (r"\bno\s+students?\b", "no students"),
+]
+
+
+def _matches(text: str, patterns: list[tuple[str, str]]) -> list[str]:
+    return [label for pat, label in patterns if re.search(pat, text, re.IGNORECASE)]
+
+
+def check_prohibited_fees(listing: Listing) -> list[Flag]:
+    text = listing.description
+    if any(re.search(p, text, re.IGNORECASE) for p in _FEE_EXCLUSIONS):
+        return []
+    hits = _matches(text, _PROHIBITED_FEE_PATTERNS)
+    if not hits:
+        return []
+    return [
+        Flag(
+            listing_id=listing.listing_id,
+            kind=FlagKind.PROHIBITED_FEE,
+            p_identity=1.0,
+            p_breach=0.80,
+            severity=Severity.STRONG if len(hits) > 1 else Severity.REVIEW,
+            evidence=[f"Advert references: {', '.join(hits)}"],
+            statute="Tenant Fees Act 2019 s.1 and Sch 1",
+        )
+    ]
+
+
+def check_deposit_cap(listing: Listing) -> list[Flag]:
+    """Deposit cap: five weeks' rent, or six where annual rent is £50,000+.
+
+    Pure arithmetic on two numbers the advert usually publishes, so this is
+    close to free and has almost no false-positive mode beyond adverts that
+    quote a deposit for a different tenancy length.
+    """
+    if not listing.deposit or not listing.rent_pcm:
+        return []
+    annual = listing.rent_pcm * 12
+    weekly = annual / 52
+    cap_weeks = 6 if annual >= 50_000 else 5
+    cap = weekly * cap_weeks
+    if listing.deposit <= cap * 1.02:  # 2% tolerance for rounding in adverts
+        return []
+    weeks = listing.deposit / weekly
+    return [
+        Flag(
+            listing_id=listing.listing_id,
+            kind=FlagKind.EXCESSIVE_DEPOSIT,
+            p_identity=1.0,
+            p_breach=0.90,
+            severity=Severity.STRONG,
+            evidence=[
+                f"Deposit £{listing.deposit:,.0f} against rent £{listing.rent_pcm:,.0f} pcm "
+                f"= {weeks:.1f} weeks, cap {cap_weeks} weeks (£{cap:,.0f})."
+            ],
+            statute="Tenant Fees Act 2019 Sch 1 para 2",
+        )
+    ]
+
+
+_HOLDING_RE = re.compile(
+    r"holding\s+(?:deposit|fee)\s*(?:of|:)?\s*£\s?([\d,]+(?:\.\d{2})?)", re.IGNORECASE
+)
+
+
+def check_holding_deposit(listing: Listing) -> list[Flag]:
+    """Holding deposit is capped at one week's rent."""
+    if not listing.rent_pcm:
+        return []
+    m = _HOLDING_RE.search(listing.description)
+    if not m:
+        return []
+    amount = float(m.group(1).replace(",", ""))
+    weekly = listing.rent_pcm * 12 / 52
+    if amount <= weekly * 1.02:
+        return []
+    return [
+        Flag(
+            listing_id=listing.listing_id,
+            kind=FlagKind.EXCESSIVE_HOLDING_DEPOSIT,
+            p_identity=1.0,
+            p_breach=0.88,
+            severity=Severity.STRONG,
+            evidence=[
+                f"Holding deposit £{amount:,.0f} exceeds one week's rent "
+                f"(£{weekly:,.0f})."
+            ],
+            statute="Tenant Fees Act 2019 Sch 1 para 3",
+        )
+    ]
+
+
+def check_discriminatory_terms(listing: Listing) -> list[Flag]:
+    hits = _matches(listing.description, _DSS_PATTERNS)
+    soft = _matches(listing.description, _SOFT_EXCLUSION_PATTERNS)
+    flags: list[Flag] = []
+    if hits:
+        flags.append(
+            Flag(
+                listing_id=listing.listing_id,
+                kind=FlagKind.DISCRIMINATORY_TERMS,
+                p_identity=1.0,
+                p_breach=0.75,
+                severity=Severity.REVIEW,
+                evidence=[
+                    f"Blanket income-source exclusion: {', '.join(hits)}",
+                    "County court rulings in 2020 held blanket 'No DSS' policies "
+                    "to be indirect discrimination; not appellate authority.",
+                ],
+                statute="Equality Act 2010 s.19",
+            )
+        )
+    elif soft:
+        flags.append(
+            Flag(
+                listing_id=listing.listing_id,
+                kind=FlagKind.DISCRIMINATORY_TERMS,
+                p_identity=1.0,
+                p_breach=0.20,
+                severity=Severity.INFO,
+                evidence=[f"Soft exclusion wording only: {', '.join(soft)}"],
+                statute="Equality Act 2010 s.19 (arguable)",
+            )
+        )
+    return flags
+
+
+# ---------------------------------------------------------------------------
+# Minimum Energy Efficiency Standard
+# ---------------------------------------------------------------------------
+
+# The MEES floor for domestic private rented property in England and Wales has
+# been EPC band E for all existing tenancies since 1 April 2020. The Warm Homes
+# Plan of 21 January 2026 confirmed a rise to band C by 1 October 2030, to be
+# measured against new metrics under a replacement EPC regime. Until that
+# legislation is in force, only F and G lets are breaches, and the flag must
+# not be written against the future standard.
+MEES_FLOOR_BANDS = {"F", "G"}
+
+
+def check_mees(listing: Listing, *, exempt_uprns: set[str] | None = None,
+               uprn: str | None = None) -> list[Flag]:
+    band = (listing.epc_band or "").strip().upper()[:1]
+    if band not in MEES_FLOOR_BANDS:
+        return []
+    if exempt_uprns and uprn and uprn in exempt_uprns:
+        return []
+    return [
+        Flag(
+            listing_id=listing.listing_id,
+            kind=FlagKind.MEES_BREACH,
+            p_identity=1.0,
+            p_breach=0.85 if exempt_uprns is not None else 0.65,
+            severity=Severity.STRONG,
+            evidence=[
+                f"Advertised EPC band {band}; MEES floor is band E for domestic "
+                "private lets.",
+                "Exemptions register checked."
+                if exempt_uprns is not None
+                else "Exemptions register NOT checked - a valid registered "
+                     "exemption would defeat this flag.",
+            ],
+            statute=(
+                "Energy Efficiency (Private Rented Property) (England and "
+                "Wales) Regulations 2015 reg 23"
+            ),
+        )
+    ]
+
+
+ALL_TEXT_RULES = (
+    check_prohibited_fees,
+    check_deposit_cap,
+    check_holding_deposit,
+    check_discriminatory_terms,
+)
+
+
+def run_text_rules(listing: Listing) -> list[Flag]:
+    flags: list[Flag] = []
+    for rule in ALL_TEXT_RULES:
+        flags.extend(rule(listing))
+    flags.extend(check_mees(listing))
+    return flags
