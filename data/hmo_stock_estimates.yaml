@@ -1,0 +1,71 @@
+# Estimated licensable HMO stock per council, for store.plausibility_report
+# (CLAUDE.md backlog item 8: "aggregate plausibility checks: licensed HMO
+# count against estimated HMO stock per council will reveal a precision
+# problem without adjudicating anything").
+#
+# Same rule as schemes.yaml (this project's other externally-researched
+# data file): every non-null estimate must be traceable to a real source
+# named in `source`, with `as_of` recording how current it is. A council
+# with `estimated_licensable_hmo_stock: null` has NOT been researched yet -
+# plausibility_report reports it as "no estimate available", not zero and
+# not skipped - omission beats a fabricated number here exactly as it does
+# for a designation's geography in schemes.yaml.
+#
+# Likely real sources, not yet checked against for any entry below: the
+# council's own licensing-scheme consultation impact assessment or annual
+# report (many state an estimated eligible-property count when a scheme is
+# proposed), or MHCLG/DLUHC live tables on HMO licensing where published.
+# A council's OWN estimate at the time it introduced or reviewed a scheme
+# is preferable to a modelled/derived figure, since it is judged against
+# the exact same criteria (mandatory + any local designation) the register
+# itself is meant to reflect.
+
+estimates:
+  - council: "Stockport"
+    estimated_licensable_hmo_stock: null
+    source: null
+    as_of: null
+    notes: >
+      Not yet researched. Stockport has only mandatory HMO licensing (no
+      additional/selective designation - see schemes.yaml) - a plausible
+      source would be Stockport's own annual licensing report or its
+      proposed Article 4 direction consultation (which discusses HMO
+      numbers, though for a planning-control purpose, not licensing).
+
+  - council: "Manchester"
+    estimated_licensable_hmo_stock: null
+    source: null
+    as_of: null
+    notes: >
+      Not yet researched. Manchester's Miles Platting/Newton Heath
+      selective designation (see schemes.yaml's "Known but NOT encoded"
+      comment) is a plausible source for a scheme-specific estimate, on
+      top of a citywide mandatory-HMO figure.
+
+  - council: "Barking and Dagenham"
+    estimated_licensable_hmo_stock: null
+    source: null
+    as_of: null
+    notes: >
+      Not yet researched. Both the additional and selective designations
+      in schemes.yaml are borough-wide, so a single borough-wide figure
+      would cover the whole register here, not just a sub-area.
+
+  - council: "Waltham Forest"
+    estimated_licensable_hmo_stock: null
+    source: null
+    as_of: null
+    notes: >
+      Not yet researched. schemes.yaml's own selective-licensing entry
+      already documents a geography caveat (three excluded wards under
+      additional licensing instead) - any stock estimate found should note
+      whether it is scheme-specific or borough-wide for the same reason.
+
+  - council: "Lambeth"
+    estimated_licensable_hmo_stock: null
+    source: null
+    as_of: null
+    notes: >
+      Not yet researched. Lambeth's additional-licensing designation
+      notice (schemes.yaml) is a plausible primary source for a scheme-
+      specific estimate at the time the designation was made.

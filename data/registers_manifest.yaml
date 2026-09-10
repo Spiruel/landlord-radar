@@ -1,0 +1,23 @@
+# Registers available in data/, with the council each belongs to and the
+# date the export/register was taken. snapshot_date is required by
+# load_register() - see CLAUDE.md invariant 5 and linkage.absence_posterior -
+# it's the hard gate on how far past the export date absence of a licence
+# can still be asserted. Where a council didn't state one on the file
+# itself, this is left null and the loader falls back to the file's mtime
+# (a weaker proxy - see ingest.load_registers_from_manifest), noted per row.
+registers:
+  - path: "HMO public register.xlsx"
+    council: "Stockport"
+    snapshot_date: null  # not stated on the file; falls back to file mtime
+  - path: "HMO Register 28.08.2025 redacted.xlsx"
+    council: "Manchester"
+    snapshot_date: "2025-08-28"
+  - path: "HMO List.pdf"
+    council: "Barking and Dagenham"
+    snapshot_date: null  # not stated on the file; falls back to file mtime
+  - path: "HMO Public register August 2026.pdf"
+    council: "Waltham Forest"
+    snapshot_date: "2026-08-05"  # "Last updated 05th August 2026" on the PDF itself
+  - path: "HMO Register IRN37500971.pdf"
+    council: "Lambeth"
+    snapshot_date: null  # not stated on the file; falls back to file mtime
