@@ -1,0 +1,318 @@
+"""Offline unit tests for `landlord_radar.streetview` (`Part A`)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+import pytest
+
+from landlord_radar.store import (
+    connect,
+    load_streetview_verifications,
+    upsert_streetview_verifications,
+)
+from landlord_radar.streetview import (
+    LocalFrontageVisionModel,
+    needs_streetview_confirmation,
+    parse_openrent_visual_profile_html,
+    parse_single_image_search_response,
+    raycast_uprn_candidates,
+    select_down_street_candidates,
+)
+from landlord_radar.uprn import wgs84_to_osgb36
+import numpy as np
+
+
+def _make_exterior_brick_house_image(
+    *,
+    brick_rgb: tuple[int, int, int] = (168, 76, 58),
+    window_cols: int = 3,
+    shift_x: int = 0,
+) -> Image.Image:
+    """Create a realistic synthetic UK brick terrace frontage image with blue/cloud
+    sky in the upper frame, rectilinear white-framed windows, and dark tarmac ground.
+    """
+    img = Image.new("RGB", (384, 288), (145, 188, 232))  # Outdoor blue-cyan sky
+    draw = ImageDraw.Draw(img)
+
+    # Slate pitched roof
+    draw.rectangle([20 + shift_x, 68, 364 + shift_x, 96], fill=(82, 86, 94))
+    # Brick facade body with subtle mortar course lines
+    draw.rectangle([24 + shift_x, 96, 360 + shift_x, 228], fill=brick_rgb)
+    for y in range(100, 226, 6):
+        draw.line([(24 + shift_x, y), (360 + shift_x, y)], fill=(190, 175, 165), width=1)
+
+    # Rectilinear windows across upper and lower storeys
+    col_step = 280 // max(1, window_cols)
+    for c in range(window_cols):
+        wx = 48 + shift_x + c * col_step
+        # Upper floor window
+        draw.rectangle([wx, 112, wx + 44, 154], outline=(242, 245, 248), fill=(42, 56, 72), width=3)
+        draw.line([(wx + 22, 112), (wx + 22, 154)], fill=(242, 245, 248), width=2)
+        # Ground floor window / door
+        if c == 0:
+            draw.rectangle([wx, 168, wx + 36, 226], outline=(240, 240, 240), fill=(35, 95, 65), width=3)
+        else:
+            draw.rectangle([wx, 168, wx + 48, 212], outline=(242, 245, 248), fill=(42, 56, 72), width=3)
+
+    # Hedge + tarmac ground plane in bottom third
+    draw.rectangle([0, 224, 384, 246], fill=(54, 118, 48))
+    draw.rectangle([0, 246, 384, 288], fill=(74, 76, 80))
+    return img
+
+
+def _make_contrasting_render_house_image() -> Image.Image:
+    """Create a contrasting white-pebbledash / cream-rendered detached house
+    with wide arched garage and no red brickwork.
+    """
+    img = Image.new("RGB", (384, 288), (150, 192, 235))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([30, 82, 354, 226], fill=(232, 228, 214))  # Cream/white render
+    # Single large horizontal garage + circular feature
+    draw.rectangle([55, 165, 195, 225], fill=(110, 125, 145), outline=(60, 70, 80), width=2)
+    draw.ellipse([235, 115, 310, 190], fill=(70, 85, 100), outline=(40, 45, 55), width=3)
+    draw.rectangle([0, 226, 384, 288], fill=(82, 84, 88))
+    return img
+
+
+def _make_interior_bedroom_image() -> Image.Image:
+    """Create a warm-lit indoor bedroom photo (cream ceiling, beige walls, wooden bed)."""
+    img = Image.new("RGB", (384, 288), (228, 206, 172))  # Warm tungsten indoor ceiling/wall
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([0, 195, 384, 288], fill=(158, 114, 72))  # Indoor wood floor
+    draw.rectangle([70, 145, 310, 235], fill=(205, 185, 175), outline=(120, 85, 55), width=3)  # Bed
+    return img
+
+
+def test_needs_streetview_confirmation_gating() -> None:
+    # High-priority + missing door number / p_identity < 1.0 -> True
+    assert needs_streetview_confirmation(
+        p_joint=0.62,
+        p_identity=0.63,
+        severity="strong",
+        primary_number=None,
+        has_closer_non_epc_uprn=True,
+    ) is True
+
+    # Already 100% exact door number match with no competing closer UPRN -> False
+    assert needs_streetview_confirmation(
+        p_joint=0.85,
+        p_identity=1.0,
+        severity="strong",
+        primary_number=289,
+        has_closer_non_epc_uprn=False,
+    ) is False
+
+    # Low-priority review flag -> False even if door number missing
+    assert needs_streetview_confirmation(
+        p_joint=0.22,
+        p_identity=0.50,
+        severity="review",
+        primary_number=None,
+        has_closer_non_epc_uprn=False,
+    ) is False
+
+
+def test_parse_openrent_visual_profile_html() -> None:
+    html = """
+    <html>
+      <body>
+        <a class="lightbox_item" href="//imagescdn.openrent.co.uk/listings/999/front.jpg" title="Front Exterior">
+          <img src="//imagescdn.openrent.co.uk/listings/999/front_thumb.jpg" alt="Front of House" />
+        </a>
+        <a class="lightbox_item" href="//imagescdn.openrent.co.uk/listings/999/bed1.jpg">
+          <img src="//imagescdn.openrent.co.uk/listings/999/bed1_thumb.jpg" alt="Bedroom 1" />
+        </a>
+        <div id="map"
+             data-lat="51.584476"
+             data-lng="-0.002975"
+             data-streetview-lat="51.584405"
+             data-streetview-lng="-0.003084"
+             data-streetview-heading="55.12"
+             data-streetview-pitch="4.5"
+             data-streetview-zoom="1">
+        </div>
+      </body>
+    </html>
+    """
+    prof = parse_openrent_visual_profile_html(
+        html, listing_id="openrent-999", url="https://www.openrent.co.uk/999"
+    )
+    assert prof.listing_id == "openrent-999"
+    assert prof.map_lat == pytest.approx(51.584476)
+    assert prof.sv_lat == pytest.approx(51.584405)
+    assert prof.sv_heading == pytest.approx(55.12)
+    assert prof.sv_pitch == pytest.approx(4.5)
+    assert len(prof.photo_urls) == 2
+    assert prof.photo_urls[0] == "https://imagescdn.openrent.co.uk/listings/999/front.jpg"
+    assert prof.photo_captions[0] == "Front of House"
+
+
+def test_parse_single_image_search_response_and_down_street_selection() -> None:
+    synthetic_rpc = [
+        [0],
+        [
+            2,
+            [2, "PANO_TARGET_1234567890"],
+            None,
+            [None, None, [["2 Ferndale Ave", "en"], ["London, England", "en"]]],
+            None,
+            [
+                [
+                    None,
+                    [[None, None, 51.584405, -0.003084], [13.9], [160.3, 89.2, 0.2]],
+                ]
+            ],
+        ],
+        [43.4, 88.2, 0.0],
+        None,
+        [
+            [
+                [2, "PANO_TARGET_1234567890"],
+                [[None, None, 51.584405, -0.003084]],
+                None,
+                [
+                    [
+                        [[2, "PANO_NEAR_6M"], [[None, None, 51.584450, -0.003084]]],
+                        [[2, "PANO_CONTRAST_30M"], [[None, None, 51.584675, -0.003084]]],
+                        [[2, "PANO_CONTRAST_45M"], [[None, None, 51.584810, -0.003084]]],
+                    ]
+                ],
+            ]
+        ],
+    ]
+    graph = parse_single_image_search_response(
+        synthetic_rpc, query_lat=51.584476, query_lng=-0.002975
+    )
+    assert graph is not None
+    assert graph.panoid == "PANO_TARGET_1234567890"
+    assert graph.reverse_address == "2 Ferndale Ave"
+    assert graph.inferred_door_number == 2
+    assert len(graph.neighbors) == 3
+
+    down_street = select_down_street_candidates(graph, min_dist_m=18.0, max_dist_m=60.0)
+    assert len(down_street) == 2
+    assert down_street[0].panoid == "PANO_CONTRAST_30M"
+    assert 25.0 <= down_street[0].distance_m <= 35.0
+
+
+def test_local_vision_model_exterior_classifier_and_contrastive_matching() -> None:
+    model = LocalFrontageVisionModel()
+
+    ext_openrent = _make_exterior_brick_house_image(brick_rgb=(168, 76, 58), window_cols=3, shift_x=0)
+    sv_target = _make_exterior_brick_house_image(brick_rgb=(164, 74, 56), window_cols=3, shift_x=4)
+    sv_contrast = _make_contrasting_render_house_image()
+    indoor_bed = _make_interior_bedroom_image()
+
+    score_ext = model.classify_exterior_photo(ext_openrent, caption="Front of house")
+    score_in = model.classify_exterior_photo(indoor_bed, caption="Bedroom 1")
+
+    assert score_ext.is_exterior is True
+    assert score_in.is_exterior is False
+    assert score_ext.confidence > score_in.confidence + 0.30
+
+    sim_target = model.compare_frontages(ext_openrent, sv_target)
+    sim_contrast = model.compare_frontages(ext_openrent, sv_contrast)
+    margin = sim_target.total_similarity - sim_contrast.total_similarity
+
+    assert sim_target.total_similarity >= 0.70
+    assert margin >= 0.15
+
+
+def test_raycast_uprn_candidates_and_store_roundtrip(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "test_sv.duckdb")
+    try:
+        cam_lat, cam_lng = 53.419559, -1.463119
+        # Target house directly at 27 deg bearing (94 Norwood Rd, non-EPC UPRN)
+        t_lat, t_lng = 53.419630, -1.463060
+        # Across-the-street EPC house behind/side of camera (67 Norwood Rd)
+        o_lat, o_lng = 53.419420, -1.463380
+
+        e_arr, n_arr = wgs84_to_osgb36(np.array([t_lat, o_lat]), np.array([t_lng, o_lng]))
+        conn.execute(
+            "INSERT INTO uprn_points (uprn, easting, northing, lat, lng) VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)",
+            [
+                "100051043392",
+                float(e_arr[0]),
+                float(n_arr[0]),
+                t_lat,
+                t_lng,
+                "100051043370",
+                float(e_arr[1]),
+                float(n_arr[1]),
+                o_lat,
+                o_lng,
+            ],
+        )
+        conn.execute(
+            """
+            INSERT INTO epc_records (
+                lmk_key, uprn, address_raw, street_key, primary_number,
+                postcode_outward, postcode_inward, current_band,
+                lodgement_date
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                "epc-67",
+                "100051043370",
+                "67 Norwood Road, S5 7BD",
+                "NORWOOD ROAD",
+                67,
+                "S5",
+                "7BD",
+                "G",
+                "2023-05-01",
+            ],
+        )
+
+        cands = raycast_uprn_candidates(
+            conn,
+            sv_lat=cam_lat,
+            sv_lng=cam_lng,
+            sv_heading_deg=26.5,
+            pin_lat=t_lat,
+            pin_lng=t_lng,
+        )
+        assert len(cands) == 2
+        assert cands[0].uprn == "100051043392"
+        assert cands[0].has_epc is False
+        assert cands[0].lateral_offset_m < 3.0
+
+        # Test persistence round-trip
+        n_saved = upsert_streetview_verifications(
+            conn,
+            [
+                {
+                    "listing_id": "openrent-2964726",
+                    "status": "refuted_wrong_uprn",
+                    "openrent_sv_lat": cam_lat,
+                    "openrent_sv_lng": cam_lng,
+                    "openrent_sv_heading": 26.5,
+                    "openrent_sv_pitch": 0.0,
+                    "panoid": "X3Lve5u4D4gB60bG3k2kJQ",
+                    "sv_reverse_address": "94 Norwood Rd",
+                    "inferred_door_number": 94,
+                    "ray_confirmed_uprn": "100051043392",
+                    "ray_lateral_offset_m": cands[0].lateral_offset_m,
+                    "ray_forward_dist_m": cands[0].forward_dist_m,
+                    "has_exterior_photo": False,
+                    "exterior_photo_url": None,
+                    "exterior_confidence": 0.21,
+                    "target_similarity": None,
+                    "contrast_panoid": "CONTRAST_PANO",
+                    "contrast_address": "108 Norwood Rd",
+                    "contrast_similarity": 0.61,
+                    "contrast_margin": None,
+                    "p_identity_before": 0.63,
+                    "p_identity_after": 0.28,
+                    "evidence_summary": "Camera ray hits non-EPC UPRN 100051043392 (94 Norwood Rd)",
+                }
+            ],
+        )
+        assert n_saved == 1
+        df_sv = load_streetview_verifications(conn)
+        assert len(df_sv) == 1
+        assert df_sv.iloc[0]["sv_reverse_address"] == "94 Norwood Rd"
+    finally:
+        conn.close()

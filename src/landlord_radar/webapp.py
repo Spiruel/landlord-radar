@@ -1,0 +1,3231 @@
+"""FastHTML geospatial and network-graph web application for Landlord Radar.
+
+Provides both:
+1. A live FastHTML server (`create_app(store_path)`) with JSON/HTML routes, and
+2. A static site exporter (`export_static_site(store_path, out_dir)`) that
+   renders the FastHTML component tree with embedded JSON data so the entire
+   geospatial map (with shaded uncertainty halos and animated landlord arcs),
+   in-browser force-directed graph cluster analyzer, rule-breach glossary, and
+   splash screen modal run 100% interactively on GitHub Pages
+   (`https://spiruel.github.io/landlord-radar/`).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import math
+import re
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import pandas as pd
+from fasthtml.common import (
+    A,
+    Aside,
+    Body,
+    Button,
+    Details,
+    Dialog,
+    Div,
+    FastHTML,
+    H1,
+    H2,
+    H3,
+    Head,
+    Header,
+    Html,
+    Input,
+    Label,
+    Link,
+    Main,
+    Meta,
+    Nav,
+    NotStr,
+    Option,
+    P,
+    Script,
+    Section,
+    Select,
+    Span,
+    Style,
+    Summary,
+    Title,
+    to_xml,
+)
+from starlette.responses import JSONResponse
+
+from .store import (
+    connect,
+    flagged_landlord_concentration,
+    list_pipeline_runs,
+    load_foi_requests,
+    property_rollup,
+)
+
+# ---------------------------------------------------------------------------
+# Statutory & Methodological Glossary
+# ---------------------------------------------------------------------------
+
+GLOSSARY_ITEMS: list[dict[str, str]] = [
+    {
+        "key": "mees_breach",
+        "label": "Cold Home (EPC Rated F or G)",
+        "short_label": "EPC Rated F/G (Below Legal Minimum)",
+        "badge_class": "tag-mees",
+        "plain_summary": (
+            "By law, rented homes in England and Wales must have an Energy Performance Certificate (EPC) "
+            "rating of at least Band E. Homes rated F or G are legally too cold and expensive to heat to be "
+            "let out, unless the landlord has registered a valid legal exemption."
+        ),
+        "tenant_guidance": (
+            "Ask the landlord or agent for a copy of the current Energy Performance Certificate (must be given "
+            "free of charge before moving in). If the rating is F or G and no exemption is registered, the local "
+            "council's Trading Standards or Private Sector Housing team can require energy upgrades and issue fines."
+        ),
+        "statute": "Energy Efficiency (Private Rented Property) (England and Wales) Regulations 2015, reg 23",
+        "summary": (
+            "Domestic private rented properties in England and Wales must meet a minimum Energy Performance "
+            "Certificate (EPC) rating of Band E before being let, unless a valid exemption is registered on the "
+            "national PRS Exemptions Register."
+        ),
+        "enforcement": (
+            "Local authority civil financial penalties up to £5,000 per property under reg 40; confirmed via "
+            "live cross-check against the GOV.UK PRS Exemptions Register."
+        ),
+    },
+    {
+        "key": "room_count_inflation",
+        "label": "More Bedrooms Listed Than on Energy Certificate",
+        "short_label": "Extra Bedrooms vs Official EPC",
+        "badge_class": "tag-rooms",
+        "plain_summary": (
+            "The OpenRent advert lists significantly more bedrooms than the building's official Energy Performance "
+            "Certificate records as habitable rooms (for example, 7 bedrooms advertised in a 3-room house), or the "
+            "total floor area is too small to legally fit that many adult bedrooms (minimum 6.51 m² per room)."
+        ),
+        "tenant_guidance": (
+            "Check whether living rooms, kitchens, or loft spaces have been partitioned into small bedrooms without "
+            "proper windows, fire doors, or heating. Any single adult bedroom under 6.51 m² is illegal in a licensed shared house."
+        ),
+        "statute": "Housing Act 2004 ss.64–67 & Licensing of HMOs (Mandatory Conditions of Licences) (England) Regulations 2018",
+        "summary": (
+            "The OpenRent advert offers significantly more bedrooms than the property's EPC habitable room count "
+            "(e.g. 7–10 advertised bedrooms in a 3-habitable-room dwelling), or the total EPC floor area divided "
+            "by advertised bedrooms falls below the statutory 6.51m² minimum for a single adult sleeping room."
+        ),
+        "enforcement": (
+            "Indicates unauthorized room subdivision (partitioning reception rooms/kitchens without building "
+            "control or re-assessment) or statutory overcrowding; breach of HMO licence conditions is an "
+            "offence under Housing Act 2004 s.72(3)."
+        ),
+    },
+    {
+        "key": "no_licence_mandatory",
+        "label": "Unlicensed Large Shared House (5+ People)",
+        "short_label": "No HMO Licence Found (5+ Sharers)",
+        "badge_class": "tag-mandatory",
+        "plain_summary": (
+            "Any shared house or flat lived in by 5 or more people from 2 or more separate households who share "
+            "a kitchen, bathroom, or toilet must have a Mandatory HMO Licence from the local council. No matching "
+            "licence was found on the council's current public register."
+        ),
+        "tenant_guidance": (
+            "If you live in an unlicensed HMO that legally requires a licence, your landlord cannot use a 'no-fault' "
+            "Section 21 eviction notice, and tenants can apply to the First-tier Tribunal for a Rent Repayment Order "
+            "to claim back up to 12 months of rent."
+        ),
+        "statute": "Housing Act 2004 Part 2, s.55(2)(a) & s.72(1); SI 2018/221",
+        "summary": (
+            "Any property occupied by 5 or more persons forming 2 or more separate households who share "
+            "basic amenities (kitchen, bathroom, or WC) requires a Mandatory HMO Licence nationwide."
+        ),
+        "enforcement": (
+            "Strict-liability offence under s.72(1): unlimited fine or council civil penalty up to £30,000, "
+            "Rent Repayment Orders (RRO) up to 12 months' rent for tenants (Housing and Planning Act 2016 s.40), "
+            "and total bar on serving a valid Section 21 notice (Housing Act 2004 s.75). Suppressed automatically "
+            "when a council's HMO register snapshot is stale (>180 days)."
+        ),
+    },
+    {
+        "key": "no_licence_additional",
+        "label": "Unlicensed Shared House (3–4 People)",
+        "short_label": "No HMO Licence Found (3–4 Sharers)",
+        "badge_class": "tag-additional",
+        "plain_summary": (
+            "Many councils require smaller shared houses (3 or 4 unrelated sharers) to hold an Additional HMO "
+            "Licence to ensure fire safety and prevent overcrowding. This property is in an Additional Licensing "
+            "council area, and no matching licence was found on the council register."
+        ),
+        "tenant_guidance": (
+            "Ask the landlord to show the council HMO licence certificate (which must also be displayed in the "
+            "common hallway). Unlicensed status carries the same Rent Repayment Order rights (up to 12 months' rent) "
+            "and protection against Section 21 eviction as a larger shared house."
+        ),
+        "statute": "Housing Act 2004 Part 2, s.56 & s.72(1)",
+        "summary": (
+            "Local authorities may designate wards or the entire borough for Additional HMO Licensing, "
+            "extending mandatory licensing to smaller 3–4 person shared houses and Section 257 converted blocks."
+        ),
+        "enforcement": (
+            "Same penalties as Mandatory HMO breaches: up to £30,000 civil penalty, Rent Repayment Orders "
+            "(up to 12 months' rent), and invalidity of Section 21 eviction notices."
+        ),
+    },
+    {
+        "key": "no_licence_selective",
+        "label": "Unlicensed Rental in Selective Licensing Area",
+        "short_label": "No Selective Rental Licence Found",
+        "badge_class": "tag-selective",
+        "plain_summary": (
+            "In certain council areas (such as Barking & Dagenham, Waltham Forest, Newham, Liverpool, and Nottingham), "
+            "almost all private landlords must hold a council Selective Licence before renting out any property."
+        ),
+        "tenant_guidance": (
+            "Check your council's public register or ask the landlord for their Selective Licence number. "
+            "Renting out an unlicensed home in a Selective Licensing zone disables Section 21 evictions and "
+            "allows tenants to apply for a Rent Repayment Order."
+        ),
+        "statute": "Housing Act 2004 Part 3, s.80 & s.95(1)",
+        "summary": (
+            "In designated Selective Licensing areas (e.g. Barking & Dagenham, Waltham Forest, Newham, "
+            "Liverpool, Nottingham), all private rented dwellings require a Part 3 property licence regardless "
+            "of occupancy size."
+        ),
+        "enforcement": (
+            "Offence under s.95(1): civil penalty up to £30,000, Rent Repayment Orders up to 12 months' rent, "
+            "and bar on Section 21 notices under s.98."
+        ),
+    },
+    {
+        "key": "discriminatory_terms",
+        "label": "Refuses Benefit Claimants ('No DSS' Wording)",
+        "short_label": "Refuses Benefit Claimants ('No DSS')",
+        "badge_class": "tag-dss",
+        "plain_summary": (
+            "The advert text explicitly turns away people who receive Universal Credit or Housing Benefit "
+            "(using phrases like 'No DSS' or 'No Housing Benefit'). UK courts have ruled that blanket bans "
+            "on benefit claimants unlawfully discriminate against women and disabled renters."
+        ),
+        "tenant_guidance": (
+            "Save a screenshot of the advert wording. Blanket 'No DSS' policies can be challenged under the "
+            "Equality Act 2010 with support from Shelter, Citizens Advice, or local renter unions."
+        ),
+        "statute": "Equality Act 2010 ss.19 & 33 (Indirect Sex & Disability Discrimination)",
+        "summary": (
+            "Advert text contains explicit blanket exclusions of benefit recipients ('No DSS', 'No Universal "
+            "Credit', 'No Housing Benefit'). UK courts (e.g. York / Bromford county court rulings) have held "
+            "blanket 'No DSS' bans to constitute unlawful indirect discrimination against women and disabled tenants."
+        ),
+        "enforcement": (
+            "Actionable under the Equality Act 2010; also prohibited under the Renters' Rights rental discrimination provisions."
+        ),
+    },
+    {
+        "key": "undersized_room_indicator",
+        "label": "Unusually Low Room Rent (Possible Box Room)",
+        "short_label": "Unusually Cheap Room (Possible <6.51m²)",
+        "badge_class": "tag-cheap",
+        "plain_summary": (
+            "This room is advertised at less than 55% of the typical room rent in the same postcode area, "
+            "or the advert mentions dimensions smaller than 6.51 m². Extremely cheap rooms in shared houses "
+            "frequently turn out to be converted box rooms, storage rooms, or partitioned spaces."
+        ),
+        "tenant_guidance": (
+            "Measure the usable floor area (excluding areas where the ceiling height is under 1.5m). By law, "
+            "a bedroom for one person in an HMO must be at least 6.51 m² (or 10.22 m² for two people)."
+        ),
+        "statute": "Housing Act 2004 s.65 & Local Room-Rate Outlier Heuristic",
+        "summary": (
+            "Room-only rent is priced below 55% of the local postcode-outward median (minimum 5 comparable "
+            "room-lets) or advert text discloses box-room dimensions below 6.51m²."
+        ),
+        "enforcement": (
+            "Prioritisation signal highlighting potential sub-6.51m² box rooms or unconsented loft/outbuilding lets."
+        ),
+    },
+    {
+        "key": "p_joint",
+        "label": "How Confidence & Location Accuracy Work",
+        "short_label": "Address Match & Evidence Score",
+        "badge_class": "tag-method",
+        "plain_summary": (
+            "Because OpenRent hides exact door numbers on public adverts, we separate two questions: "
+            "(1) 'How sure are we which exact building on the street this advert belongs to?' and "
+            "(2) 'How strong is the evidence of a housing rule breach at that building?' "
+            "Shaded circles on the map show the street area where the house sits — smaller circles mean a more exact match."
+        ),
+        "tenant_guidance": (
+            "Always check the 'Address Match Quality' badge on a record. When another building without an EPC sits "
+            "closer to the map pin, or when a record is marked 'Street-Level Only', verify the exact door number "
+            "before taking formal action."
+        ),
+        "statute": "Bayesian Identity & Regulatory Breach Model (p_identity × p_breach = p_joint)",
+        "summary": (
+            "Landlord Radar never conflates 'how sure are we WHICH building this advert refers to?' (p_identity) "
+            "with 'given that building, how likely is it in breach?' (p_breach). The ranking score p_joint is "
+            "their product, bounded by local OS Open UPRN spatial density and council register snapshot freshness."
+        ),
+        "enforcement": (
+            "Shaded circles on the map visualise location uncertainty (1 - p_identity): tight green halos "
+            "(7–10m) indicate Street View or single-UPRN confirmation, while wider amber/red halos (20–60m) "
+            "indicate competing nearby UPRNs around an anonymised portal pin."
+        ),
+    },
+]
+
+_CLOSER_UPRN_RE = re.compile(
+    r"closer,\s*non-EPC-linked\s*UPRN\s*exists\s*(\d+(?:\.\d+)?)m\s*from\s*the\s*pin",
+    re.IGNORECASE,
+)
+_REASON_TOKEN_RE = re.compile(r"([a-z_]+)(?:\s*\[([^\]]+)\])?\s*\(([0-9.]+)\)")
+
+
+def _parse_reasons(reasons_str: str | None) -> list[dict[str, Any]]:
+    if not reasons_str:
+        return []
+    out: list[dict[str, Any]] = []
+    seen_kinds: set[str] = set()
+    for m in _REASON_TOKEN_RE.finditer(str(reasons_str)):
+        kind = m.group(1)
+        qualifier = m.group(2) or ""
+        score = float(m.group(3))
+        key = f"{kind}:{qualifier}"
+        if key in seen_kinds:
+            continue
+        seen_kinds.add(key)
+        out.append({"kind": kind, "qualifier": qualifier, "score": score})
+    return out
+
+
+def _compute_uncertainty_radius_m(
+    p_identity: float,
+    *,
+    has_closer_non_epc_uprn: bool,
+    closer_uprn_dist_m: float | None,
+    is_street_level: bool,
+    sv_status: str | None = None,
+) -> float:
+    """Compute a ground-truth-scaled uncertainty halo radius (in metres) for
+    the geospatial map's shaded uncertainty circle.
+    """
+    if sv_status == "confirmed_match":
+        return 7.0
+    if is_street_level:
+        return 55.0
+    base = 8.0 + (1.0 - max(0.0, min(1.0, p_identity))) * 48.0
+    if has_closer_non_epc_uprn:
+        base = max(base, 24.0 + (closer_uprn_dist_m or 5.0) * 0.8)
+    return round(min(65.0, max(8.0, base)), 1)
+
+
+def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
+    """Extract and structure the complete geospatial, landlord-cluster, FOI,
+    and Street View dataset from DuckDB for the FastHTML frontend.
+    """
+    runs_df = list_pipeline_runs(conn)
+    if runs_df.empty:
+        return {
+            "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "run_id": "none",
+            "stats": {},
+            "properties": [],
+            "landlords": [],
+            "clusters": [],
+            "registers": [],
+            "foi_requests": [],
+            "glossary": GLOSSARY_ITEMS,
+        }
+
+    base_run = str(runs_df.iloc[0]["base_run_id"])
+    run_ids_df = conn.execute(
+        "SELECT DISTINCT run_id FROM flags WHERE run_id = ? OR run_id LIKE ?",
+        [base_run, f"{base_run}-%"],
+    ).fetchdf()
+    run_ids = [str(r) for r in run_ids_df["run_id"].tolist()]
+    if not run_ids:
+        run_ids = [base_run]
+
+    rollup_df = property_rollup(
+        conn,
+        run_ids=run_ids,
+        min_score=0.15,
+        top_n=1000,
+        min_severity="review",
+    )
+
+    # Coordinate lookup per listing_id
+    coords_df = conn.execute(
+        """
+        SELECT listing_id,
+               max_by(lat, seen) AS lat,
+               max_by(lng, seen) AS lng,
+               max_by(postcode_outward, seen) AS postcode_outward,
+               max_by(street_key, seen) AS street_key,
+               max_by(property_type, seen) AS property_type
+        FROM listings
+        GROUP BY listing_id
+        """
+    ).fetchdf()
+    coords_by_id = {
+        str(r["listing_id"]): r for r in coords_df.to_dict("records")
+    }
+
+    # Street View verifications if table exists
+    sv_by_id: dict[str, dict[str, Any]] = {}
+    try:
+        sv_rows = conn.execute("SELECT * FROM streetview_verifications").fetchdf()
+        for r in sv_rows.to_dict("records"):
+            sv_by_id[str(r["listing_id"])] = {
+                k: (None if pd.isna(v) else (v.isoformat() if hasattr(v, "isoformat") else v))
+                for k, v in r.items()
+            }
+    except Exception:
+        sv_by_id = {}
+
+    # Map agent_name -> cluster_id from Splink landlord_clusters table if present
+    agent_to_cluster: dict[str, str] = {}
+    cluster_meta: dict[str, dict[str, Any]] = {}
+    try:
+        cl_df = conn.execute(
+            """
+            SELECT cluster_id,
+                   max_by(raw_name, n_properties) AS canonical_name,
+                   string_agg(DISTINCT raw_name, '; ' ORDER BY raw_name) AS member_names,
+                   string_agg(DISTINCT council, ', ' ORDER BY council)
+                       FILTER (WHERE council IS NOT NULL AND council != '') AS councils,
+                   sum(CASE WHEN source_table = 'licences' THEN coalesce(n_properties, 0) ELSE 0 END) AS n_licences,
+                   sum(CASE WHEN source_table = 'listings' THEN coalesce(n_properties, 0) ELSE 0 END) AS n_listings
+            FROM landlord_clusters
+            WHERE raw_name IS NOT NULL
+            GROUP BY cluster_id
+            """
+        ).fetchdf()
+        for r in cl_df.to_dict("records"):
+            cid = str(r["cluster_id"])
+            members_str = str(r["member_names"] or "")
+            cluster_meta[cid] = {
+                "cluster_id": cid,
+                "canonical_name": str(r["canonical_name"] or ""),
+                "member_names": members_str,
+                "councils": str(r["councils"] or "") if pd.notna(r.get("councils")) else "",
+                "n_licences": int(r["n_licences"] or 0),
+                "n_listings": int(r["n_listings"] or 0),
+            }
+            for name_part in members_str.split(";"):
+                clean_name = name_part.strip()
+                if clean_name:
+                    agent_to_cluster[clean_name] = cid
+    except Exception:
+        agent_to_cluster = {}
+        cluster_meta = {}
+
+    properties_list: list[dict[str, Any]] = []
+    for row in rollup_df.to_dict("records"):
+        lid = str(row["listing_id"])
+        c_info = coords_by_id.get(lid, {})
+        lat = c_info.get("lat")
+        lng = c_info.get("lng")
+        if lat is None or lng is None or pd.isna(lat) or pd.isna(lng):
+            continue
+
+        raw_ev = row.get("top_evidence")
+        ev_list: list[str] = []
+        if isinstance(raw_ev, str) and raw_ev.strip():
+            try:
+                parsed_ev = json.loads(raw_ev)
+                if isinstance(parsed_ev, list):
+                    ev_list = [str(x) for x in parsed_ev]
+                else:
+                    ev_list = [raw_ev]
+            except Exception:
+                ev_list = [s.strip() for s in raw_ev.split("|") if s.strip()]
+
+        ev_joined = " | ".join(ev_list)
+        m_closer = _CLOSER_UPRN_RE.search(ev_joined)
+        has_closer = m_closer is not None
+        closer_dist = float(m_closer.group(1)) if m_closer else None
+
+        reasons_str = str(row.get("reasons") or "")
+        parsed_reasons = _parse_reasons(reasons_str)
+        flag_kinds = list(dict.fromkeys(r["kind"] for r in parsed_reasons))
+        is_provisional = any("provisional" in r["qualifier"] for r in parsed_reasons)
+        is_street_level = all("street" in r["qualifier"] for r in parsed_reasons) if parsed_reasons else False
+
+        p_id = float(row.get("top_p_identity") or 0.5) if pd.notna(row.get("top_p_identity")) else 0.5
+        p_br = float(row.get("top_p_breach") or 0.5) if pd.notna(row.get("top_p_breach")) else 0.5
+        p_jt = float(row.get("max_p_joint") or 0.0)
+
+        sv_info = sv_by_id.get(lid)
+        sv_status = sv_info.get("status") if sv_info else None
+        uncertainty_m = _compute_uncertainty_radius_m(
+            p_id,
+            has_closer_non_epc_uprn=has_closer,
+            closer_uprn_dist_m=closer_dist,
+            is_street_level=is_street_level,
+            sv_status=sv_status,
+        )
+
+        agent = str(row.get("agent_name") or "").strip() or "Unattributed Agent"
+        snap_val = row.get("register_snapshot_date")
+        snap_str = (
+            snap_val.isoformat()
+            if hasattr(snap_val, "isoformat")
+            else (str(snap_val) if pd.notna(snap_val) and snap_val else None)
+        )
+
+        f_lat = round(float(lat), 6)
+        f_lng = round(float(lng), 6)
+        sv_pano_url = f"https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={f_lat},{f_lng}"
+
+        properties_list.append({
+            "listing_id": lid,
+            "address": str(row.get("address_raw") or lid),
+            "postcode_outward": str(c_info.get("postcode_outward") or ""),
+            "street_key": str(c_info.get("street_key") or ""),
+            "council": str(row.get("council") or "Unresolved") if pd.notna(row.get("council")) else "Unresolved",
+            "register_snapshot_date": snap_str,
+            "bedrooms": int(row["bedrooms"]) if pd.notna(row.get("bedrooms")) else None,
+            "rent_pcm": round(float(row["rent_pcm"]), 0) if pd.notna(row.get("rent_pcm")) else None,
+            "url": str(row.get("url") or ""),
+            "agent_name": agent,
+            "cluster_id": agent_to_cluster.get(agent, f"agent:{agent}"),
+            "lat": f_lat,
+            "lng": f_lng,
+            "max_p_joint": round(p_jt, 4),
+            "top_p_identity": round(p_id, 4),
+            "top_p_breach": round(p_br, 4),
+            "severity": str(row.get("top_severity") or "review"),
+            "n_distinct_flag_kinds": int(row.get("n_distinct_flag_kinds") or len(flag_kinds)),
+            "flag_kinds": flag_kinds,
+            "reasons_parsed": parsed_reasons,
+            "reasons_raw": reasons_str,
+            "evidence": ev_list[:5],
+            "has_closer_non_epc_uprn": has_closer,
+            "closer_uprn_dist_m": closer_dist,
+            "is_provisional": is_provisional,
+            "uncertainty_radius_m": uncertainty_m,
+            "streetview_url": sv_pano_url,
+            "sv_verification": sv_info,
+        })
+
+    # Build landlord portfolio summaries (2+ properties in properties_list)
+    by_agent: dict[str, list[dict[str, Any]]] = {}
+    for p in properties_list:
+        if p["agent_name"] and p["agent_name"] != "Unattributed Agent":
+            by_agent.setdefault(p["agent_name"], []).append(p)
+
+    landlords_list: list[dict[str, Any]] = []
+    for agent, props in by_agent.items():
+        if len(props) < 2:
+            continue
+        lats = [p["lat"] for p in props]
+        lngs = [p["lng"] for p in props]
+        councils = sorted({p["council"] for p in props if p["council"] != "Unresolved"})
+        kinds = sorted({k for p in props for k in p["flag_kinds"]})
+        streets = sorted({p["street_key"] for p in props if p["street_key"]})
+        strong_cnt = sum(1 for p in props if p["severity"] == "strong")
+        max_p = max(p["max_p_joint"] for p in props)
+        landlords_list.append({
+            "agent_name": agent,
+            "cluster_id": props[0]["cluster_id"],
+            "n_properties": len(props),
+            "n_streets": len(streets),
+            "n_strong": strong_cnt,
+            "councils": councils,
+            "is_multi_council": len(councils) >= 2,
+            "flag_kinds": kinds,
+            "max_p_joint": round(max_p, 4),
+            "centroid_lat": round(sum(lats) / len(lats), 6),
+            "centroid_lng": round(sum(lngs) / len(lngs), 6),
+            "listing_ids": [p["listing_id"] for p in props],
+        })
+
+    landlords_list.sort(key=lambda x: (-x["n_properties"], -x["max_p_joint"]))
+
+    by_cluster: dict[str, list[dict[str, Any]]] = {}
+    for p in properties_list:
+        by_cluster.setdefault(p["cluster_id"], []).append(p)
+
+    clusters_list: list[dict[str, Any]] = []
+    for cid, cprops in by_cluster.items():
+        if len(cprops) < 2 and cid not in cluster_meta:
+            continue
+        meta = cluster_meta.get(cid, {})
+        c_councils = sorted(
+            {p["council"] for p in cprops if p["council"] != "Unresolved"}
+            | {c.strip() for c in str(meta.get("councils") or "").split(",") if c.strip()}
+        )
+        c_agents = sorted({p["agent_name"] for p in cprops if p["agent_name"] != "Unattributed Agent"})
+        canonical = str(meta.get("canonical_name") or (c_agents[0] if c_agents else cid))
+        members = str(meta.get("member_names") or "; ".join(c_agents))
+        if len(cprops) < 2 and int(meta.get("n_licences") or 0) == 0:
+            continue
+        clusters_list.append({
+            "cluster_id": cid,
+            "canonical_name": canonical,
+            "member_names": members,
+            "councils": ", ".join(c_councils),
+            "n_flagged_listings": len(cprops),
+            "n_strong_flags": sum(1 for p in cprops if p["severity"] == "strong"),
+            "n_licences": int(meta.get("n_licences") or 0),
+            "max_p_joint": round(max((p["max_p_joint"] for p in cprops), default=0.0), 4),
+        })
+    clusters_list.sort(key=lambda x: (-x["n_flagged_listings"], -x["n_strong_flags"], -x["max_p_joint"]))
+    clusters_list = clusters_list[:60]
+
+    # Registers & WDTK FOI requests
+    reg_df = conn.execute(
+        """
+        SELECT council,
+               max(snapshot_date) AS snapshot_date,
+               max_by(n_licences, snapshot_date) AS n_licences
+        FROM registers
+        GROUP BY council
+        ORDER BY council
+        """
+    ).fetchdf()
+    today = dt.date.today()
+    registers_list: list[dict[str, Any]] = []
+    for r in reg_df.to_dict("records"):
+        snap = r.get("snapshot_date")
+        snap_d = snap.date() if hasattr(snap, "date") else snap
+        age_d = (today - snap_d).days if isinstance(snap_d, dt.date) else None
+        registers_list.append({
+            "council": str(r["council"]),
+            "snapshot_date": snap_d.isoformat() if isinstance(snap_d, dt.date) else None,
+            "n_licences": int(r["n_licences"] or 0),
+            "age_days": age_d,
+            "is_stale": bool(age_d is not None and age_d > 180),
+        })
+
+    foi_df = load_foi_requests(conn)
+    foi_list: list[dict[str, Any]] = []
+    for r in foi_df.to_dict("records"):
+        foi_list.append({
+            "council": str(r["council"]),
+            "authority_slug": str(r["authority_slug"]),
+            "status": str(r["status"]),
+            "wdtk_request_slug": str(r["wdtk_request_slug"] or ""),
+            "url": str(r["prefilled_url"] or ""),
+        })
+
+    total_listings = int(conn.execute("SELECT count(DISTINCT listing_id) FROM listings").fetchone()[0])
+    total_licences = int(conn.execute("SELECT count(*) FROM licences").fetchone()[0])
+    strong_props = sum(1 for p in properties_list if p["severity"] == "strong")
+    multi_breach_props = sum(1 for p in properties_list if p["n_distinct_flag_kinds"] >= 2)
+    sv_verified_count = len(sv_by_id)
+
+    return {
+        "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "run_id": base_run,
+        "stats": {
+            "total_listings_audited": total_listings,
+            "total_licences_indexed": total_licences,
+            "flagged_properties": len(properties_list),
+            "strong_breaches": strong_props,
+            "multi_breach_properties": multi_breach_props,
+            "repeat_landlords": len(landlords_list),
+            "sv_verified_count": sv_verified_count,
+        },
+        "properties": properties_list,
+        "landlords": landlords_list,
+        "clusters": clusters_list,
+        "registers": registers_list,
+        "foi_requests": foi_list,
+        "glossary": GLOSSARY_ITEMS,
+    }
+
+
+# ---------------------------------------------------------------------------
+# FastHTML CSS & Client-Side Geospatial + Force-Graph Engine
+# ---------------------------------------------------------------------------
+
+APP_CSS = """
+:root {
+  --bg-0: #f4f3ee;
+  --bg-1: #ffffff;
+  --bg-2: #eceae2;
+  --bg-subtle: #f9f8f5;
+  --bg-glass: rgba(255, 255, 255, 0.94);
+  --border: #d5d2c8;
+  --border-strong: #b8b4a8;
+  --text-0: #111827;
+  --text-1: #374151;
+  --text-2: #5b6472;
+  --accent: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --accent-border: #93c5fd;
+  --strong: #b91c1c;
+  --strong-bg: #fef2f2;
+  --strong-border: #fca5a5;
+  --review: #b45309;
+  --review-bg: #fffbeb;
+  --review-border: #fcd34d;
+  --confirmed: #047857;
+  --confirmed-bg: #ecfdf5;
+  --confirmed-border: #6ee7b7;
+  --shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.06);
+  --shadow-md: 0 4px 12px rgba(17, 24, 39, 0.10);
+}
+html[data-theme="dark"] {
+  --bg-0: #0f141c;
+  --bg-1: #161d27;
+  --bg-2: #212b38;
+  --bg-subtle: #1b2430;
+  --bg-glass: rgba(22, 29, 39, 0.94);
+  --border: #2e3b4e;
+  --border-strong: #43536b;
+  --text-0: #f3f4f6;
+  --text-1: #d1d5db;
+  --text-2: #9ca3af;
+  --accent: #60a5fa;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  --accent-border: rgba(96, 165, 250, 0.45);
+  --strong: #f87171;
+  --strong-bg: rgba(185, 28, 28, 0.20);
+  --strong-border: rgba(248, 113, 113, 0.45);
+  --review: #fbbf24;
+  --review-bg: rgba(180, 83, 9, 0.20);
+  --review-border: rgba(251, 191, 36, 0.45);
+  --confirmed: #34d399;
+  --confirmed-bg: rgba(4, 120, 87, 0.20);
+  --confirmed-border: rgba(52, 211, 153, 0.45);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  background: var(--bg-0);
+  color: var(--text-0);
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+/* Top Navigation Bar — Civic / Editorial Masthead */
+.topbar {
+  min-height: 56px;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 16px;
+  gap: 12px;
+  z-index: 1000;
+  flex-shrink: 0;
+}
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.brand-mark {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  background: var(--strong);
+  border-radius: 2px;
+  flex-shrink: 0;
+  align-self: center;
+}
+.brand h1 {
+  font-size: 1.02rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  color: var(--text-0);
+}
+.brand-sub {
+  font-size: 0.76rem;
+  color: var(--text-2);
+  border-left: 1px solid var(--border);
+  padding-left: 10px;
+}
+.kpi-strip {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.kpi-pill {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 3px 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.kpi-val {
+  font-size: 0.86rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-0);
+}
+.kpi-val.danger { color: var(--strong); }
+.kpi-val.emerald { color: var(--confirmed); }
+.kpi-lbl {
+  font-size: 0.63rem;
+  color: var(--text-2);
+}
+.nav-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.btn {
+  background: var(--bg-1);
+  color: var(--text-0);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 6px 11px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  text-decoration: none;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+.btn:hover {
+  background: var(--bg-2);
+  border-color: var(--text-1);
+}
+.btn.active, .btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.btn.primary:hover {
+  filter: brightness(0.95);
+}
+.btn.openrent-btn {
+  background: #111827;
+  color: #ffffff;
+  border-color: #111827;
+}
+html[data-theme="dark"] .btn.openrent-btn {
+  background: #f3f4f6;
+  color: #111827;
+  border-color: #f3f4f6;
+}
+.btn-sm {
+  padding: 4px 8px;
+  font-size: 0.71rem;
+}
+/* Workspace Layout */
+.workspace {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 390px 1fr 400px;
+  overflow: hidden;
+  position: relative;
+  min-height: 0;
+}
+.panel-left, .panel-right {
+  background: var(--bg-1);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 20;
+  min-height: 0;
+}
+.panel-right {
+  border-right: none;
+  border-left: 1px solid var(--border);
+}
+.panel-header {
+  padding: 10px 12px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.panel-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.panel-title {
+  font-size: 0.79rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-1);
+}
+.filter-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.filter-grid-3 {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+}
+.input-ctrl, .select-ctrl {
+  background: var(--bg-1);
+  color: var(--text-0);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-size: 0.76rem;
+  width: 100%;
+}
+.input-ctrl:focus, .select-ctrl:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.rule-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+.chip {
+  font-size: 0.69rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 3px;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-1);
+  transition: opacity 0.12s ease;
+  user-select: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.chip.off {
+  opacity: 0.42;
+  text-decoration: line-through;
+}
+.tag-mees { background: var(--strong-bg); color: var(--strong); border-color: var(--strong-border); }
+.tag-rooms { background: var(--review-bg); color: var(--review); border-color: var(--review-border); }
+.tag-mandatory { background: #f3e8ff; color: #6b21a8; border-color: #d8b4fe; }
+.tag-additional { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+.tag-selective { background: #fef9c3; color: #854d0e; border-color: #fde047; }
+.tag-dss { background: #fce7f3; color: #9d174d; border-color: #f9a8d4; }
+.tag-cheap { background: #f0fdfa; color: #115e59; border-color: #99f6e4; }
+.tag-method { background: var(--bg-2); color: var(--text-1); border-color: var(--border-strong); }
+.tag-sv { background: var(--confirmed-bg); color: var(--confirmed); border-color: var(--confirmed-border); }
+
+html[data-theme="dark"] .tag-mandatory { background: rgba(107, 33, 168, 0.28); color: #e9d5ff; border-color: rgba(216, 180, 254, 0.4); }
+html[data-theme="dark"] .tag-selective { background: rgba(133, 77, 14, 0.28); color: #fef08a; border-color: rgba(253, 224, 71, 0.4); }
+html[data-theme="dark"] .tag-dss { background: rgba(157, 23, 77, 0.28); color: #fbcfe8; border-color: rgba(249, 168, 212, 0.4); }
+html[data-theme="dark"] .tag-cheap { background: rgba(17, 94, 89, 0.28); color: #99f6e4; border-color: rgba(153, 246, 228, 0.4); }
+
+.scroll-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-height: 0;
+}
+.prop-card {
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--review);
+  border-radius: 4px;
+  padding: 9px 11px;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+  box-shadow: var(--shadow-sm);
+}
+.prop-card.strong { border-left-color: var(--strong); }
+.prop-card.sv-confirmed { border-left-color: var(--confirmed); }
+.prop-card:hover {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+}
+.prop-card.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.card-addr {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text-0);
+}
+.score-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: var(--review-bg);
+  color: var(--review);
+  border: 1px solid var(--review-border);
+  white-space: nowrap;
+}
+.score-badge.strong {
+  background: var(--strong-bg);
+  color: var(--strong);
+  border-color: var(--strong-border);
+}
+.card-meta {
+  font-size: 0.74rem;
+  color: var(--text-2);
+  margin-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.card-footer-links {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 0.72rem;
+}
+.direct-link {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+.direct-link:hover {
+  text-decoration: underline;
+}
+/* Center Stage: Map + Force Graph */
+.center-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-2);
+  overflow: hidden;
+  min-height: 0;
+}
+#map-container {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+}
+#graph-container {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-0);
+  z-index: 10;
+  display: none;
+  flex-direction: column;
+}
+#graph-container.visible {
+  display: flex;
+}
+#network-canvas {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+#network-canvas:active { cursor: grabbing; }
+/* Map Floating Controls & Legend */
+.map-overlay-top {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  pointer-events: none;
+  z-index: 500;
+}
+.map-ctrl-box {
+  background: var(--bg-glass);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 6px 8px;
+  pointer-events: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  box-shadow: var(--shadow-md);
+}
+.legend-box {
+  position: absolute;
+  bottom: 16px;
+  left: 10px;
+  z-index: 500;
+  background: var(--bg-glass);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 9px 12px;
+  font-size: 0.72rem;
+  color: var(--text-1);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 340px;
+  box-shadow: var(--shadow-md);
+}
+.legend-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.halo-sample {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgba(185, 28, 28, 0.16);
+  border: 1.5px dashed var(--strong);
+  display: inline-block;
+  flex-shrink: 0;
+}
+/* Right Panel: Selected Property Record + Landlord Portfolios */
+.inspector-box {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-1);
+  flex: 1.25;
+  overflow-y: auto;
+  min-height: 0;
+}
+/* OpenRent Listing Info Box */
+.openrent-infobox {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 10px 12px;
+  margin: 8px 0 10px 0;
+}
+.openrent-infobox-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.openrent-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px 10px;
+  font-size: 0.75rem;
+  margin-bottom: 9px;
+}
+.openrent-kv-item {
+  display: flex;
+  flex-direction: column;
+}
+.openrent-kv-lbl {
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-2);
+}
+.openrent-kv-val {
+  font-weight: 700;
+  color: var(--text-0);
+  font-variant-numeric: tabular-nums;
+}
+.openrent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* Plain-English Issue Cards & Collapsible Expandables */
+.plain-issue-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--strong);
+  border-radius: 4px;
+  padding: 8px 10px;
+  margin-bottom: 7px;
+}
+.plain-issue-card.review {
+  border-left-color: var(--review);
+}
+.plain-issue-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-0);
+  margin-bottom: 3px;
+}
+.plain-issue-desc {
+  font-size: 0.74rem;
+  color: var(--text-1);
+  line-height: 1.42;
+}
+details.expandable-box {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  margin-top: 8px;
+  overflow: hidden;
+}
+details.expandable-box > summary {
+  padding: 7px 10px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-1);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  user-select: none;
+  background: var(--bg-2);
+}
+details.expandable-box > summary::-webkit-details-marker {
+  display: none;
+}
+details.expandable-box > summary::after {
+  content: "+ Show details";
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+details.expandable-box[open] > summary::after {
+  content: "− Hide details";
+}
+.expandable-body {
+  padding: 9px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 0.73rem;
+  color: var(--text-1);
+  background: var(--bg-1);
+}
+.prob-bars {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+  margin: 6px 0 8px 0;
+}
+.prob-cell {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 5px 6px;
+  text-align: center;
+}
+.prob-num {
+  font-size: 0.86rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-0);
+}
+.prob-lbl {
+  font-size: 0.63rem;
+  color: var(--text-2);
+}
+.evidence-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+}
+.evidence-list li {
+  font-size: 0.72rem;
+  color: var(--text-1);
+  background: var(--bg-subtle);
+  border-left: 2px solid var(--border-strong);
+  padding: 5px 8px;
+  line-height: 1.4;
+}
+/* Leaflet Popup Styling */
+.leaflet-popup-content-wrapper {
+  background: var(--bg-1) !important;
+  color: var(--text-0) !important;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px !important;
+  box-shadow: var(--shadow-md) !important;
+  padding: 2px;
+}
+.leaflet-popup-tip {
+  background: var(--bg-1) !important;
+}
+.map-popup-box {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  min-width: 235px;
+  max-width: 280px;
+}
+.map-popup-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text-0);
+  margin-bottom: 3px;
+}
+.map-popup-meta {
+  font-size: 0.73rem;
+  color: var(--text-2);
+  margin-bottom: 6px;
+}
+.map-popup-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+}
+/* Modals (Splash, Glossary, FOI) */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(17, 24, 39, 0.62);
+  z-index: 2000;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.modal-backdrop.open { display: flex; }
+.modal-card {
+  background: var(--bg-1);
+  color: var(--text-0);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  max-width: 820px;
+  width: 100%;
+  max-height: 90vh;
+  max-height: 90dvh;
+  overflow-y: auto;
+  padding: 22px 24px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+}
+.splash-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  margin: 14px 0;
+}
+.splash-step {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 12px;
+}
+.splash-step h3 {
+  font-size: 0.84rem;
+  color: var(--text-0);
+  margin-bottom: 5px;
+}
+.splash-step p {
+  font-size: 0.76rem;
+  color: var(--text-1);
+  line-height: 1.45;
+}
+.sv-compare-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+.sv-img-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.sv-img-card img {
+  width: 100%;
+  height: 110px;
+  object-fit: cover;
+  display: block;
+}
+.sv-img-cap {
+  font-size: 0.66rem;
+  color: var(--text-2);
+  padding: 4px 6px;
+}
+/* Mobile Bottom Tab Bar (Hidden on Desktop) */
+.mobile-tabbar {
+  display: none;
+  background: var(--bg-1);
+  border-top: 1px solid var(--border-strong);
+  z-index: 1200;
+  flex-shrink: 0;
+}
+.mobile-tab-btn {
+  flex: 1;
+  background: none;
+  border: none;
+  border-top: 3px solid transparent;
+  padding: 9px 4px;
+  font-size: 0.73rem;
+  font-weight: 700;
+  color: var(--text-2);
+  cursor: pointer;
+  text-align: center;
+  min-height: 46px;
+}
+.mobile-tab-btn.active {
+  color: var(--accent);
+  border-top-color: var(--accent);
+  background: var(--bg-subtle);
+}
+/* Responsive Tablet & Mobile Phone Breakpoints */
+@media (max-width: 1180px) {
+  .kpi-strip { display: none; }
+  .workspace { grid-template-columns: 340px 1fr 340px; }
+}
+@media (max-width: 900px) {
+  .topbar {
+    padding: 8px 10px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .brand-sub { display: none; }
+  .nav-actions {
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 2px;
+  }
+  .workspace {
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .panel-left, .center-stage, .panel-right {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: none;
+    display: none;
+  }
+  .workspace[data-mobile-tab="list"] .panel-left {
+    display: flex;
+  }
+  .workspace[data-mobile-tab="map"] .center-stage {
+    display: flex;
+  }
+  .workspace[data-mobile-tab="inspector"] .panel-right {
+    display: flex;
+  }
+  .workspace[data-mobile-tab="inspector"] #landlord-section-header,
+  .workspace[data-mobile-tab="inspector"] #landlord-list {
+    display: none;
+  }
+  .workspace[data-mobile-tab="inspector"] .inspector-box {
+    max-height: none;
+    flex: 1;
+  }
+  .workspace[data-mobile-tab="landlords"] .panel-right {
+    display: flex;
+  }
+  .workspace[data-mobile-tab="landlords"] #inspector-section-header,
+  .workspace[data-mobile-tab="landlords"] #inspector-content {
+    display: none;
+  }
+  .mobile-tabbar {
+    display: flex;
+  }
+  .legend-box {
+    bottom: 10px;
+    left: 8px;
+    right: 8px;
+    max-width: none;
+    font-size: 0.68rem;
+    padding: 7px 10px;
+  }
+  .splash-grid {
+    grid-template-columns: 1fr;
+  }
+  .modal-card {
+    padding: 16px;
+  }
+}
+"""
+
+APP_JS = r"""
+(function() {
+  const DATA = window.__LANDLORD_RADAR_DATA__ || {properties: [], landlords: [], clusters: [], glossary: [], foi_requests: [], registers: [], stats: {}};
+  const GLOSSARY_BY_KEY = {};
+  (DATA.glossary || []).forEach(g => { GLOSSARY_BY_KEY[g.key] = g; });
+
+  const PORTFOLIO_SIZE_BY_AGENT = {};
+  (DATA.properties || []).forEach(p => {
+    if (p.agent_name && p.agent_name !== "Unattributed Agent") {
+      PORTFOLIO_SIZE_BY_AGENT[p.agent_name] = (PORTFOLIO_SIZE_BY_AGENT[p.agent_name] || 0) + 1;
+    }
+  });
+
+  const RULE_META = {
+    mees_breach: {
+      label: "Cold Home (EPC F/G)",
+      plainTitle: "Fails Minimum Energy Standard (EPC Rated F or G)",
+      plainDesc: "Rented homes must reach at least Energy Band E. This building's matched Energy Performance Certificate is rated F or G, and no valid exemption was found on the national register.",
+      cls: "tag-mees"
+    },
+    room_count_inflation: {
+      label: "Extra Bedrooms vs EPC",
+      plainTitle: "More Bedrooms Advertised Than Recorded on Official Energy Certificate",
+      plainDesc: "The OpenRent advert lists more bedrooms than the building's official Energy Performance Certificate records as habitable rooms, or the floor area is too small for that many legal bedrooms (6.51 m² minimum).",
+      cls: "tag-rooms"
+    },
+    no_licence_mandatory: {
+      label: "Unlicensed HMO (5+ Sharers)",
+      plainTitle: "No Mandatory HMO Licence Found on Council Register (5+ People)",
+      plainDesc: "Shared homes with 5 or more people from 2+ households must hold a Mandatory HMO Licence. No matching licence was found at this location on the council's register.",
+      cls: "tag-mandatory"
+    },
+    no_licence_additional: {
+      label: "Unlicensed HMO (3–4 Sharers)",
+      plainTitle: "No Council Additional HMO Licence Found (3–4 People)",
+      plainDesc: "This council requires 3–4 person shared homes to hold an Additional HMO Licence. No matching licence was found on the council's register.",
+      cls: "tag-additional"
+    },
+    no_licence_selective: {
+      label: "Unlicensed Rental (Selective Area)",
+      plainTitle: "No Selective Rental Licence Found in Designated Area",
+      plainDesc: "This property sits in a council Selective Licensing zone where all private rentals require a council licence, and no matching licence was found.",
+      cls: "tag-selective"
+    },
+    discriminatory_terms: {
+      label: "Refuses Benefits ('No DSS')",
+      plainTitle: "Advert Refuses Benefit Claimants ('No DSS' / 'No Universal Credit')",
+      plainDesc: "The advert wording turns away people receiving Housing Benefit or Universal Credit. Blanket 'No DSS' exclusions have been ruled unlawful indirect discrimination.",
+      cls: "tag-dss"
+    },
+    undersized_room_indicator: {
+      label: "Unusually Cheap Room (<6.51m² Risk)",
+      plainTitle: "Room Rent Far Below Local Average (Possible Box Room)",
+      plainDesc: "Priced below 55% of the typical room rent in this postcode area, which is a common indicator of a partitioned room smaller than the 6.51 m² legal minimum.",
+      cls: "tag-cheap"
+    }
+  };
+
+  let state = {
+    search: "",
+    council: "ALL",
+    severity: "ALL",
+    sortBy: "concern",
+    onlyMultiLandlord: false,
+    showUncertaintyHalos: true,
+    showPortfolioArcs: true,
+    activeRules: new Set(Object.keys(RULE_META)),
+    selectedListingId: null,
+    selectedAgent: null,
+    viewMode: "map",     // "map" | "graph"
+    mobileTab: "list",   // "list" | "map" | "inspector" | "landlords"
+    theme: "light"       // "light" | "dark"
+  };
+
+  function openrentUrl(p) {
+    if (p.url && p.url.startsWith("http")) return p.url;
+    const numId = String(p.listing_id || "").replace(/^openrent-/, "");
+    return `https://www.openrent.co.uk/${numId}`;
+  }
+
+  function plainAddressConfidence(p) {
+    const sv = p.sv_verification;
+    if (sv && sv.status === "confirmed_match") {
+      return {
+        badge: "Street View Confirmed",
+        summary: `House frontage matched via Street View (${sv.sv_reverse_address || "exact door confirmed"}).`,
+        cls: "tag-sv"
+      };
+    }
+    if (p.uncertainty_radius_m >= 50) {
+      return {
+        badge: "Street-Level Only",
+        summary: "OpenRent only gave a street-level pin here. Exact door number on the street needs checking.",
+        cls: "tag-method"
+      };
+    }
+    if (p.has_closer_non_epc_uprn) {
+      return {
+        badge: `Nearby Building (±${p.uncertainty_radius_m}m)`,
+        summary: `Matched to an EPC building near the advert pin, but another building without an EPC sits ${p.closer_uprn_dist_m || "a few "}m closer to the pin.`,
+        cls: "tag-rooms"
+      };
+    }
+    if (p.top_p_identity >= 0.90) {
+      return {
+        badge: `High Address Match (±${p.uncertainty_radius_m}m)`,
+        summary: `The advert map pin closely matches the building's official Ordnance Survey point (±${p.uncertainty_radius_m}m).`,
+        cls: "tag-sv"
+      };
+    }
+    return {
+      badge: `Approximate Pin (±${p.uncertainty_radius_m}m)`,
+      summary: `Matched to the closest candidate building within ±${p.uncertainty_radius_m}m of the OpenRent map pin.`,
+      cls: "tag-method"
+    };
+  }
+
+  function plainConcernLevel(p) {
+    if (p.severity === "strong") {
+      return { label: "High Concern", detail: "Strong Evidence of Breach", isStrong: true };
+    }
+    return { label: "Needs Review", detail: "Potential Rule Issue", isStrong: false };
+  }
+
+  // --- Mobile Tab Switching ---
+  const workspaceEl = document.getElementById("main-workspace");
+  function setMobileTab(tabName) {
+    state.mobileTab = tabName;
+    if (workspaceEl) {
+      workspaceEl.setAttribute("data-mobile-tab", tabName);
+    }
+    document.querySelectorAll(".mobile-tab-btn").forEach(btn => {
+      btn.classList.toggle("active", btn.getAttribute("data-tab") === tabName);
+    });
+    if (tabName === "map") {
+      setTimeout(() => map.invalidateSize(), 60);
+    }
+    if (tabName === "landlords" && state.viewMode === "graph") {
+      drawGraph();
+    }
+  }
+  window.__setMobileTab = setMobileTab;
+  document.querySelectorAll(".mobile-tab-btn").forEach(btn => {
+    btn.addEventListener("click", () => setMobileTab(btn.getAttribute("data-tab")));
+  });
+
+  // --- 1. Initialize Leaflet Geospatial Map ---
+  const map = L.map("map-container", {
+    center: [52.55, -1.15],
+    zoom: 6,
+    zoomControl: false,
+    preferCanvas: true
+  });
+  L.control.zoom({ position: "bottomright" }).addTo(map);
+
+  const tilesLight = L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+    attribution: '&copy; OpenStreetMap &copy; CARTO',
+    maxZoom: 20
+  }).addTo(map);
+  const tilesDark = L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+    attribution: '&copy; OpenStreetMap &copy; CARTO',
+    maxZoom: 20
+  });
+  const tilesStreet = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: '&copy; OpenStreetMap contributors',
+    maxZoom: 19
+  });
+
+  let currentTileMode = "light"; // "light" | "street" | "dark"
+  function setBasemap(mode) {
+    [tilesLight, tilesDark, tilesStreet].forEach(layer => {
+      if (map.hasLayer(layer)) map.removeLayer(layer);
+    });
+    currentTileMode = mode;
+    if (mode === "dark") tilesDark.addTo(map);
+    else if (mode === "street") tilesStreet.addTo(map);
+    else tilesLight.addTo(map);
+  }
+
+  document.getElementById("btn-basemap").addEventListener("click", () => {
+    if (currentTileMode === "light") setBasemap("street");
+    else if (currentTileMode === "street") setBasemap("dark");
+    else setBasemap("light");
+  });
+
+  // Editorial Light / Dark Theme Toggle (Improvement #5)
+  const btnTheme = document.getElementById("btn-theme");
+  if (btnTheme) {
+    btnTheme.addEventListener("click", () => {
+      state.theme = state.theme === "light" ? "dark" : "light";
+      if (state.theme === "dark") {
+        document.documentElement.setAttribute("data-theme", "dark");
+        btnTheme.textContent = "Light Theme";
+        setBasemap("dark");
+      } else {
+        document.documentElement.removeAttribute("data-theme");
+        btnTheme.textContent = "Dark Theme";
+        setBasemap("light");
+      }
+      drawGraph();
+    });
+  }
+
+  const haloLayer = L.layerGroup().addTo(map);
+  const arcLayer = L.layerGroup().addTo(map);
+  const markerLayer = L.layerGroup().addTo(map);
+  const markerById = {};
+
+  function filteredProperties() {
+    const list = (DATA.properties || []).filter(p => {
+      if (state.council !== "ALL" && p.council !== state.council) return false;
+      if (state.severity === "strong" && p.severity !== "strong") return false;
+      if (state.severity === "sv" && !p.sv_verification) return false;
+      if (state.onlyMultiLandlord && state.selectedAgent && p.agent_name !== state.selectedAgent) return false;
+      if (state.search) {
+        const q = state.search.toLowerCase();
+        const hay = `${p.address} ${p.agent_name} ${p.council} ${p.postcode_outward} ${p.listing_id}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (p.flag_kinds && p.flag_kinds.length > 0) {
+        const anyMatch = p.flag_kinds.some(k => state.activeRules.has(k));
+        if (!anyMatch) return false;
+      }
+      return true;
+    });
+
+    // Multi-Sort Controls (Improvement #4)
+    list.sort((a, b) => {
+      if (state.sortBy === "address_match") {
+        const svA = (a.sv_verification && a.sv_verification.status === "confirmed_match") ? 1 : 0;
+        const svB = (b.sv_verification && b.sv_verification.status === "confirmed_match") ? 1 : 0;
+        if (svB !== svA) return svB - svA;
+        return (a.uncertainty_radius_m || 99) - (b.uncertainty_radius_m || 99);
+      }
+      if (state.sortBy === "rent_desc") {
+        return (b.rent_pcm || 0) - (a.rent_pcm || 0);
+      }
+      if (state.sortBy === "rent_asc") {
+        return (a.rent_pcm || 99999) - (b.rent_pcm || 99999);
+      }
+      if (state.sortBy === "bedrooms_desc") {
+        return (b.bedrooms || 0) - (a.bedrooms || 0);
+      }
+      if (state.sortBy === "portfolio_desc") {
+        const pA = PORTFOLIO_SIZE_BY_AGENT[a.agent_name] || 1;
+        const pB = PORTFOLIO_SIZE_BY_AGENT[b.agent_name] || 1;
+        if (pB !== pA) return pB - pA;
+        return b.max_p_joint - a.max_p_joint;
+      }
+      // Default: "concern" (strong first, then max_p_joint)
+      const sA = a.severity === "strong" ? 1 : 0;
+      const sB = b.severity === "strong" ? 1 : 0;
+      if (sB !== sA) return sB - sA;
+      return b.max_p_joint - a.max_p_joint;
+    });
+
+    return list;
+  }
+
+  function renderRuleChips() {
+    const container = document.getElementById("rule-chips");
+    container.innerHTML = "";
+    Object.entries(RULE_META).forEach(([key, meta]) => {
+      const span = document.createElement("span");
+      const active = state.activeRules.has(key);
+      span.className = `chip ${meta.cls} ${active ? "" : "off"}`;
+      span.textContent = meta.label;
+      span.title = "Click to filter by this issue; double-click for plain-English guide";
+      span.addEventListener("click", () => {
+        if (state.activeRules.has(key) && state.activeRules.size > 1) {
+          state.activeRules.delete(key);
+        } else if (!state.activeRules.has(key)) {
+          state.activeRules.add(key);
+        } else {
+          Object.keys(RULE_META).forEach(k => state.activeRules.add(k));
+        }
+        renderRuleChips();
+        refreshAll();
+      });
+      span.addEventListener("dblclick", (e) => {
+        e.stopPropagation();
+        openGlossaryModal(key);
+      });
+      container.appendChild(span);
+    });
+  }
+
+  function drawPortfolioArcs(propsForAgent) {
+    arcLayer.clearLayers();
+    if (!state.showPortfolioArcs || !propsForAgent || propsForAgent.length < 2) return;
+
+    const lats = propsForAgent.map(p => p.lat);
+    const lngs = propsForAgent.map(p => p.lng);
+    const cLat = lats.reduce((a, b) => a + b, 0) / lats.length;
+    const cLng = lngs.reduce((a, b) => a + b, 0) / lngs.length;
+
+    L.circleMarker([cLat, cLng], {
+      radius: 6,
+      color: "#1d4ed8",
+      fillColor: "#3b82f6",
+      fillOpacity: 0.9,
+      weight: 2
+    }).bindTooltip(`Landlord Portfolio Centre: ${propsForAgent[0].agent_name} (${propsForAgent.length} homes)`).addTo(arcLayer);
+
+    propsForAgent.forEach(p => {
+      const pts = [];
+      const dLat = p.lat - cLat;
+      const dLng = p.lng - cLng;
+      const offsetLat = (cLat + p.lat) / 2 + dLng * 0.16;
+      const offsetLng = (cLng + p.lng) / 2 - dLat * 0.16;
+      for (let t = 0; t <= 20; t++) {
+        const u = t / 20;
+        const lat = (1 - u) * (1 - u) * cLat + 2 * (1 - u) * u * offsetLat + u * u * p.lat;
+        const lng = (1 - u) * (1 - u) * cLng + 2 * (1 - u) * u * offsetLng + u * u * p.lng;
+        pts.push([lat, lng]);
+      }
+      L.polyline(pts, {
+        color: "#1d4ed8",
+        weight: 2,
+        opacity: 0.75,
+        dashArray: "4, 5"
+      }).addTo(arcLayer);
+    });
+  }
+
+  function buildMapPopupHtml(p) {
+    const concern = plainConcernLevel(p);
+    const addrConf = plainAddressConfidence(p);
+    const url = openrentUrl(p);
+    const issueLabels = (p.flag_kinds || []).map(k => (RULE_META[k] ? RULE_META[k].label : k)).join(" · ");
+    const rentStr = p.rent_pcm ? `£${p.rent_pcm}/mo` : "Rent N/A";
+    const bedStr = p.bedrooms ? `${p.bedrooms} bed` : "? bed";
+
+    return `
+      <div class="map-popup-box">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
+          <div class="map-popup-title">${p.address}</div>
+          <span class="score-badge ${concern.isStrong ? "strong" : ""}">${concern.label}</span>
+        </div>
+        <div class="map-popup-meta">
+          <strong>${rentStr}</strong> · ${bedStr} · ${p.council}<br/>
+          Landlord/Agent: <strong>${p.agent_name}</strong>
+        </div>
+        <div style="font-size:0.72rem;margin-bottom:5px;">
+          <strong>Flagged Issues:</strong> ${issueLabels || "Flagged for review"}
+        </div>
+        <div style="font-size:0.69rem;color:var(--text-2);">
+          <strong>Location Match:</strong> ${addrConf.badge}
+        </div>
+        <div class="map-popup-actions">
+          <a class="btn btn-sm openrent-btn" href="${url}" target="_blank" rel="noopener">View on OpenRent ↗</a>
+          <button class="btn btn-sm primary" type="button" onclick="window.__inspectFromPopup('${p.listing_id}')">Full Record</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderMapAndList() {
+    const props = filteredProperties();
+    const countText = `${props.length} propert${props.length === 1 ? "y" : "ies"}`;
+    document.getElementById("filtered-count").textContent = countText;
+    const mobCountEl = document.getElementById("mobile-list-count");
+    if (mobCountEl) mobCountEl.textContent = props.length;
+
+    haloLayer.clearLayers();
+    markerLayer.clearLayers();
+    Object.keys(markerById).forEach(k => delete markerById[k]);
+
+    const listEl = document.getElementById("property-list");
+    listEl.innerHTML = "";
+
+    props.forEach(p => {
+      const isStrong = p.severity === "strong";
+      const isSvConfirmed = p.sv_verification && p.sv_verification.status === "confirmed_match";
+      const isSelected = p.listing_id === state.selectedListingId || (state.selectedAgent && p.agent_name === state.selectedAgent);
+
+      const pinColor = isSvConfirmed ? "#047857" : (isStrong ? "#b91c1c" : "#b45309");
+
+      if (state.showUncertaintyHalos && (isSelected || map.getZoom() >= 13 || isStrong || isSvConfirmed)) {
+        const haloColor = isSvConfirmed ? "#047857" : (p.has_closer_non_epc_uprn ? "#b91c1c" : "#b45309");
+        L.circle([p.lat, p.lng], {
+          radius: p.uncertainty_radius_m || 22,
+          color: haloColor,
+          weight: isSelected ? 2.2 : 1.2,
+          dashArray: isSvConfirmed ? null : "4, 4",
+          fillColor: haloColor,
+          fillOpacity: isSelected ? 0.24 : 0.12
+        }).addTo(haloLayer);
+
+        if (p.sv_verification && p.sv_verification.sv_lat && p.sv_verification.sv_heading != null) {
+          const svLat = p.sv_verification.sv_lat;
+          const svLng = p.sv_verification.sv_lng;
+          const hdgRad = (p.sv_verification.sv_heading * Math.PI) / 180.0;
+          const rayLenDeg = 0.00022;
+          const endLat = svLat + Math.cos(hdgRad) * rayLenDeg;
+          const endLng = svLng + (Math.sin(hdgRad) * rayLenDeg) / Math.cos((svLat * Math.PI) / 180.0);
+          L.polyline([[svLat, svLng], [endLat, endLng]], {
+            color: "#047857",
+            weight: 3,
+            opacity: 0.9
+          }).bindTooltip(`Street View Camera Angle (${Math.round(p.sv_verification.sv_heading)}°)`).addTo(haloLayer);
+        }
+      }
+
+      const marker = L.circleMarker([p.lat, p.lng], {
+        radius: isSelected ? 8.5 : (isStrong ? 6.5 : 5.5),
+        color: isSelected ? "#111827" : "#ffffff",
+        fillColor: pinColor,
+        fillOpacity: 0.92,
+        weight: isSelected ? 2.5 : 1.4
+      });
+      marker.bindPopup(buildMapPopupHtml(p), { maxWidth: 290 });
+      marker.on("click", () => selectProperty(p.listing_id, false, false));
+      marker.addTo(markerLayer);
+      markerById[p.listing_id] = marker;
+    });
+
+    props.slice(0, 180).forEach(p => {
+      const card = document.createElement("div");
+      const isStrong = p.severity === "strong";
+      const isSvConfirmed = p.sv_verification && p.sv_verification.status === "confirmed_match";
+      const concern = plainConcernLevel(p);
+      const addrConf = plainAddressConfidence(p);
+      const url = openrentUrl(p);
+      const portfolioCount = PORTFOLIO_SIZE_BY_AGENT[p.agent_name] || 1;
+
+      card.className = `prop-card ${isStrong ? "strong" : ""} ${isSvConfirmed ? "sv-confirmed" : ""} ${p.listing_id === state.selectedListingId ? "selected" : ""}`;
+
+      const tagsHtml = (p.flag_kinds || []).map(k => {
+        const m = RULE_META[k] || { label: k, cls: "tag-method" };
+        return `<span class="chip ${m.cls}" data-rule="${k}">${m.label}</span>`;
+      }).join("");
+
+      const addrBadgeHtml = `<span class="chip ${addrConf.cls}">${addrConf.badge}</span>`;
+
+      card.innerHTML = `
+        <div class="card-top">
+          <div class="card-addr">${p.address}</div>
+          <span class="score-badge ${concern.isStrong ? "strong" : ""}">${concern.label}</span>
+        </div>
+        <div class="card-meta">
+          <span><strong>${p.rent_pcm ? "£" + p.rent_pcm + "/mo" : "Rent N/A"}</strong></span>
+          <span>${p.bedrooms ? p.bedrooms + " bedrooms" : "Room let"}</span>
+          <span>${p.council}</span>
+          <span>Landlord: <strong>${p.agent_name}</strong>${portfolioCount > 1 ? ` (${portfolioCount} listings)` : ""}</span>
+        </div>
+        <div class="card-tags">${tagsHtml}${addrBadgeHtml}</div>
+        <div class="card-footer-links">
+          <a class="direct-link" href="${url}" target="_blank" rel="noopener" onclick="event.stopPropagation();">View on OpenRent ↗</a>
+          <span style="color:var(--text-2);font-size:0.69rem;">Click card for full details →</span>
+        </div>
+      `;
+      card.addEventListener("click", () => {
+        const isMobile = window.innerWidth <= 900;
+        selectProperty(p.listing_id, !isMobile, isMobile);
+      });
+      listEl.appendChild(card);
+    });
+
+    if (state.selectedAgent) {
+      const agentProps = (DATA.properties || []).filter(p => p.agent_name === state.selectedAgent);
+      drawPortfolioArcs(agentProps);
+    }
+  }
+
+  function updateUrlParams(listingId, agentName) {
+    try {
+      const url = new URL(window.location.href);
+      if (listingId) url.searchParams.set("listing", listingId);
+      else url.searchParams.delete("listing");
+      if (agentName && agentName !== "Unattributed Agent") url.searchParams.set("landlord", agentName);
+      else url.searchParams.delete("landlord");
+      window.history.replaceState({}, "", url.toString());
+    } catch (e) {}
+  }
+
+  function selectProperty(listingId, flyTo, switchToInspectorOnMobile) {
+    state.selectedListingId = listingId;
+    const p = (DATA.properties || []).find(x => x.listing_id === listingId);
+    if (!p) return;
+    state.selectedAgent = p.agent_name !== "Unattributed Agent" ? p.agent_name : null;
+    updateUrlParams(p.listing_id, state.selectedAgent);
+
+    if (flyTo && state.viewMode === "map") {
+      map.flyTo([p.lat, p.lng], Math.max(map.getZoom(), 16), { duration: 0.65 });
+      setTimeout(() => {
+        if (markerById[p.listing_id]) markerById[p.listing_id].openPopup();
+      }, 450);
+    }
+    renderInspector(p);
+    renderMapAndList();
+    if (state.viewMode === "graph") {
+      focusGraphNode(p.cluster_id || `agent:${p.agent_name}`);
+    }
+    if (switchToInspectorOnMobile && window.innerWidth <= 900) {
+      setMobileTab("inspector");
+    }
+  }
+
+  window.__inspectFromPopup = function(listingId) {
+    selectProperty(listingId, false, true);
+    if (window.innerWidth <= 900) {
+      setMobileTab("inspector");
+    }
+  };
+
+  window.__showOnMap = function(listingId) {
+    const p = (DATA.properties || []).find(x => x.listing_id === listingId);
+    if (!p) return;
+    if (window.innerWidth <= 900) {
+      setMobileTab("map");
+    }
+    setTimeout(() => {
+      map.flyTo([p.lat, p.lng], 17, { duration: 0.6 });
+      if (markerById[p.listing_id]) markerById[p.listing_id].openPopup();
+    }, 100);
+  };
+
+  function selectLandlord(agentName, switchMobile) {
+    state.selectedAgent = agentName;
+    const agentProps = (DATA.properties || []).filter(p => p.agent_name === agentName);
+    if (agentProps.length > 0) {
+      state.selectedListingId = agentProps[0].listing_id;
+      updateUrlParams(state.selectedListingId, agentName);
+      renderInspector(agentProps[0]);
+      if (state.viewMode === "map") {
+        const bounds = L.latLngBounds(agentProps.map(p => [p.lat, p.lng]));
+        map.flyToBounds(bounds.pad(0.28), { duration: 0.75, maxZoom: 15 });
+      }
+    }
+    renderMapAndList();
+    renderLandlordLeaderboard();
+    if (switchMobile && window.innerWidth <= 900) {
+      setMobileTab("map");
+    }
+  }
+
+  // Improvement #1: Plain-English Renter & Council Check Guide tailored to the property's flags
+  function buildActionChecklistHtml(p) {
+    const steps = [];
+    const kinds = new Set(p.flag_kinds || []);
+    if (kinds.has("no_licence_mandatory") || kinds.has("no_licence_additional") || kinds.has("no_licence_selective")) {
+      steps.push(
+        `<li><strong>Check the Council Licence:</strong> Ask the landlord or agent for the HMO/Selective licence number, or verify with <strong>${p.council}</strong> Private Sector Housing. Renting an unlicensed property that requires a licence blocks 'no-fault' Section 21 eviction notices and allows tenants to claim back up to 12 months' rent via a Rent Repayment Order.</li>`
+      );
+    }
+    if (kinds.has("mees_breach")) {
+      steps.push(
+        `<li><strong>Request the Energy Performance Certificate (EPC):</strong> Landlords must provide a valid EPC free of charge. If the property is rated Band F or G without a registered exemption on the GOV.UK PRS Exemptions Register, it cannot legally be let.</li>`
+      );
+    }
+    if (kinds.has("room_count_inflation") || kinds.has("undersized_room_indicator")) {
+      steps.push(
+        `<li><strong>Check Bedroom Sizes & Fire Safety:</strong> Compare the number of bedrooms advertised (${p.bedrooms || "?"}) against the official EPC room count, and check that every single adult bedroom has at least <strong>6.51 m²</strong> of floor area with proper fire doors and escape routes.</li>`
+      );
+    }
+    if (kinds.has("discriminatory_terms")) {
+      steps.push(
+        `<li><strong>Save Advert Evidence ('No DSS'):</strong> Keep a copy or screenshot of the OpenRent listing wording. Blanket refusals to rent to benefit recipients have been ruled unlawful indirect discrimination under the Equality Act 2010.</li>`
+      );
+    }
+    if (p.has_closer_non_epc_uprn || p.uncertainty_radius_m >= 35) {
+      steps.push(
+        `<li><strong>Confirm the Exact Door Number First:</strong> Because OpenRent hides door numbers publicly, confirm the exact house number on the street before submitting a formal council report.</li>`
+      );
+    }
+    return steps.join("");
+  }
+
+  // Improvement #2: One-Click Case Summary Copy
+  window.__copyCaseSummary = function(listingId, btnEl) {
+    const p = (DATA.properties || []).find(x => x.listing_id === listingId);
+    if (!p) return;
+    const url = openrentUrl(p);
+    const addrConf = plainAddressConfidence(p);
+    const issuesText = (p.flag_kinds || []).map(k => {
+      const m = RULE_META[k];
+      return m ? `- ${m.plainTitle}` : `- ${k}`;
+    }).join("\n");
+    const evText = (p.evidence || []).map(e => `  * ${e}`).join("\n");
+
+    const text = [
+      `PROPERTY COMPLIANCE SUMMARY — ${p.address} (${p.council})`,
+      `OpenRent Listing: ${url} (${p.listing_id})`,
+      `Advertised Rent & Rooms: ${p.rent_pcm ? "£" + p.rent_pcm + "/month" : "N/A"} | ${p.bedrooms || "?"} bedrooms`,
+      `Landlord / Agent Name on Advert: ${p.agent_name}`,
+      `Location Match Quality: ${addrConf.badge} — ${addrConf.summary}`,
+      ``,
+      `Issues Flagged:`,
+      issuesText,
+      ``,
+      `Underlying Evidence Records:`,
+      evText
+    ].join("\n");
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        const orig = btnEl.textContent;
+        btnEl.textContent = "Copied Summary ✓";
+        setTimeout(() => { btnEl.textContent = orig; }, 2000);
+      });
+    }
+  };
+
+  // Improvement #3: Share Direct Link
+  window.__copyShareLink = function(listingId, btnEl) {
+    const p = (DATA.properties || []).find(x => x.listing_id === listingId);
+    if (!p) return;
+    updateUrlParams(p.listing_id, p.agent_name);
+    const shareUrl = window.location.href;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(shareUrl).then(() => {
+        const orig = btnEl.textContent;
+        btnEl.textContent = "Link Copied ✓";
+        setTimeout(() => { btnEl.textContent = orig; }, 2000);
+      });
+    }
+  };
+
+  function renderInspector(p) {
+    const box = document.getElementById("inspector-content");
+    const sibs = (DATA.properties || []).filter(x => x.agent_name === p.agent_name && p.agent_name !== "Unattributed Agent");
+    const concern = plainConcernLevel(p);
+    const addrConf = plainAddressConfidence(p);
+    const url = openrentUrl(p);
+    const numId = String(p.listing_id || "").replace(/^openrent-/, "");
+
+    // Plain-English Issue Cards
+    const plainIssuesHtml = (p.flag_kinds || []).map(k => {
+      const m = RULE_META[k] || {
+        label: k,
+        plainTitle: k,
+        plainDesc: "Flagged for compliance review.",
+        cls: "tag-method"
+      };
+      const g = GLOSSARY_BY_KEY[k] || {};
+      return `
+        <div class="plain-issue-card ${concern.isStrong ? "" : "review"}">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
+            <div class="plain-issue-title">${m.plainTitle}</div>
+            <button type="button" class="btn btn-sm" onclick="window.__openGlossary('${k}')">Rule Guide</button>
+          </div>
+          <div class="plain-issue-desc">${m.plainDesc}</div>
+          ${g.statute ? `<div style="font-size:0.68rem;color:var(--text-2);margin-top:4px;">Legal reference: ${g.statute}</div>` : ""}
+        </div>
+      `;
+    }).join("");
+
+    // Expandable Street View & Frontage Comparison
+    let svDetailsBlock = "";
+    if (p.sv_verification) {
+      const sv = p.sv_verification;
+      const svAddr = sv.sv_reverse_address || sv.sv_address || "Target Building";
+      const rayOff = sv.ray_lateral_offset_m != null ? sv.ray_lateral_offset_m : sv.ray_dist_m;
+      const svSum = sv.evidence_summary || sv.summary || "";
+      const cards = [];
+      if (sv.openrent_img_rel) {
+        cards.push(`
+          <div class="sv-img-card">
+            <img src="${sv.openrent_img_rel}" alt="OpenRent Exterior"/>
+            <div class="sv-img-cap">OpenRent Advert Photo</div>
+          </div>
+        `);
+      }
+      if (sv.sv_target_img_rel) {
+        cards.push(`
+          <div class="sv-img-card">
+            <img src="${sv.sv_target_img_rel}" alt="Street View Target"/>
+            <div class="sv-img-cap">Street View (${svAddr})</div>
+          </div>
+        `);
+      }
+      if (sv.sv_contrast_img_rel) {
+        cards.push(`
+          <div class="sv-img-card">
+            <img src="${sv.sv_contrast_img_rel}" alt="Street View Contrast"/>
+            <div class="sv-img-cap">Neighbour Control (${sv.contrast_address || "Same Street"})</div>
+          </div>
+        `);
+      }
+      const imgsHtml = cards.length ? `<div class="sv-compare-grid">${cards.join("")}</div>` : "";
+      svDetailsBlock = `
+        <details class="expandable-box" open>
+          <summary>Street View & House Frontage Verification (${sv.status.replace(/_/g, " ")})</summary>
+          <div class="expandable-body">
+            <div style="margin-bottom:5px;">
+              <strong>Street View Address:</strong> ${svAddr}<br/>
+              <strong>Camera Line-of-Sight Offset:</strong> ${rayOff != null ? rayOff + "m from building" : "N/A"} ·
+              <strong>Frontage Match Score:</strong> ${sv.target_similarity != null ? (sv.target_similarity * 100).toFixed(0) + "%" : "Interior photos only on advert"}
+              ${sv.contrast_margin != null ? ` (Margin vs neighbour down street: ${(sv.contrast_margin >= 0 ? "+" : "") + (sv.contrast_margin * 100).toFixed(1)}%)` : ""}
+            </div>
+            <div style="color:var(--text-2);font-size:0.71rem;">${svSum}</div>
+            ${imgsHtml}
+          </div>
+        </details>
+      `;
+    }
+
+    const evItems = (p.evidence || []).map(e => `<li>${e}</li>`).join("");
+    const actionStepsHtml = buildActionChecklistHtml(p);
+
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+        <div>
+          <h3 style="font-size:0.98rem;font-weight:800;color:var(--text-0);">${p.address}</h3>
+          <div style="font-size:0.74rem;color:var(--text-2);margin-top:2px;">
+            ${p.council} · <span class="chip ${addrConf.cls}" style="padding:1px 6px;">${addrConf.badge}</span>
+          </div>
+        </div>
+        <span class="score-badge ${concern.isStrong ? "strong" : ""}">${concern.label}</span>
+      </div>
+
+      <!-- Dedicated OpenRent Listing Info Box -->
+      <div class="openrent-infobox">
+        <div class="openrent-infobox-header">
+          <span style="font-size:0.74rem;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;color:var(--text-1);">
+            OpenRent Listing #${numId}
+          </span>
+          <a class="direct-link" href="${url}" target="_blank" rel="noopener" style="font-size:0.75rem;">
+            openrent.co.uk/${numId} ↗
+          </a>
+        </div>
+        <div class="openrent-kv-grid">
+          <div class="openrent-kv-item">
+            <span class="openrent-kv-lbl">Advertised Rent</span>
+            <span class="openrent-kv-val">${p.rent_pcm ? "£" + p.rent_pcm + " / month" : "Not stated"}</span>
+          </div>
+          <div class="openrent-kv-item">
+            <span class="openrent-kv-lbl">Advertised Bedrooms</span>
+            <span class="openrent-kv-val">${p.bedrooms ? p.bedrooms + " bedrooms" : "Room let"}</span>
+          </div>
+          <div class="openrent-kv-item">
+            <span class="openrent-kv-lbl">Landlord / Agent on Advert</span>
+            <span class="openrent-kv-val" style="color:var(--accent);cursor:pointer;text-decoration:underline;" onclick="window.__selectLandlord('${p.agent_name.replace(/'/g, "\\'")}')">
+              ${p.agent_name} (${sibs.length} flagged)
+            </span>
+          </div>
+          <div class="openrent-kv-item">
+            <span class="openrent-kv-lbl">Local Council Register</span>
+            <span class="openrent-kv-val">${p.council}${p.register_snapshot_date ? ` (${p.register_snapshot_date})` : " (FOI pending)"}</span>
+          </div>
+        </div>
+        <div class="openrent-actions">
+          <a class="btn openrent-btn btn-sm" href="${url}" target="_blank" rel="noopener">View Live Advert on OpenRent ↗</a>
+          <a class="btn btn-sm" href="${p.streetview_url}" target="_blank" rel="noopener">Google Street View ↗</a>
+          <button class="btn btn-sm" type="button" onclick="window.__showOnMap('${p.listing_id}')">Locate on Map</button>
+          <button class="btn btn-sm" type="button" onclick="window.__copyCaseSummary('${p.listing_id}', this)">Copy Case Summary</button>
+          <button class="btn btn-sm" type="button" onclick="window.__copyShareLink('${p.listing_id}', this)">Share Link</button>
+        </div>
+      </div>
+
+      <!-- Plain-English Explanation of Why This Property Was Flagged -->
+      <div style="margin-top:8px;">
+        <div style="font-size:0.75rem;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;color:var(--text-2);margin-bottom:6px;">
+          Why This Property Is Flagged (Plain English)
+        </div>
+        ${plainIssuesHtml}
+        <div style="font-size:0.73rem;color:var(--text-2);padding:6px 8px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:4px;">
+          <strong>Location Accuracy Note:</strong> ${addrConf.summary}
+        </div>
+      </div>
+
+      <!-- Expandable 1: What Renters & Councils Can Do -->
+      <details class="expandable-box" open>
+        <summary>What Renters & Council Officers Can Check</summary>
+        <div class="expandable-body">
+          <ul class="evidence-list" style="margin-top:0;">${actionStepsHtml}</ul>
+        </div>
+      </details>
+
+      ${svDetailsBlock}
+
+      <!-- Expandable 2: Technical, Statistical & Statutory Evidence -->
+      <details class="expandable-box">
+        <summary>Technical & Legal Evidence (Probabilities, EPC & Statutes)</summary>
+        <div class="expandable-body">
+          <div style="margin-bottom:6px;color:var(--text-2);">
+            We separate <strong>Address Match Probability</strong> (<code>p_identity</code>: how certain we are which building on the street the advert pin belongs to) from <strong>Breach Probability</strong> (<code>p_breach</code>: likelihood of a statutory breach at that building).
+          </div>
+          <div class="prob-bars">
+            <div class="prob-cell">
+              <div class="prob-num">${(p.top_p_identity * 100).toFixed(0)}%</div>
+              <div class="prob-lbl">Address Match (p_identity, ±${p.uncertainty_radius_m}m)</div>
+            </div>
+            <div class="prob-cell">
+              <div class="prob-num">${(p.top_p_breach * 100).toFixed(0)}%</div>
+              <div class="prob-lbl">Rule Breach (p_breach)</div>
+            </div>
+            <div class="prob-cell">
+              <div class="prob-num" style="color:var(--strong);">${(p.max_p_joint * 100).toFixed(1)}%</div>
+              <div class="prob-lbl">Combined Score (p_joint)</div>
+            </div>
+          </div>
+          <div style="font-weight:700;margin-top:6px;margin-bottom:4px;">Pipeline Audit Log & Matched Records:</div>
+          <ul class="evidence-list">${evItems}</ul>
+          <div style="margin-top:6px;font-size:0.69rem;color:var(--text-2);">
+            Coordinates: ${p.lat}, ${p.lng} · Cluster ID: <code>${p.cluster_id}</code> · Raw flags: <code>${p.reasons_raw}</code>
+          </div>
+        </div>
+      </details>
+    `;
+  }
+
+  function renderLandlordLeaderboard() {
+    const el = document.getElementById("landlord-list");
+    el.innerHTML = "";
+    (DATA.landlords || []).slice(0, 40).forEach(l => {
+      const row = document.createElement("div");
+      row.className = `prop-card ${l.n_strong > 0 ? "strong" : ""} ${state.selectedAgent === l.agent_name ? "selected" : ""}`;
+      row.innerHTML = `
+        <div class="card-top">
+          <div class="card-addr">${l.agent_name}</div>
+          <span class="score-badge ${l.n_strong > 0 ? "strong" : ""}">${l.n_properties} flagged homes</span>
+        </div>
+        <div class="card-meta">
+          <span>Councils: <strong>${l.councils.join(", ") || "Multi-area"}</strong></span>
+          <span>${l.n_streets} streets</span>
+          <span>${l.n_strong > 0 ? `${l.n_strong} high-concern` : "For review"}</span>
+        </div>
+      `;
+      row.addEventListener("click", () => selectLandlord(l.agent_name, true));
+      el.appendChild(row);
+    });
+  }
+
+  // Improvement #2: Export Filtered CSV
+  const btnExportCsv = document.getElementById("btn-export-csv");
+  if (btnExportCsv) {
+    btnExportCsv.addEventListener("click", () => {
+      const props = filteredProperties();
+      const headers = [
+        "listing_id", "address", "council", "rent_pcm", "bedrooms",
+        "agent_name", "concern_level", "flag_kinds", "uncertainty_radius_m",
+        "p_identity", "p_breach", "p_joint", "openrent_url", "evidence"
+      ];
+      const esc = v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+      const rows = props.map(p => [
+        p.listing_id,
+        p.address,
+        p.council,
+        p.rent_pcm || "",
+        p.bedrooms || "",
+        p.agent_name,
+        p.severity === "strong" ? "High Concern" : "Needs Review",
+        (p.flag_kinds || []).join("; "),
+        p.uncertainty_radius_m,
+        p.top_p_identity,
+        p.top_p_breach,
+        p.max_p_joint,
+        openrentUrl(p),
+        (p.evidence || []).join(" | ")
+      ].map(esc).join(","));
+
+      const csvContent = [headers.join(","), ...rows].join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = `landlord_radar_filtered_${props.length}_properties.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    });
+  }
+
+  // --- 2. In-Browser Force-Directed Graph Cluster Engine (Mouse + Touch) ---
+  const canvas = document.getElementById("network-canvas");
+  const ctx = canvas.getContext("2d");
+  let graphNodes = [];
+  let graphEdges = [];
+  let animTick = 0;
+  let hoveredNode = null;
+  let draggedNode = null;
+  let cam = { x: 0, y: 0, k: 1.0 };
+
+  function buildGraph() {
+    graphNodes = [];
+    graphEdges = [];
+    const nodeById = {};
+
+    const topLandlords = (DATA.landlords || []).slice(0, 28);
+    const propsByAgent = {};
+    (DATA.properties || []).forEach(p => {
+      propsByAgent[p.agent_name] = propsByAgent[p.agent_name] || [];
+      propsByAgent[p.agent_name].push(p);
+    });
+
+    const councilSet = new Set();
+    topLandlords.forEach(l => (l.councils || []).forEach(c => councilSet.add(c)));
+    const councilArr = Array.from(councilSet);
+    councilArr.forEach((cName, idx) => {
+      const angle = (2 * Math.PI * idx) / Math.max(1, councilArr.length);
+      const id = `council:${cName}`;
+      const n = {
+        id,
+        label: cName,
+        type: "council",
+        r: 15,
+        color: "#4f46e5",
+        x: Math.cos(angle) * 250,
+        y: Math.sin(angle) * 250,
+        vx: 0,
+        vy: 0
+      };
+      nodeById[id] = n;
+      graphNodes.push(n);
+    });
+
+    topLandlords.forEach((l, idx) => {
+      const angle = (2 * Math.PI * idx) / Math.max(1, topLandlords.length);
+      const lid = `landlord:${l.agent_name}`;
+      const lNode = {
+        id: lid,
+        label: `${l.agent_name} (${l.n_properties})`,
+        agent_name: l.agent_name,
+        type: "landlord",
+        r: Math.min(21, 8 + Math.sqrt(l.n_properties) * 2.3),
+        color: l.n_strong > 0 ? "#b91c1c" : "#1d4ed8",
+        x: Math.cos(angle) * 135,
+        y: Math.sin(angle) * 135,
+        vx: 0,
+        vy: 0,
+        meta: l
+      };
+      nodeById[lid] = lNode;
+      graphNodes.push(lNode);
+
+      (l.councils || []).forEach(cName => {
+        const cid = `council:${cName}`;
+        if (nodeById[cid]) {
+          graphEdges.push({ source: lNode, target: nodeById[cid], kind: "council" });
+        }
+      });
+
+      const lProps = (propsByAgent[l.agent_name] || []).slice(0, 14);
+      lProps.forEach((p, pIdx) => {
+        const pid = p.listing_id;
+        const pAngle = angle + (pIdx - lProps.length / 2) * 0.15;
+        const pNode = {
+          id: pid,
+          label: p.address,
+          listing_id: p.listing_id,
+          agent_name: p.agent_name,
+          type: "property",
+          r: p.severity === "strong" ? 6.2 : 4.8,
+          color: p.severity === "strong" ? "#b91c1c" : "#b45309",
+          x: lNode.x + Math.cos(pAngle) * 44,
+          y: lNode.y + Math.sin(pAngle) * 44,
+          vx: 0,
+          vy: 0,
+          meta: p
+        };
+        nodeById[pid] = pNode;
+        graphNodes.push(pNode);
+        graphEdges.push({ source: lNode, target: pNode, kind: "owns" });
+      });
+    });
+
+    const bridgeCount = topLandlords.filter(l => (l.councils || []).length >= 2).length;
+    document.getElementById("graph-stats").textContent =
+      `${graphNodes.length} nodes · ${graphEdges.length} links · ${bridgeCount} multi-council landlords`;
+  }
+
+  function stepGraphPhysics() {
+    if (state.viewMode !== "graph") return;
+    animTick++;
+
+    for (let i = 0; i < graphNodes.length; i++) {
+      const a = graphNodes[i];
+      for (let j = i + 1; j < graphNodes.length; j++) {
+        const b = graphNodes[j];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let d2 = dx * dx + dy * dy + 40;
+        if (d2 > 90000) continue;
+        let f = 400 / d2;
+        a.vx -= dx * f;
+        a.vy -= dy * f;
+        b.vx += dx * f;
+        b.vy += dy * f;
+      }
+    }
+
+    graphEdges.forEach(e => {
+      const dx = e.target.x - e.source.x;
+      const dy = e.target.y - e.source.y;
+      const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+      const targetLen = e.kind === "owns" ? 45 : 140;
+      const k = e.kind === "owns" ? 0.045 : 0.015;
+      const f = (dist - targetLen) * k;
+      const fx = (dx / dist) * f;
+      const fy = (dy / dist) * f;
+      e.source.vx += fx;
+      e.source.vy += fy;
+      e.target.vx -= fx;
+      e.target.vy -= fy;
+    });
+
+    graphNodes.forEach(n => {
+      if (n === draggedNode) return;
+      n.vx -= n.x * 0.0025;
+      n.vy -= n.y * 0.0025;
+      n.vx *= 0.82;
+      n.vy *= 0.82;
+      n.x += n.vx;
+      n.y += n.vy;
+    });
+
+    drawGraph();
+    requestAnimationFrame(stepGraphPhysics);
+  }
+
+  function drawGraph() {
+    const w = canvas.width = canvas.clientWidth;
+    const h = canvas.height = canvas.clientHeight;
+    if (!w || !h) return;
+    const isDark = state.theme === "dark";
+    ctx.clearRect(0, 0, w, h);
+    ctx.save();
+    ctx.translate(w / 2 + cam.x, h / 2 + cam.y);
+    ctx.scale(cam.k, cam.k);
+
+    graphEdges.forEach(e => {
+      const isHi = state.selectedAgent && (e.source.agent_name === state.selectedAgent || e.target.agent_name === state.selectedAgent);
+      ctx.beginPath();
+      ctx.moveTo(e.source.x, e.source.y);
+      ctx.lineTo(e.target.x, e.target.y);
+      ctx.strokeStyle = isHi
+        ? "#1d4ed8"
+        : (isDark ? "rgba(148, 163, 184, 0.24)" : "rgba(100, 116, 139, 0.28)");
+      ctx.lineWidth = isHi ? 2.0 : 1.0;
+      ctx.stroke();
+    });
+
+    graphNodes.forEach(n => {
+      const isHi = (state.selectedAgent && n.agent_name === state.selectedAgent) || (state.selectedListingId && n.listing_id === state.selectedListingId);
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, isHi ? n.r * 1.22 : n.r, 0, Math.PI * 2);
+      ctx.fillStyle = n.color;
+      ctx.fill();
+      ctx.lineWidth = isHi ? 2.4 : 1.2;
+      ctx.strokeStyle = isDark ? "#0f141c" : "#ffffff";
+      ctx.stroke();
+
+      if (n.type !== "property" || isHi || hoveredNode === n) {
+        ctx.font = n.type === "council" ? "bold 11px sans-serif" : "600 10px sans-serif";
+        ctx.fillStyle = isDark ? "#f3f4f6" : "#111827";
+        ctx.fillText(n.label, n.x + n.r + 4, n.y + 3);
+      }
+    });
+
+    ctx.restore();
+  }
+
+  function focusGraphNode(clusterId) {
+    drawGraph();
+  }
+
+  function pointerToGraphCoords(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      mx: (clientX - rect.left - canvas.width / 2 - cam.x) / cam.k,
+      my: (clientY - rect.top - canvas.height / 2 - cam.y) / cam.k
+    };
+  }
+
+  function handleGraphPointerDown(clientX, clientY) {
+    const { mx, my } = pointerToGraphCoords(clientX, clientY);
+    const hit = graphNodes.find(n => Math.hypot(n.x - mx, n.y - my) <= n.r + 6);
+    if (hit) {
+      draggedNode = hit;
+      if (hit.type === "landlord") selectLandlord(hit.agent_name, false);
+      if (hit.type === "property") selectProperty(hit.listing_id, false, false);
+      if (hit.type === "council") {
+        state.council = hit.label;
+        document.getElementById("select-council").value = hit.label;
+        refreshAll();
+      }
+    }
+  }
+
+  canvas.addEventListener("mousedown", e => handleGraphPointerDown(e.clientX, e.clientY));
+  window.addEventListener("mouseup", () => { draggedNode = null; });
+  canvas.addEventListener("mousemove", e => {
+    const { mx, my } = pointerToGraphCoords(e.clientX, e.clientY);
+    if (draggedNode) {
+      draggedNode.x = mx;
+      draggedNode.y = my;
+    } else {
+      hoveredNode = graphNodes.find(n => Math.hypot(n.x - mx, n.y - my) <= n.r + 4) || null;
+    }
+  });
+  // Touch support for mobile phones
+  canvas.addEventListener("touchstart", e => {
+    if (e.touches.length === 1) {
+      handleGraphPointerDown(e.touches[0].clientX, e.touches[0].clientY);
+    }
+  }, { passive: true });
+  canvas.addEventListener("touchmove", e => {
+    if (draggedNode && e.touches.length === 1) {
+      e.preventDefault();
+      const { mx, my } = pointerToGraphCoords(e.touches[0].clientX, e.touches[0].clientY);
+      draggedNode.x = mx;
+      draggedNode.y = my;
+    }
+  }, { passive: false });
+  canvas.addEventListener("touchend", () => { draggedNode = null; });
+
+  canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    cam.k = Math.min(2.8, Math.max(0.4, cam.k * (e.deltaY < 0 ? 1.1 : 0.9)));
+  });
+
+  // --- 3. UI Controls & Modals ---
+  document.getElementById("input-search").addEventListener("input", e => {
+    state.search = e.target.value;
+    renderMapAndList();
+  });
+  document.getElementById("select-council").addEventListener("change", e => {
+    state.council = e.target.value;
+    renderMapAndList();
+  });
+  document.getElementById("select-severity").addEventListener("change", e => {
+    state.severity = e.target.value;
+    renderMapAndList();
+  });
+  const selectSort = document.getElementById("select-sort");
+  if (selectSort) {
+    selectSort.addEventListener("change", e => {
+      state.sortBy = e.target.value;
+      renderMapAndList();
+    });
+  }
+  document.getElementById("btn-halos").addEventListener("click", e => {
+    state.showUncertaintyHalos = !state.showUncertaintyHalos;
+    e.currentTarget.classList.toggle("active", state.showUncertaintyHalos);
+    renderMapAndList();
+  });
+  document.getElementById("btn-arcs").addEventListener("click", e => {
+    state.showPortfolioArcs = !state.showPortfolioArcs;
+    e.currentTarget.classList.toggle("active", state.showPortfolioArcs);
+    renderMapAndList();
+  });
+
+  const btnMap = document.getElementById("btn-view-map");
+  const btnGraph = document.getElementById("btn-view-graph");
+  const graphContainer = document.getElementById("graph-container");
+
+  btnMap.addEventListener("click", () => {
+    state.viewMode = "map";
+    btnMap.classList.add("active");
+    btnGraph.classList.remove("active");
+    graphContainer.classList.remove("visible");
+    if (window.innerWidth <= 900) setMobileTab("map");
+    setTimeout(() => map.invalidateSize(), 50);
+  });
+  btnGraph.addEventListener("click", () => {
+    state.viewMode = "graph";
+    btnGraph.classList.add("active");
+    btnMap.classList.remove("active");
+    graphContainer.classList.add("visible");
+    if (window.innerWidth <= 900) setMobileTab("map");
+    requestAnimationFrame(stepGraphPhysics);
+  });
+
+  window.__openGlossary = function(focusKey) {
+    openGlossaryModal(focusKey);
+  };
+  window.__selectLandlord = function(agentName) {
+    selectLandlord(agentName, false);
+  };
+  window.__filterByCouncil = function(councilName) {
+    state.council = councilName;
+    document.getElementById("select-council").value = councilName;
+    document.getElementById("modal-foi").classList.remove("open");
+    refreshAll();
+  };
+
+  function openGlossaryModal(focusKey) {
+    const modal = document.getElementById("modal-glossary");
+    modal.classList.add("open");
+    if (focusKey) {
+      const el = document.getElementById(`gloss-${focusKey}`);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  document.getElementById("btn-open-splash").addEventListener("click", () => {
+    document.getElementById("modal-splash").classList.add("open");
+  });
+  document.getElementById("btn-close-splash").addEventListener("click", () => {
+    document.getElementById("modal-splash").classList.remove("open");
+  });
+  document.getElementById("btn-open-glossary").addEventListener("click", () => openGlossaryModal());
+  document.getElementById("btn-close-glossary").addEventListener("click", () => {
+    document.getElementById("modal-glossary").classList.remove("open");
+  });
+  document.getElementById("btn-open-foi").addEventListener("click", () => {
+    document.getElementById("modal-foi").classList.add("open");
+  });
+  document.getElementById("btn-close-foi").addEventListener("click", () => {
+    document.getElementById("modal-foi").classList.remove("open");
+  });
+
+  // Close modals when clicking outside the card
+  document.querySelectorAll(".modal-backdrop").forEach(backdrop => {
+    backdrop.addEventListener("click", e => {
+      if (e.target === backdrop) backdrop.classList.remove("open");
+    });
+  });
+
+  function refreshAll() {
+    renderMapAndList();
+    renderLandlordLeaderboard();
+  }
+
+  map.on("zoomend", () => renderMapAndList());
+
+  // Initial boot + URL Deep-Link Resolution (Improvement #3)
+  renderRuleChips();
+  buildGraph();
+  refreshAll();
+
+  const params = new URLSearchParams(window.location.search);
+  const deepListing = params.get("listing");
+  const deepLandlord = params.get("landlord");
+  if (deepListing || deepLandlord) {
+    document.getElementById("modal-splash").classList.remove("open");
+  }
+  if (deepListing && (DATA.properties || []).some(p => p.listing_id === deepListing)) {
+    selectProperty(deepListing, true, window.innerWidth <= 900);
+  } else if (deepLandlord) {
+    selectLandlord(deepLandlord, false);
+  } else if ((DATA.properties || []).length > 0) {
+    selectProperty(DATA.properties[0].listing_id, false, false);
+  }
+})();
+"""
+
+
+def render_dashboard_html(payload: dict[str, Any]) -> str:
+    """Render the full FastHTML document with embedded JSON state."""
+    stats = payload.get("stats", {})
+    councils = sorted({
+        str(p.get("council"))
+        for p in payload.get("properties", [])
+        if p.get("council") and p.get("council") != "Unresolved"
+    })
+
+    glossary_cards = [
+        Div(
+            Div(
+                Span(g["label"], cls=f"chip {g['badge_class']}"),
+                Span(g.get("short_label", ""), style="font-size:0.72rem;color:var(--text-2);"),
+                style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px;flex-wrap:wrap;",
+            ),
+            P(
+                g.get("plain_summary") or g["summary"],
+                style="font-size:0.79rem;color:var(--text-0);line-height:1.48;margin-bottom:6px;",
+            ),
+            P(
+                f"What renters & councils can check: {g.get('tenant_guidance') or g['enforcement']}",
+                style="font-size:0.75rem;color:var(--text-1);line-height:1.42;margin-bottom:4px;",
+            ),
+            Details(
+                Summary("Legal & Technical Reference"),
+                Div(
+                    P(f"Statute: {g['statute']}", style="font-weight:700;margin-bottom:4px;"),
+                    P(g["summary"], style="margin-bottom:4px;"),
+                    P(f"Enforcement: {g['enforcement']}"),
+                    cls="expandable-body",
+                ),
+                cls="expandable-box",
+            ),
+            id=f"gloss-{g['key']}",
+            cls="splash-step",
+            style="margin-bottom:10px;",
+        )
+        for g in payload.get("glossary", GLOSSARY_ITEMS)
+    ]
+
+    register_rows = [
+        Div(
+            Div(
+                Span(r["council"], style="font-weight:700;font-size:0.82rem;"),
+                Span(
+                    "Stale (>180d) — Mandatory HMO Flags Paused"
+                    if r.get("is_stale")
+                    else f"Active ({r.get('n_licences', 0):,} licences)",
+                    cls=f"chip {'tag-rooms' if r.get('is_stale') else 'tag-sv'}",
+                ),
+                style="display:flex;justify-content:space-between;align-items:center;gap:6px;",
+            ),
+            Div(
+                Span(
+                    f"Snapshot: {r.get('snapshot_date') or 'N/A'} ({r.get('age_days', '?')} days old)",
+                    style="font-size:0.72rem;color:var(--text-2);",
+                ),
+                Button(
+                    "Filter Council",
+                    type="button",
+                    cls="btn btn-sm",
+                    onclick=f"window.__filterByCouncil('{r['council']}')",
+                ),
+                style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;",
+            ),
+            cls="splash-step",
+        )
+        for r in payload.get("registers", [])
+    ]
+
+    foi_rows = [
+        Div(
+            Div(
+                Span(f["council"], style="font-weight:700;font-size:0.82rem;"),
+                Span(
+                    f["status"].upper(),
+                    cls=f"chip {'tag-sv' if f['status'] == 'submitted' else 'tag-additional'}",
+                ),
+                style="display:flex;justify-content:space-between;align-items:center;",
+            ),
+            Div(
+                A(
+                    f["wdtk_request_slug"] or f["url"],
+                    href=f["url"],
+                    target="_blank",
+                    rel="noopener",
+                    cls="direct-link",
+                    style="font-size:0.74rem;",
+                ),
+                style="margin-top:4px;",
+            ),
+            cls="splash-step",
+        )
+        for f in payload.get("foi_requests", [])
+    ]
+
+    doc = Html(
+        Head(
+            Meta(charset="utf-8"),
+            Meta(name="viewport", content="width=device-width, initial-scale=1, viewport-fit=cover"),
+            Title("Landlord Radar — Public Register & Rental Compliance Audit"),
+            Link(
+                rel="stylesheet",
+                href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
+            ),
+            Script(src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"),
+            Style(NotStr(APP_CSS)),
+        ),
+        Body(
+            # Top Header Bar
+            Header(
+                Div(
+                    Span(cls="brand-mark"),
+                    H1("LANDLORD RADAR"),
+                    Span(
+                        "Public Rental Compliance & HMO Register Audit",
+                        cls="brand-sub",
+                    ),
+                    cls="brand",
+                ),
+                Div(
+                    Div(
+                        Span(f"{stats.get('total_listings_audited', 0):,}", cls="kpi-val"),
+                        Span("Adverts Checked", cls="kpi-lbl"),
+                        cls="kpi-pill",
+                    ),
+                    Div(
+                        Span(str(stats.get("flagged_properties", 0)), cls="kpi-val"),
+                        Span("Flagged Homes", cls="kpi-lbl"),
+                        cls="kpi-pill",
+                    ),
+                    Div(
+                        Span(str(stats.get("strong_breaches", 0)), cls="kpi-val danger"),
+                        Span("High Concern", cls="kpi-lbl"),
+                        cls="kpi-pill",
+                    ),
+                    Div(
+                        Span(str(stats.get("repeat_landlords", 0)), cls="kpi-val"),
+                        Span("Repeat Landlords", cls="kpi-lbl"),
+                        cls="kpi-pill",
+                    ),
+                    Div(
+                        Span(str(stats.get("sv_verified_count", 0)), cls="kpi-val emerald"),
+                        Span("Street View Checked", cls="kpi-lbl"),
+                        cls="kpi-pill",
+                    ),
+                    cls="kpi-strip",
+                ),
+                Nav(
+                    Button("Map View", id="btn-view-map", cls="btn active"),
+                    Button("Landlord Network", id="btn-view-graph", cls="btn"),
+                    Button("Plain-English Guide", id="btn-open-glossary", cls="btn"),
+                    Button("Councils & FOI", id="btn-open-foi", cls="btn"),
+                    Button("Dark Theme", id="btn-theme", cls="btn"),
+                    Button("About & Method", id="btn-open-splash", cls="btn primary"),
+                    cls="nav-actions",
+                ),
+                cls="topbar",
+            ),
+            # Main 3-Column Workspace (or Tabbed Workspace on Mobile Phones)
+            Main(
+                # Left Sidebar: Filters + Property Directory
+                Aside(
+                    Div(
+                        Div(
+                            Span("Flagged Rental Properties", cls="panel-title"),
+                            Div(
+                                Span("0 properties", id="filtered-count", style="font-size:0.74rem;font-weight:700;color:var(--accent);"),
+                                Button("Export CSV", id="btn-export-csv", cls="btn btn-sm", title="Download filtered properties as CSV"),
+                                style="display:flex;align-items:center;gap:6px;",
+                            ),
+                            cls="panel-title-row",
+                        ),
+                        Input(
+                            type="text",
+                            id="input-search",
+                            placeholder="Search street, postcode, landlord, or OpenRent ID...",
+                            cls="input-ctrl",
+                        ),
+                        Div(
+                            Select(
+                                Option("All Councils", value="ALL"),
+                                *[Option(c, value=c) for c in councils],
+                                id="select-council",
+                                cls="select-ctrl",
+                            ),
+                            Select(
+                                Option("All Flagged Homes", value="ALL"),
+                                Option("High Concern Only", value="strong"),
+                                Option("Street View Checked", value="sv"),
+                                id="select-severity",
+                                cls="select-ctrl",
+                            ),
+                            Select(
+                                Option("Sort: Highest Concern", value="concern"),
+                                Option("Sort: Best Address Match", value="address_match"),
+                                Option("Sort: Largest Portfolio", value="portfolio_desc"),
+                                Option("Sort: Rent (High → Low)", value="rent_desc"),
+                                Option("Sort: Rent (Low → High)", value="rent_asc"),
+                                Option("Sort: Most Bedrooms", value="bedrooms_desc"),
+                                id="select-sort",
+                                cls="select-ctrl",
+                            ),
+                            cls="filter-grid-3",
+                        ),
+                        Div(id="rule-chips", cls="rule-chips"),
+                        cls="panel-header",
+                    ),
+                    Div(id="property-list", cls="scroll-list"),
+                    cls="panel-left",
+                ),
+                # Center Stage: Geospatial Map + Landlord Network Graph
+                Section(
+                    Div(
+                        Div(
+                            Button("Location Circles", id="btn-halos", cls="btn btn-sm active"),
+                            Button("Landlord Links", id="btn-arcs", cls="btn btn-sm active"),
+                            Button("Switch Map Style", id="btn-basemap", cls="btn btn-sm"),
+                            cls="map-ctrl-box",
+                        ),
+                        cls="map-overlay-top",
+                    ),
+                    Div(id="map-container"),
+                    Div(
+                        Div(
+                            Div(
+                                Span("Landlord & Council Connection Network", style="font-weight:700;font-size:0.84rem;color:var(--text-0);"),
+                                Span("Drag or tap any landlord, property, or council to highlight their connected homes.", style="font-size:0.73rem;color:var(--text-2);margin-left:8px;"),
+                            ),
+                            Span(id="graph-stats", style="font-size:0.73rem;color:var(--text-1);font-weight:600;"),
+                            style="padding:9px 14px;background:var(--bg-1);border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;",
+                        ),
+                        NotStr('<canvas id="network-canvas"></canvas>'),
+                        id="graph-container",
+                    ),
+                    Div(
+                        Div(Span(cls="dot", style="background:#b91c1c;"), Span("High Concern (Cold EPC F/G or Multiple Issues)"), cls="legend-row"),
+                        Div(Span(cls="dot", style="background:#b45309;"), Span("Needs Review (Unlicensed HMO, Extra Rooms, or 'No DSS')"), cls="legend-row"),
+                        Div(Span(cls="dot", style="background:#047857;"), Span("Street View Confirmed Building Match"), cls="legend-row"),
+                        Div(Span(cls="halo-sample"), Span("Dashed Circle = Approximate Street Pin Area (Smaller = More Exact)"), cls="legend-row"),
+                        cls="legend-box",
+                    ),
+                    cls="center-stage",
+                ),
+                # Right Sidebar: Selected Property Record + Repeat Landlords
+                Aside(
+                    Div(
+                        Div(
+                            Span("Selected Property Record", cls="panel-title"),
+                            Span("Plain-English Summary & Evidence", style="font-size:0.69rem;color:var(--text-2);"),
+                            cls="panel-title-row",
+                        ),
+                        id="inspector-section-header",
+                        cls="panel-header",
+                    ),
+                    Div(id="inspector-content", cls="inspector-box"),
+                    Div(
+                        Div(
+                            Span("Landlords With Multiple Flagged Homes", cls="panel-title"),
+                            Span("Click to view portfolio", style="font-size:0.68rem;color:var(--text-2);"),
+                            cls="panel-title-row",
+                        ),
+                        id="landlord-section-header",
+                        cls="panel-header",
+                    ),
+                    Div(id="landlord-list", cls="scroll-list"),
+                    cls="panel-right",
+                ),
+                id="main-workspace",
+                cls="workspace",
+                **{"data-mobile-tab": "list"},
+            ),
+            # Sticky Mobile Bottom Navigation Bar (Visible on <= 900px viewports)
+            Nav(
+                Button(
+                    NotStr('Properties (<span id="mobile-list-count">0</span>)'),
+                    type="button",
+                    cls="mobile-tab-btn active",
+                    **{"data-tab": "list"},
+                ),
+                Button(
+                    "Map",
+                    type="button",
+                    cls="mobile-tab-btn",
+                    **{"data-tab": "map"},
+                ),
+                Button(
+                    "Selected Record",
+                    type="button",
+                    cls="mobile-tab-btn",
+                    **{"data-tab": "inspector"},
+                ),
+                Button(
+                    "Landlords",
+                    type="button",
+                    cls="mobile-tab-btn",
+                    **{"data-tab": "landlords"},
+                ),
+                id="mobile-nav",
+                cls="mobile-tabbar",
+            ),
+            # 1. About & Methodology Modal (Open by default unless deep-linked)
+            Div(
+                Div(
+                    Div(
+                        Div(
+                            Span(cls="brand-mark"),
+                            H2("Why Landlord Radar Exists — Plain-English Overview", style="font-size:1.18rem;font-weight:800;"),
+                            style="display:flex;align-items:center;gap:10px;",
+                        ),
+                        P(
+                            "Rental websites like OpenRent hide house door numbers on public adverts. While that protects privacy, "
+                            "it also makes it easy for non-compliant landlords to advertise unlicensed shared houses (HMOs), "
+                            "cold homes with F or G energy ratings, overcrowded box rooms, and 'No DSS' benefit bans without tenants "
+                            "or council officers being able to cross-check the property.",
+                            style="font-size:0.84rem;color:var(--text-1);line-height:1.52;margin-top:8px;",
+                        ),
+                    ),
+                    Div(
+                        Div(
+                            H3("1. Matching Adverts to Official Energy & Map Records"),
+                            P(
+                                "Each OpenRent advert contains a map pin. We compare that pin against official Ordnance Survey "
+                                "building points and Energy Performance Certificates (EPCs). Dashed circles on the map show "
+                                "how exact the location match is — a small circle means a tight match; a wider circle means neighbouring houses are also possible."
+                            ),
+                            cls="splash-step",
+                        ),
+                        Div(
+                            H3("2. Up-to-Date Council HMO Registers (FOI Tracked)"),
+                            P(
+                                "We cross-check shared houses against local council HMO and Selective licence registers obtained via "
+                                "Freedom of Information requests. If a council's register is more than 6 months old, we pause "
+                                "unlicensed-HMO flags for that council so recently licensed homes are not unfairly flagged."
+                            ),
+                            cls="splash-step",
+                        ),
+                        Div(
+                            H3("3. Street View House Frontage Checks"),
+                            P(
+                                "For high-priority properties, we check the Google Street View camera angle embedded in the advert "
+                                "and compare the house frontage against nearby buildings down the street to confirm which exact building is being advertised."
+                            ),
+                            cls="splash-step",
+                        ),
+                        Div(
+                            H3("4. Connecting Repeat Landlords Across Boroughs"),
+                            P(
+                                "Many rogue operators manage dozens of shared houses across multiple council areas under slightly "
+                                "different agent names. Our landlord network groups these portfolios together so patterns are visible at a glance."
+                            ),
+                            cls="splash-step",
+                        ),
+                        cls="splash-grid",
+                    ),
+                    Details(
+                        Summary("Technical & Statistical Architecture (For Researchers & Enforcement Teams)"),
+                        Div(
+                            P(
+                                "Landlord Radar separates building identification probability (p_identity, derived from OSGB36 "
+                                "UPRN spatial density, postcode outward code, and Street View camera ray-casting) from conditional "
+                                "statutory breach probability (p_breach, derived from MEES reg 23, Housing Act 2004 Parts 2 & 3, "
+                                "EPC habitable room delta, and Equality Act s.19). Entity resolution across OpenRent agents and "
+                                "HMO licence holders is performed with Splink 4 Fellegi-Sunter linkage."
+                            ),
+                            cls="expandable-body",
+                        ),
+                        cls="expandable-box",
+                        style="margin-bottom:14px;",
+                    ),
+                    Div(
+                        Div(
+                            Span("Current Audit Summary:", style="font-size:0.78rem;font-weight:700;color:var(--accent);"),
+                            P(
+                                f"Checked {stats.get('total_listings_audited', 0):,} OpenRent adverts against "
+                                f"{stats.get('total_licences_indexed', 0):,} council licence records — identifying "
+                                f"{stats.get('flagged_properties', 0)} flagged properties, {stats.get('strong_breaches', 0)} "
+                                f"high-concern cases (including Band F/G energy breaches checked against the GOV.UK Exemptions Register), and "
+                                f"{stats.get('repeat_landlords', 0)} repeat landlords.",
+                                style="font-size:0.77rem;color:var(--text-1);margin-top:3px;line-height:1.45;",
+                            ),
+                        ),
+                        Button("Browse Flagged Properties →", id="btn-close-splash", cls="btn primary", style="padding:9px 16px;font-size:0.84rem;"),
+                        style="display:flex;justify-content:space-between;align-items:center;gap:14px;padding-top:12px;border-top:1px solid var(--border);flex-wrap:wrap;",
+                    ),
+                    cls="modal-card",
+                ),
+                id="modal-splash",
+                cls="modal-backdrop open",
+            ),
+            # 2. Plain-English Rules & Statutory Glossary Modal
+            Div(
+                Div(
+                    Div(
+                        H2("Plain-English Guide to Flagged Housing Rules", style="font-size:1.08rem;font-weight:800;"),
+                        Button("Close", id="btn-close-glossary", cls="btn btn-sm"),
+                        style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;",
+                    ),
+                    P(
+                        "Each tag on a property explains which housing standard may be affected. Click 'Legal & Technical Reference' on any card below to see the exact Act of Parliament and council enforcement powers.",
+                        style="font-size:0.78rem;color:var(--text-1);margin-bottom:12px;",
+                    ),
+                    *glossary_cards,
+                    cls="modal-card",
+                ),
+                id="modal-glossary",
+                cls="modal-backdrop",
+            ),
+            # 3. Council Register Freshness & WhatDoTheyKnow FOI Modal
+            Div(
+                Div(
+                    Div(
+                        H2("Council HMO Registers & Freedom of Information Tracker", style="font-size:1.08rem;font-weight:800;"),
+                        Button("Close", id="btn-close-foi", cls="btn btn-sm"),
+                        style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;",
+                    ),
+                    P(
+                        "Click 'Filter Council' on any authority below to view only properties in that borough. Where a council's HMO register is more than 180 days old, unlicensed-HMO flags are automatically paused until our Freedom of Information request returns a fresh register.",
+                        style="font-size:0.78rem;color:var(--text-1);margin-bottom:10px;",
+                    ),
+                    H3("Indexed Council Register Snapshots", style="font-size:0.84rem;margin-bottom:6px;"),
+                    Div(*register_rows, cls="splash-grid"),
+                    H3("WhatDoTheyKnow FOI Requests", style="font-size:0.84rem;margin:12px 0 6px 0;"),
+                    Div(*foi_rows, cls="splash-grid"),
+                    cls="modal-card",
+                ),
+                id="modal-foi",
+                cls="modal-backdrop",
+            ),
+            Script(NotStr(f"window.__LANDLORD_RADAR_DATA__ = {json.dumps(payload)};")),
+            Script(NotStr(APP_JS)),
+        ),
+    )
+    return "<!DOCTYPE html>\n" + to_xml(doc)
+
+
+def create_app(store_path: str | Path = "data/landlord_radar.duckdb") -> FastHTML:
+    """Create the live FastHTML ASGI application."""
+    app = FastHTML()
+    db_path = Path(store_path)
+
+    @app.get("/")
+    def index():
+        conn = connect(db_path)
+        try:
+            payload = build_frontend_payload(conn)
+        finally:
+            conn.close()
+        return NotStr(render_dashboard_html(payload))
+
+    @app.get("/api/data")
+    def api_data():
+        conn = connect(db_path)
+        try:
+            payload = build_frontend_payload(conn)
+        finally:
+            conn.close()
+        return JSONResponse(payload)
+
+    @app.get("/api/glossary")
+    def api_glossary():
+        return JSONResponse({"glossary": GLOSSARY_ITEMS})
+
+    return app
+
+
+def export_static_site(
+    store_path: str | Path,
+    out_dir: str | Path,
+    *,
+    streetview_cache_dir: str | Path | None = None,
+) -> Path:
+    """Export the FastHTML application and embedded DuckDB payload to a
+    self-contained static directory suitable for GitHub Pages (`spiruel.github.io`).
+    """
+    import shutil
+
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    conn = connect(Path(store_path))
+    try:
+        payload = build_frontend_payload(conn)
+    finally:
+        conn.close()
+
+    # Copy any cached Street View comparison images into out_dir/sv_assets/<listing_id>/
+    if streetview_cache_dir is not None and Path(streetview_cache_dir).exists():
+        sv_root = Path(streetview_cache_dir)
+        assets_dir = out / "sv_assets"
+        assets_dir.mkdir(parents=True, exist_ok=True)
+        for p in payload.get("properties", []):
+            sv = p.get("sv_verification")
+            if not sv:
+                continue
+            lid = p["listing_id"]
+            src_dir = sv_root / lid
+            if src_dir.is_dir():
+                dst_dir = assets_dir / lid
+                dst_dir.mkdir(parents=True, exist_ok=True)
+                for candidates_names, dst_name, key_name in [
+                    (("openrent_exterior.jpg", "openrent_ext.jpg"), "openrent_exterior.jpg", "openrent_img_rel"),
+                    (("target_sv.jpg", "sv_target.jpg"), "target_sv.jpg", "sv_target_img_rel"),
+                    (("contrast_sv.jpg", "sv_contrast.jpg"), "contrast_sv.jpg", "sv_contrast_img_rel"),
+                ]:
+                    for cand_name in candidates_names:
+                        src_img = src_dir / cand_name
+                        if src_img.exists():
+                            shutil.copy2(src_img, dst_dir / dst_name)
+                            sv[key_name] = f"sv_assets/{lid}/{dst_name}"
+                            break
+
+    html_str = render_dashboard_html(payload)
+    index_path = out / "index.html"
+    index_path.write_text(html_str, encoding="utf-8")
+    (out / "data.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return index_path

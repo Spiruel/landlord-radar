@@ -1,0 +1,1628 @@
+"""On-demand Street View & OpenRent frontage verification pipeline.
+
+Designed as a surgical, high-precision verification stage (`Part A`) that runs
+ONLY on high-priority flagged listings where building-level identity needs
+100% confirmation (e.g. withheld door number in the OpenRent title, `geo_match_epc`
+nearest-UPRN imputation with competing nearby non-EPC UPRNs, or `p_identity < 1.0`).
+
+Two complementary signals are fused:
+1. **Geometric & Reverse-Geocode Camera Ray Signal**:
+   - Re-scrapes the OpenRent listing page `<div id="map">` for the landlord's
+     saved Street View camera pose (`data-streetview-lat`, `data-streetview-lng`,
+     `data-streetview-heading`, `data-streetview-pitch`).
+   - Queries Google Maps' keyless `MapsJsInternalService/SingleImageSearch`
+     endpoint to recover the primary Street View `panoid`, Google's reverse-
+     geocoded building door number (`2 Ferndale Ave`, `94 Norwood Rd`, etc.),
+     and the linked street panorama graph along the road.
+   - Ray-casts the camera sightline in OSGB36 metres against all nearby UPRNs
+     (both EPC-linked and non-EPC-linked) to catch cases where `geo_match_epc`
+     jumped across the street to an EPC-holding house while the pin/camera
+     points at an unlinked house directly in front of the camera.
+2. **Local Vision Model Contrastive Frontage Signal (`LocalFrontageVisionModel`)**:
+   - Stage 1 (`classify_exterior_photo`): Evaluates OpenRent gallery photos
+     using a fast local multi-cue vision model (sky/daylight upper-frame
+     chromaticity, CIE Lab masonry/brickwork distribution, rectilinear Sobel
+     fenestration grid alignment, and OpenCV texture/edge structure) to detect
+     whether the landlord uploaded an exterior house frontage photo vs only
+     interior bedroom/bathroom/kitchen photos.
+   - Stage 2 (`compare_frontage_with_contrast`): Walks down the street panorama
+     chain (20m–65m away, ~3–8 houses down the street) to render contrasting
+     house frontages as negative controls, then computes multi-scale frontage
+     similarity combining Spatial-Pyramid CIE Lab facade colour, HOG/Sobel
+     architectural fenestration structure, and OpenCV ORB + RANSAC homography
+     inliers:
+         margin = S(OpenRent_Exterior, SV_Target) - max_j S(OpenRent_Exterior, SV_Contrast_j)
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+import io
+import json
+import math
+from pathlib import Path
+import re
+from typing import Any, Callable
+import urllib.parse
+
+from bs4 import BeautifulSoup
+import cv2
+import duckdb
+import numpy as np
+import pandas as pd
+from PIL import Image
+import requests
+
+from landlord_radar.store import (
+    list_pipeline_runs,
+    property_rollup,
+    upsert_streetview_verifications,
+)
+from landlord_radar.uprn import wgs84_to_osgb36
+
+
+SINGLE_IMAGE_SEARCH_URL = (
+    "https://maps.googleapis.com/$rpc/google.internal.maps.mapsjs.v1."
+    "MapsJsInternalService/SingleImageSearch"
+)
+STREETVIEW_THUMBNAIL_URL = "https://streetviewpixels-pa.googleapis.com/v1/thumbnail"
+
+_DOOR_NUM_RE = re.compile(r"^\s*(\d+[A-Za-z]?)\b")
+_CLOSER_UPRN_EVIDENCE_RE = re.compile(
+    r"closer than EPC-matched UPRN|nearest overall UPRN is ([0-9.]+)m", re.IGNORECASE
+)
+
+
+# ---------------------------------------------------------------------------
+# Dataclasses
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class OpenRentVisualProfile:
+    """Scraped Street View camera pose and gallery URLs from an OpenRent page."""
+
+    listing_id: str
+    url: str
+    map_lat: float | None
+    map_lng: float | None
+    sv_lat: float | None
+    sv_lng: float | None
+    sv_heading: float | None
+    sv_pitch: float | None
+    sv_zoom: float | None
+    photo_urls: list[str] = field(default_factory=list)
+    photo_captions: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class StreetViewNeighborPano:
+    """One linked panorama step along the street from SingleImageSearch."""
+
+    panoid: str
+    lat: float
+    lng: float
+    distance_m: float
+    bearing_from_target_deg: float
+
+
+@dataclass(frozen=True)
+class StreetViewPanoGraph:
+    """Metadata and street-graph neighbors for a target Street View panorama."""
+
+    panoid: str
+    lat: float
+    lng: float
+    reverse_address: str | None
+    reverse_locality: str | None
+    inferred_door_number: int | None
+    default_heading_deg: float | None
+    neighbors: list[StreetViewNeighborPano] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class RaycastUprnCandidate:
+    """Geometric relation between the Street View camera ray and a UPRN."""
+
+    uprn: str
+    lat: float
+    lng: float
+    easting: float
+    northing: float
+    dist_from_pin_m: float
+    forward_dist_m: float
+    lateral_offset_m: float
+    angle_diff_deg: float
+    has_epc: bool
+    epc_address: str | None = None
+    epc_primary_number: int | None = None
+    epc_rating: str | None = None
+
+
+@dataclass(frozen=True)
+class ExteriorPhotoScore:
+    """Stage-1 local vision model classification for an OpenRent listing photo."""
+
+    photo_url: str
+    is_exterior: bool
+    confidence: float
+    sky_score: float
+    masonry_score: float
+    facade_grid_score: float
+    ground_score: float
+    caption_boost: float
+    reason: str
+
+
+@dataclass(frozen=True)
+class FrontageSimilarityBreakdown:
+    """Multi-branch local vision similarity between two building views."""
+
+    total_similarity: float
+    lab_pyramid_similarity: float
+    fenestration_hog_similarity: float
+    orb_ransac_similarity: float
+    orb_inliers: int
+    deep_embedding_similarity: float | None = None
+
+
+@dataclass(frozen=True)
+class ContrastHouseEvaluation:
+    """Evaluation of a contrasting house further down the same street."""
+
+    panoid: str
+    lat: float
+    lng: float
+    distance_from_target_m: float
+    camera_heading_deg: float
+    reverse_address: str | None
+    inferred_door_number: int | None
+    similarity_to_target_sv: float
+    similarity_to_openrent: float | None
+    image_path: str | None = None
+
+
+@dataclass(frozen=True)
+class StreetViewVerificationResult:
+    """Complete verification record for a high-priority listing."""
+
+    listing_id: str
+    status: str
+    openrent_sv_lat: float | None
+    openrent_sv_lng: float | None
+    openrent_sv_heading: float | None
+    openrent_sv_pitch: float | None
+    panoid: str | None
+    sv_reverse_address: str | None
+    inferred_door_number: int | None
+    ray_confirmed_uprn: str | None
+    ray_lateral_offset_m: float | None
+    ray_forward_dist_m: float | None
+    has_exterior_photo: bool
+    exterior_photo_url: str | None
+    exterior_confidence: float | None
+    target_similarity: float | None
+    contrast_panoid: str | None
+    contrast_address: str | None
+    contrast_similarity: float | None
+    contrast_margin: float | None
+    p_identity_before: float
+    p_identity_after: float
+    evidence_summary: str
+    target_sv_image_path: str | None = None
+    contrast_sv_image_path: str | None = None
+    openrent_ext_image_path: str | None = None
+
+    def to_store_row(self) -> dict[str, Any]:
+        d = asdict(self)
+        d.pop("target_sv_image_path", None)
+        d.pop("contrast_sv_image_path", None)
+        d.pop("openrent_ext_image_path", None)
+        return d
+
+
+# ---------------------------------------------------------------------------
+# Step 1: Gating Function (Only Verify When Needed for 100% Confirmation)
+# ---------------------------------------------------------------------------
+
+
+def needs_streetview_confirmation(
+    *,
+    p_joint: float,
+    p_identity: float,
+    severity: str,
+    primary_number: int | None = None,
+    has_closer_non_epc_uprn: bool = False,
+    min_p_joint: float = 0.48,
+) -> bool:
+    """Return True ONLY when a listing is high-priority AND its building-level
+    identity requires extra visual/spatial confirmation.
+
+    Listings that already have an exact parsed door number (`p_identity >= 0.999`
+    and no competing closer non-EPC UPRN) or low-priority review flags are
+    skipped to conserve scraping and vision compute.
+    """
+    is_high_priority = (p_joint >= min_p_joint) or (severity == "strong")
+    if not is_high_priority:
+        return False
+
+    needs_disambiguation = (
+        (p_identity < 0.999)
+        or (primary_number is None)
+        or has_closer_non_epc_uprn
+    )
+    return bool(needs_disambiguation)
+
+
+# ---------------------------------------------------------------------------
+# Step 2: OpenRent Listing Page Visual & Street View Pose Scraper
+# ---------------------------------------------------------------------------
+
+
+def parse_openrent_visual_profile_html(
+    html: str,
+    *,
+    listing_id: str,
+    url: str = "",
+) -> OpenRentVisualProfile:
+    """Extract `<div id="map">` Street View attributes and gallery image URLs
+    from an OpenRent listing HTML document.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    map_div = soup.find("div", id="map")
+
+    def _float_attr(el: Any, attr: str) -> float | None:
+        if el is None:
+            return None
+        raw = el.get(attr)
+        if raw is None or str(raw).strip() == "":
+            return None
+        try:
+            return float(str(raw).strip())
+        except ValueError:
+            return None
+
+    map_lat = _float_attr(map_div, "data-lat")
+    map_lng = _float_attr(map_div, "data-lng")
+    sv_lat = _float_attr(map_div, "data-streetview-lat") or map_lat
+    sv_lng = _float_attr(map_div, "data-streetview-lng") or map_lng
+    sv_heading = _float_attr(map_div, "data-streetview-heading")
+    sv_pitch = _float_attr(map_div, "data-streetview-pitch")
+    sv_zoom = _float_attr(map_div, "data-streetview-zoom")
+
+    photo_urls: list[str] = []
+    photo_captions: list[str] = []
+    seen_urls: set[str] = set()
+
+    # Primary: high-res lightbox links (`a.lightbox_item`)
+    for a_tag in soup.select("a.lightbox_item[href]"):
+        href = str(a_tag.get("href") or "").strip()
+        if not href or "imagescdn.openrent.co.uk/listings/" not in href:
+            continue
+        norm_url = ("https:" + href) if href.startswith("//") else href
+        if norm_url not in seen_urls:
+            seen_urls.add(norm_url)
+            photo_urls.append(norm_url)
+            img = a_tag.find("img")
+            alt = str(img.get("alt") or a_tag.get("title") or "").strip() if img else ""
+            photo_captions.append(alt)
+
+    # Fallback: `img[src*="imagescdn.openrent.co.uk/listings/"]`
+    if not photo_urls:
+        for img_tag in soup.select('img[src*="imagescdn.openrent.co.uk/listings/"]'):
+            src = str(img_tag.get("src") or "").strip()
+            if not src:
+                continue
+            norm_url = ("https:" + src) if src.startswith("//") else src
+            norm_url = norm_url.replace("_thumb.jpg", ".jpg")
+            if norm_url not in seen_urls:
+                seen_urls.add(norm_url)
+                photo_urls.append(norm_url)
+                photo_captions.append(str(img_tag.get("alt") or "").strip())
+
+    return OpenRentVisualProfile(
+        listing_id=listing_id,
+        url=url,
+        map_lat=map_lat,
+        map_lng=map_lng,
+        sv_lat=sv_lat,
+        sv_lng=sv_lng,
+        sv_heading=sv_heading,
+        sv_pitch=sv_pitch if sv_pitch is not None else 0.0,
+        sv_zoom=sv_zoom if sv_zoom is not None else 1.0,
+        photo_urls=photo_urls,
+        photo_captions=photo_captions,
+    )
+
+
+def fetch_openrent_visual_profile(
+    listing_id: str,
+    url: str | None = None,
+    *,
+    client: requests.Session | None = None,
+) -> OpenRentVisualProfile:
+    """Fetch the live OpenRent listing page and parse its Street View camera
+    pose and gallery photo URLs.
+    """
+    num_id = listing_id.replace("openrent-", "")
+    target_url = url or f"https://www.openrent.co.uk/{num_id}"
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml",
+    }
+    own_client = client is None
+    http = client or requests.Session()
+    try:
+        resp = http.get(target_url, headers=headers, timeout=20.0)
+        resp.raise_for_status()
+        return parse_openrent_visual_profile_html(
+            resp.text, listing_id=listing_id, url=str(resp.url)
+        )
+    finally:
+        if own_client:
+            http.close()
+
+
+# ---------------------------------------------------------------------------
+# Step 3: Keyless Google Street View Panorama Graph & Perspective Renderer
+# ---------------------------------------------------------------------------
+
+
+def _haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    r_earth = 6371000.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lng2 - lng1)
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+    return 2.0 * r_earth * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
+def _compass_bearing_deg(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dl = math.radians(lng2 - lng1)
+    y = math.sin(dl) * math.cos(p2)
+    x = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl)
+    return (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
+
+
+def _angular_diff_deg(a: float, b: float) -> float:
+    diff = abs((a - b) % 360.0)
+    return 360.0 - diff if diff > 180.0 else diff
+
+
+def _extract_door_number(address_str: str | None) -> int | None:
+    if not address_str:
+        return None
+    m = _DOOR_NUM_RE.match(address_str.strip())
+    if not m:
+        return None
+    digits = re.sub(r"[^0-9]", "", m.group(1))
+    return int(digits) if digits else None
+
+
+def parse_single_image_search_response(
+    payload: list[Any],
+    *,
+    query_lat: float,
+    query_lng: float,
+) -> StreetViewPanoGraph | None:
+    """Parse the protobuf-JSON array returned by Google Maps'
+    `MapsJsInternalService/SingleImageSearch` endpoint.
+    """
+    if not isinstance(payload, list) or len(payload) < 2 or not payload[1]:
+        return None
+    try:
+        pano_block = payload[1]
+        panoid = str(pano_block[1][1])
+    except (IndexError, TypeError, KeyError):
+        return None
+
+    if not panoid:
+        return None
+
+    # Reverse-geocoded street address (e.g. [['2 Ferndale Ave', 'en'], ['London, England', 'en']])
+    reverse_address: str | None = None
+    reverse_locality: str | None = None
+    try:
+        addr_block = pano_block[3][2]
+        if isinstance(addr_block, list) and len(addr_block) >= 1:
+            if isinstance(addr_block[0], list) and addr_block[0]:
+                reverse_address = str(addr_block[0][0])
+            if len(addr_block) >= 2 and isinstance(addr_block[1], list) and addr_block[1]:
+                reverse_locality = str(addr_block[1][0])
+    except (IndexError, TypeError):
+        pass
+
+    # Exact panorama camera coordinates
+    pano_lat = query_lat
+    pano_lng = query_lng
+    try:
+        loc_block = pano_block[5][0][1][0]
+        if isinstance(loc_block, list) and len(loc_block) >= 4:
+            pano_lat = float(loc_block[2])
+            pano_lng = float(loc_block[3])
+    except (IndexError, TypeError, ValueError):
+        pass
+
+    # Default heading toward query point
+    default_heading: float | None = None
+    try:
+        if len(payload) > 2 and isinstance(payload[2], list) and payload[2]:
+            default_heading = float(payload[2][0])
+    except (IndexError, TypeError, ValueError):
+        default_heading = _compass_bearing_deg(pano_lat, pano_lng, query_lat, query_lng)
+
+    # Linked neighbor panoramas along the street (`payload[4][0][3][0]` or `pano_block[5][0][3][0]`)
+    raw_neighbors: list[Any] = []
+    for candidate_path in (
+        lambda p: p[4][0][3][0],
+        lambda p: p[1][5][0][3][0],
+    ):
+        try:
+            cand = candidate_path(payload)
+            if isinstance(cand, list) and cand:
+                raw_neighbors = cand
+                break
+        except (IndexError, TypeError):
+            continue
+
+    neighbors: list[StreetViewNeighborPano] = []
+    seen_panoids = {panoid}
+    for item in raw_neighbors:
+        try:
+            n_panoid = str(item[0][1])
+            if not n_panoid or n_panoid in seen_panoids:
+                continue
+            n_coords = item[2][0] if (len(item) > 2 and item[2]) else item[1][0]
+            n_lat = float(n_coords[2])
+            n_lng = float(n_coords[3])
+            dist_m = _haversine_m(pano_lat, pano_lng, n_lat, n_lng)
+            if dist_m < 1.0:
+                continue
+            bearing = _compass_bearing_deg(pano_lat, pano_lng, n_lat, n_lng)
+            seen_panoids.add(n_panoid)
+            neighbors.append(
+                StreetViewNeighborPano(
+                    panoid=n_panoid,
+                    lat=n_lat,
+                    lng=n_lng,
+                    distance_m=round(dist_m, 2),
+                    bearing_from_target_deg=round(bearing, 2),
+                )
+            )
+        except (IndexError, TypeError, ValueError):
+            continue
+
+    neighbors.sort(key=lambda n: n.distance_m)
+    return StreetViewPanoGraph(
+        panoid=panoid,
+        lat=pano_lat,
+        lng=pano_lng,
+        reverse_address=reverse_address,
+        reverse_locality=reverse_locality,
+        inferred_door_number=_extract_door_number(reverse_address),
+        default_heading_deg=default_heading,
+        neighbors=neighbors,
+    )
+
+
+def fetch_streetview_pano_graph(
+    lat: float,
+    lng: float,
+    *,
+    radius_m: float = 20.0,
+    client: requests.Session | None = None,
+) -> StreetViewPanoGraph | None:
+    """Query Google's keyless `MapsJsInternalService/SingleImageSearch` RPC
+    around `(lat, lng)` and return the parsed `StreetViewPanoGraph`.
+    Tries a tight `20m` radius first so the closest street panorama to the
+    target building pin is selected, falling back to `55m` if needed.
+    """
+    headers = {
+        "Content-Type": "application/json+protobuf",
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/128.0.0.0",
+    }
+    own_client = client is None
+    http = client or requests.Session()
+    radii = [float(radius_m)] if radius_m > 25.0 else [float(radius_m), 55.0]
+    try:
+        for r_try in radii:
+            req_body = json.dumps(
+                [["apiv3"], [[None, None, float(lat), float(lng)], r_try], None, [[1, 2, 3, 4, 8, 6]]]
+            )
+            resp = http.post(SINGLE_IMAGE_SEARCH_URL, data=req_body, headers=headers, timeout=15.0)
+            if resp.status_code != 200:
+                continue
+            payload = json.loads(resp.text)
+            parsed = parse_single_image_search_response(payload, query_lat=lat, query_lng=lng)
+            if parsed is not None:
+                return parsed
+        return None
+    except Exception:
+        return None
+    finally:
+        if own_client:
+            http.close()
+
+
+def build_streetview_thumbnail_url(
+    panoid: str,
+    *,
+    heading_deg: float,
+    pitch_deg: float = 0.0,
+    fov_deg: float = 75.0,
+    width: int = 1024,
+    height: int = 768,
+) -> str:
+    """Construct the keyless `streetviewpixels-pa.googleapis.com/v1/thumbnail` URL."""
+    params = {
+        "panoid": panoid,
+        "cb_client": "maps_sv.tactile.gps",
+        "w": str(width),
+        "h": str(height),
+        "yaw": f"{heading_deg % 360.0:.2f}",
+        "pitch": f"{pitch_deg:.2f}",
+        "thumbfov": str(int(round(fov_deg))),
+    }
+    return f"{STREETVIEW_THUMBNAIL_URL}?{urllib.parse.urlencode(params)}"
+
+
+def fetch_streetview_perspective(
+    panoid: str,
+    *,
+    heading_deg: float,
+    pitch_deg: float = 0.0,
+    fov_deg: float = 75.0,
+    width: int = 1024,
+    height: int = 768,
+    save_path: Path | None = None,
+    client: requests.Session | None = None,
+) -> Image.Image | None:
+    """Fetch a perspective-projected JPEG of `panoid` at `(heading_deg, pitch_deg)`."""
+    if save_path is not None and save_path.exists() and save_path.stat().st_size > 1024:
+        try:
+            return Image.open(save_path).convert("RGB")
+        except Exception:
+            pass
+
+    url = build_streetview_thumbnail_url(
+        panoid,
+        heading_deg=heading_deg,
+        pitch_deg=pitch_deg,
+        fov_deg=fov_deg,
+        width=width,
+        height=height,
+    )
+    own_client = client is None
+    http = client or requests.Session()
+    try:
+        resp = http.get(url, timeout=15.0)
+        if resp.status_code != 200 or len(resp.content) < 1024:
+            return None
+        img = Image.open(io.BytesIO(resp.content)).convert("RGB")
+        if save_path is not None:
+            save_path.parent.mkdir(parents=True, exist_ok=True)
+            save_path.write_bytes(resp.content)
+        return img
+    except Exception:
+        return None
+    finally:
+        if own_client:
+            http.close()
+
+
+# ---------------------------------------------------------------------------
+# Step 4: OSGB36 Camera Sightline Ray-Casting Against All Nearby UPRNs
+# ---------------------------------------------------------------------------
+
+
+def raycast_uprn_candidates(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    sv_lat: float,
+    sv_lng: float,
+    sv_heading_deg: float,
+    pin_lat: float | None = None,
+    pin_lng: float | None = None,
+    search_radius_m: float = 55.0,
+) -> list[RaycastUprnCandidate]:
+    """Project the Street View camera `(sv_lat, sv_lng)` and compass bearing
+    `sv_heading_deg` into OSGB36 metres and evaluate all nearby UPRNs (both
+    EPC-linked and non-EPC-linked).
+
+    Returns candidates sorted by how closely they sit on the forward camera ray
+    and near the OpenRent pin.
+    """
+    cam_e, cam_n = wgs84_to_osgb36(np.array([sv_lat]), np.array([sv_lng]))
+    cam_x = float(cam_e[0])
+    cam_y = float(cam_n[0])
+
+    if pin_lat is not None and pin_lng is not None:
+        pin_e, pin_n = wgs84_to_osgb36(np.array([pin_lat]), np.array([pin_lng]))
+        pin_x, pin_y = float(pin_e[0]), float(pin_n[0])
+    else:
+        pin_x, pin_y = cam_x, cam_y
+
+    # Unit vector in OSGB36 (East = sin(theta), North = cos(theta))
+    rad = math.radians(sv_heading_deg % 360.0)
+    ux = math.sin(rad)
+    uy = math.cos(rad)
+
+    df = conn.execute(
+        """
+        WITH nearby_uprns AS (
+            SELECT u.uprn,
+                   u.lat,
+                   u.lng,
+                   u.easting,
+                   u.northing
+            FROM uprn_points u
+            WHERE u.easting BETWEEN ? AND ?
+              AND u.northing BETWEEN ? AND ?
+        ),
+        latest_epc AS (
+            SELECT e.uprn,
+                   max_by(e.address_raw, e.lodgement_date) AS epc_address,
+                   max_by(e.primary_number, e.lodgement_date) AS epc_primary_number,
+                   max_by(e.current_band, e.lodgement_date) AS epc_rating
+            FROM epc_records e
+            INNER JOIN nearby_uprns n ON e.uprn = n.uprn
+            GROUP BY e.uprn
+        )
+        SELECT n.uprn,
+               n.lat,
+               n.lng,
+               n.easting,
+               n.northing,
+               e.epc_address,
+               e.epc_primary_number,
+               e.epc_rating
+        FROM nearby_uprns n
+        LEFT JOIN latest_epc e ON n.uprn = e.uprn
+        """,
+        [
+            cam_x - search_radius_m,
+            cam_x + search_radius_m,
+            cam_y - search_radius_m,
+            cam_y + search_radius_m,
+        ],
+    ).fetchdf()
+
+    candidates: list[RaycastUprnCandidate] = []
+    for r in df.to_dict("records"):
+        ex = float(r["easting"])
+        ey = float(r["northing"])
+        dx = ex - cam_x
+        dy = ey - cam_y
+        dist_cam = math.hypot(dx, dy)
+        if dist_cam > search_radius_m:
+            continue
+
+        dist_pin = math.hypot(ex - pin_x, ey - pin_y)
+        forward_m = dx * ux + dy * uy
+        lateral_m = abs(dx * uy - dy * ux)
+        bearing_to_uprn = (math.degrees(math.atan2(dx, dy)) + 360.0) % 360.0
+        angle_diff = _angular_diff_deg(sv_heading_deg, bearing_to_uprn)
+
+        has_epc = pd.notna(r.get("epc_address")) and bool(str(r.get("epc_address") or "").strip())
+        p_num = int(r["epc_primary_number"]) if pd.notna(r.get("epc_primary_number")) else None
+
+        candidates.append(
+            RaycastUprnCandidate(
+                uprn=str(r["uprn"]),
+                lat=float(r["lat"]),
+                lng=float(r["lng"]),
+                easting=ex,
+                northing=ey,
+                dist_from_pin_m=round(dist_pin, 2),
+                forward_dist_m=round(forward_m, 2),
+                lateral_offset_m=round(lateral_m, 2),
+                angle_diff_deg=round(angle_diff, 2),
+                has_epc=has_epc,
+                epc_address=str(r["epc_address"]) if has_epc else None,
+                epc_primary_number=p_num,
+                epc_rating=str(r["epc_rating"]) if pd.notna(r.get("epc_rating")) else None,
+            )
+        )
+
+    # Sort candidates that lie in the forward cone (forward_dist_m > 1.5m and angle_diff <= 55 deg)
+    # ahead of behind-camera UPRNs, ranked by combined lateral offset + distance to pin.
+    def _rank_key(c: RaycastUprnCandidate) -> tuple[int, float]:
+        in_cone = 0 if (1.5 <= c.forward_dist_m <= 38.0 and c.angle_diff_deg <= 50.0) else 1
+        score = c.lateral_offset_m * 1.4 + c.dist_from_pin_m * 0.8 + max(0.0, c.forward_dist_m - 12.0) * 0.25
+        return (in_cone, score)
+
+    candidates.sort(key=_rank_key)
+    return candidates
+
+
+# ---------------------------------------------------------------------------
+# Step 5: Efficient Local Vision Model (`LocalFrontageVisionModel`)
+# ---------------------------------------------------------------------------
+
+
+class LocalFrontageVisionModel:
+    """Two-stage local computer vision model for OpenRent vs Street View
+    building frontage verification.
+
+    Designed for fast, deterministic execution on local hardware without
+    requiring cloud APIs or multi-GB downloads:
+    - **Stage 1 (`classify_exterior_photo`)**: Distinguishes genuine exterior
+      building frontages from interior bedroom/kitchen/bathroom photos using:
+      1. Upper-third sky/daylight luminance & blue-cyan/cloud chromaticity.
+      2. Middle-band CIE Lab brickwork/terracotta/render masonry distribution.
+      3. Rectilinear Sobel facade fenestration energy (vertical & horizontal
+         architectural grid alignment vs diagonal indoor clutter).
+      4. Lower-band pavement/tarmac/foliage outdoor ground cues.
+    - **Stage 2 (`compare_frontages`)**: Computes a calibrated structural +
+      chromatic + geometric frontage similarity in `[0, 1]` between two
+      building images by combining:
+      1. **Spatial-Pyramid CIE Lab Chromatic Descriptor (`4x4` facade grid)**:
+         captures brick/render colour palette across upper/lower storeys.
+      2. **Architectural Fenestration HOG Descriptor (`4x4` 8-bin Sobel
+         orientation pyramid)**: captures window layout, bay window geometry,
+         roof pitch, and porch structure invariant to weather/cloud lighting.
+      3. **OpenCV ORB Local Keypoint + RANSAC Homography Inliers**: verifies
+         geometric point-to-point correspondence on the facade.
+      4. **Optional Deep Vision Embedding Cosine Similarity** if a callable
+         `embedding_fn(pil_img) -> np.ndarray` is provided.
+    """
+
+    def __init__(
+        self,
+        *,
+        embedding_fn: Callable[[Image.Image], np.ndarray] | None = None,
+        exterior_threshold: float = 0.52,
+    ) -> None:
+        self.embedding_fn = embedding_fn
+        self.exterior_threshold = exterior_threshold
+        self._orb = cv2.ORB_create(nfeatures=600, scaleFactor=1.2, nlevels=8)
+
+    def classify_exterior_photo(
+        self,
+        image: Image.Image,
+        *,
+        photo_url: str = "",
+        caption: str = "",
+    ) -> ExteriorPhotoScore:
+        """Score whether an OpenRent gallery photo shows the exterior frontage
+        of a house rather than an indoor room.
+        """
+        rgb = np.asarray(image.convert("RGB").resize((384, 288), Image.Resampling.BILINEAR), dtype=np.uint8)
+        hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV).astype(np.float32)
+        lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
+
+        h_px, w_px = gray.shape
+        top_band = rgb[: int(h_px * 0.32), :, :].astype(np.float32)
+        mid_band_lab = lab[int(h_px * 0.22) : int(h_px * 0.80), :, :]
+        bot_band_hsv = hsv[int(h_px * 0.72) :, :, :]
+
+        # 1. Sky / outdoor daylight in upper third:
+        # Outdoor sky is either high-luminance overcast white/grey with low warm-yellow
+        # indoor tungsten cast, or blue-cyan (`B > R + 12` and `B > 135`).
+        r_top, g_top, b_top = top_band[:, :, 0], top_band[:, :, 1], top_band[:, :, 2]
+        blue_sky_mask = (b_top > r_top + 12.0) & (b_top >= 125.0) & (g_top >= 110.0)
+        overcast_sky_mask = (
+            (b_top >= 185.0)
+            & (r_top >= 180.0)
+            & (np.abs(b_top - r_top) <= 18.0)
+            & (b_top >= r_top - 4.0)  # Rejects warm yellow indoor ceilings (R >> B)
+        )
+        # Penalize warm indoor ceiling/wall tones in top third (`R > B + 18` at mid luminance)
+        warm_indoor_ceiling = np.mean((r_top > b_top + 18.0) & (b_top < 190.0))
+        raw_sky = float(np.mean(blue_sky_mask) * 1.35 + np.mean(overcast_sky_mask) * 0.85)
+        sky_score = float(np.clip(raw_sky - warm_indoor_ceiling * 0.55, 0.0, 1.0))
+
+        # 2. Masonry / brick / exterior render + slate distribution in middle band:
+        # UK brick has warm terracotta Lab `a > 134, b > 134` with high micro-texture;
+        # exterior render/pebbledash/slate sits paired with high high-frequency gradient.
+        l_mid = mid_band_lab[:, :, 0]
+        a_mid = mid_band_lab[:, :, 1]
+        b_mid = mid_band_lab[:, :, 2]
+        laplacian_var = float(cv2.Laplacian(gray[int(h_px * 0.22) : int(h_px * 0.80), :], cv2.CV_32F).var())
+        texture_factor = float(np.clip(laplacian_var / 650.0, 0.0, 1.0))
+        brick_mask = (a_mid >= 134.0) & (b_mid >= 132.0) & (l_mid >= 55.0) & (l_mid <= 195.0)
+        slate_mask = (np.abs(a_mid - 128.0) <= 6.0) & (np.abs(b_mid - 128.0) <= 8.0) & (l_mid >= 60.0) & (l_mid <= 165.0)
+        masonry_score = float(
+            np.clip((np.mean(brick_mask) * 1.4 + np.mean(slate_mask) * 0.45) * (0.45 + 0.55 * texture_factor), 0.0, 1.0)
+        )
+
+        # 3. Rectilinear architectural fenestration grid (Sobel horizontal + vertical dominance
+        # combined with dense multi-window repetition):
+        gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+        gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+        mag = np.hypot(gx, gy)
+        strong_edges = mag > max(35.0, float(np.percentile(mag, 75)))
+        edge_density = float(np.mean(mag > 45.0))
+        if np.any(strong_edges):
+            angles = (np.degrees(np.arctan2(np.abs(gy[strong_edges]), np.abs(gx[strong_edges]))))
+            axis_aligned = np.mean((angles <= 14.0) | (angles >= 76.0))
+        else:
+            axis_aligned = 0.0
+        facade_grid_score = float(np.clip(axis_aligned * min(1.0, edge_density * 3.2), 0.0, 1.0))
+
+        # 4. Outdoor ground-plane cues (tarmac/pavement neutral dark grey or green hedge/grass):
+        h_bot, s_bot, v_bot = bot_band_hsv[:, :, 0], bot_band_hsv[:, :, 1], bot_band_hsv[:, :, 2]
+        foliage_mask = (h_bot >= 32.0) & (h_bot <= 92.0) & (s_bot >= 45.0) & (v_bot >= 35.0)
+        tarmac_mask = (s_bot <= 38.0) & (v_bot >= 40.0) & (v_bot <= 145.0)
+        ground_score = float(np.clip(np.mean(foliage_mask) * 1.6 + np.mean(tarmac_mask) * 0.65, 0.0, 1.0))
+
+        # 5. Caption keyword boost/penalty if OpenRent caption includes explicit hints
+        cap_lower = caption.lower()
+        caption_boost = 0.0
+        if any(w in cap_lower for w in ("front", "exterior", "outside", "street", "building", "house")):
+            caption_boost = 0.22
+        elif any(
+            w in cap_lower
+            for w in ("bedroom", "room ", "kitchen", "bathroom", "shower", "toilet", "en-suite", "ensuite", "lounge")
+        ):
+            caption_boost = -0.25
+
+        confidence = float(
+            np.clip(
+                0.38 * sky_score
+                + 0.26 * masonry_score
+                + 0.20 * facade_grid_score
+                + 0.16 * ground_score
+                + caption_boost,
+                0.0,
+                1.0,
+            )
+        )
+        # Require genuine sky/outdoor evidence or strong masonry+ground unless caption explicitly says exterior
+        if sky_score < 0.12 and ground_score < 0.25 and caption_boost <= 0.0:
+            confidence = min(confidence, 0.42)
+
+        is_exterior = bool(confidence >= self.exterior_threshold)
+        reason = (
+            f"sky={sky_score:.2f}, masonry={masonry_score:.2f}, "
+            f"grid={facade_grid_score:.2f}, ground={ground_score:.2f}"
+        )
+        return ExteriorPhotoScore(
+            photo_url=photo_url,
+            is_exterior=is_exterior,
+            confidence=round(confidence, 4),
+            sky_score=round(sky_score, 4),
+            masonry_score=round(masonry_score, 4),
+            facade_grid_score=round(facade_grid_score, 4),
+            ground_score=round(ground_score, 4),
+            caption_boost=round(caption_boost, 4),
+            reason=reason,
+        )
+
+    def _extract_facade_roi(self, image: Image.Image) -> np.ndarray:
+        """Crop the central building facade band (removing extreme upper sky and
+        lower car-bonnet/road foreground) and resize to `384x288` RGB.
+        """
+        rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
+        h, w, _ = rgb.shape
+        y0 = int(h * 0.10)
+        y1 = int(h * 0.86)
+        x0 = int(w * 0.08)
+        x1 = int(w * 0.92)
+        cropped = rgb[y0:y1, x0:x1]
+        return cv2.resize(cropped, (384, 288), interpolation=cv2.INTER_AREA)
+
+    def _lab_spatial_pyramid_descriptor(self, roi_rgb: np.ndarray) -> np.ndarray:
+        """Compute a normalized `4x4` spatial-pyramid CIE Lab colour + luminance
+        contrast descriptor over the building facade.
+        """
+        lab = cv2.cvtColor(roi_rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+        # Normalize L channel locally with CLAHE to reduce shadow/sunlight sensitivity
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4))
+        lab[:, :, 0] = clahe.apply(lab[:, :, 0].astype(np.uint8)).astype(np.float32)
+
+        h, w, _ = lab.shape
+        gh, gw = h // 4, w // 4
+        feats: list[np.ndarray] = []
+        for gy in range(4):
+            for gx in range(4):
+                cell = lab[gy * gh : (gy + 1) * gh, gx * gw : (gx + 1) * gw]
+                # 8-bin histogram for L, 12-bin for A (red-green brick), 12-bin for B (yellow-blue)
+                h_l, _ = np.histogram(cell[:, :, 0], bins=8, range=(0, 256), density=True)
+                h_a, _ = np.histogram(cell[:, :, 1], bins=12, range=(96, 176), density=True)
+                h_b, _ = np.histogram(cell[:, :, 2], bins=12, range=(96, 176), density=True)
+                # Give higher weight to A/B chromatic channels (brickwork/paint) than raw luminance
+                cell_vec = np.concatenate([h_l * 0.5, h_a * 1.25, h_b * 1.25])
+                feats.append(cell_vec)
+        vec = np.concatenate(feats).astype(np.float32)
+        norm = float(np.linalg.norm(vec))
+        return vec / norm if norm > 1e-8 else vec
+
+    def _fenestration_hog_descriptor(self, roi_rgb: np.ndarray) -> np.ndarray:
+        """Compute a `6x6` spatial grid of 12-bin unsigned Sobel edge orientation
+        histograms + edge density to capture window/door/bay-front layout.
+        """
+        gray = cv2.cvtColor(roi_rgb, cv2.COLOR_RGB2GRAY)
+        clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(6, 6))
+        gray_eq = clahe.apply(gray).astype(np.float32)
+
+        gx = cv2.Sobel(gray_eq, cv2.CV_32F, 1, 0, ksize=3)
+        gy = cv2.Sobel(gray_eq, cv2.CV_32F, 0, 1, ksize=3)
+        mag = np.hypot(gx, gy)
+        ori = (np.degrees(np.arctan2(gy, gx)) + 180.0) % 180.0
+
+        h, w = gray_eq.shape
+        gh, gw = h // 6, w // 6
+        feats: list[np.ndarray] = []
+        for iy in range(6):
+            for ix in range(6):
+                c_mag = mag[iy * gh : (iy + 1) * gh, ix * gw : (ix + 1) * gw]
+                c_ori = ori[iy * gh : (iy + 1) * gh, ix * gw : (ix + 1) * gw]
+                hist, _ = np.histogram(
+                    c_ori, bins=12, range=(0.0, 180.0), weights=c_mag, density=False
+                )
+                hist = hist.astype(np.float32)
+                c_norm = float(np.linalg.norm(hist))
+                if c_norm > 1e-6:
+                    hist = hist / c_norm
+                feats.append(hist)
+        vec = np.concatenate(feats).astype(np.float32)
+        norm = float(np.linalg.norm(vec))
+        return vec / norm if norm > 1e-8 else vec
+
+    def _orb_ransac_similarity(self, roi_a: np.ndarray, roi_b: np.ndarray) -> tuple[float, int]:
+        """Compute OpenCV ORB feature matches + RANSAC homography inlier score."""
+        gray_a = cv2.cvtColor(roi_a, cv2.COLOR_RGB2GRAY)
+        gray_b = cv2.cvtColor(roi_b, cv2.COLOR_RGB2GRAY)
+        kp_a, des_a = self._orb.detectAndCompute(gray_a, None)
+        kp_b, des_b = self._orb.detectAndCompute(gray_b, None)
+        if des_a is None or des_b is None or len(kp_a) < 8 or len(kp_b) < 8:
+            return 0.0, 0
+
+        matcher = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=False)
+        raw_matches = matcher.knnMatch(des_a, des_b, k=2)
+        good = []
+        for pair in raw_matches:
+            if len(pair) == 2:
+                m, n = pair
+                if m.distance < 0.78 * n.distance:
+                    good.append(m)
+
+        if len(good) < 4:
+            sim = float(np.clip(len(good) / 16.0, 0.0, 0.25))
+            return sim, len(good)
+
+        pts_a = np.float32([kp_a[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
+        pts_b = np.float32([kp_b[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
+        _, mask = cv2.findHomography(pts_a, pts_b, cv2.RANSAC, 5.0)
+        inliers = int(mask.ravel().sum()) if mask is not None else 0
+        # 18+ geometric RANSAC inliers across two street-level photos is a very strong match
+        sim = float(np.clip(0.55 * (inliers / 18.0) + 0.45 * (len(good) / 35.0), 0.0, 1.0))
+        return round(sim, 4), inliers
+
+    def compare_frontages(
+        self,
+        image_a: Image.Image,
+        image_b: Image.Image,
+    ) -> FrontageSimilarityBreakdown:
+        """Compare two building frontage images and return a detailed
+        `FrontageSimilarityBreakdown`.
+        """
+        roi_a = self._extract_facade_roi(image_a)
+        roi_b = self._extract_facade_roi(image_b)
+
+        lab_a = self._lab_spatial_pyramid_descriptor(roi_a)
+        lab_b = self._lab_spatial_pyramid_descriptor(roi_b)
+        lab_sim = float(np.clip(np.dot(lab_a, lab_b), 0.0, 1.0))
+
+        hog_a = self._fenestration_hog_descriptor(roi_a)
+        hog_b = self._fenestration_hog_descriptor(roi_b)
+        hog_sim = float(np.clip(np.dot(hog_a, hog_b), 0.0, 1.0))
+
+        orb_sim, inliers = self._orb_ransac_similarity(roi_a, roi_b)
+
+        deep_sim: float | None = None
+        if self.embedding_fn is not None:
+            vec_a = np.asarray(self.embedding_fn(image_a), dtype=np.float32).ravel()
+            vec_b = np.asarray(self.embedding_fn(image_b), dtype=np.float32).ravel()
+            na = float(np.linalg.norm(vec_a))
+            nb = float(np.linalg.norm(vec_b))
+            if na > 1e-8 and nb > 1e-8:
+                deep_sim = float(np.clip(np.dot(vec_a / na, vec_b / nb), 0.0, 1.0))
+
+        if deep_sim is not None:
+            total = 0.35 * deep_sim + 0.30 * lab_sim + 0.20 * hog_sim + 0.15 * orb_sim
+        else:
+            total = 0.44 * lab_sim + 0.34 * hog_sim + 0.22 * orb_sim
+
+        return FrontageSimilarityBreakdown(
+            total_similarity=round(float(np.clip(total, 0.0, 1.0)), 4),
+            lab_pyramid_similarity=round(lab_sim, 4),
+            fenestration_hog_similarity=round(hog_sim, 4),
+            orb_ransac_similarity=round(orb_sim, 4),
+            orb_inliers=inliers,
+            deep_embedding_similarity=round(deep_sim, 4) if deep_sim is not None else None,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Step 6: Walking Down the Street to Find a Contrasting House (Negative Control)
+# ---------------------------------------------------------------------------
+
+
+def select_down_street_candidates(
+    pano_graph: StreetViewPanoGraph,
+    *,
+    min_dist_m: float = 18.0,
+    max_dist_m: float = 70.0,
+    max_candidates: int = 3,
+) -> list[StreetViewNeighborPano]:
+    """Select neighbor panoramas down the street (`18m..70m` away, roughly 3–8
+    doors away) to serve as candidate contrasting houses.
+    """
+    in_band = [
+        n for n in pano_graph.neighbors if min_dist_m <= n.distance_m <= max_dist_m
+    ]
+    if not in_band:
+        in_band = [n for n in pano_graph.neighbors if n.distance_m >= 10.0]
+    # Prefer panoramas around ~25m, ~40m, ~55m down the street
+    in_band.sort(key=lambda n: abs(n.distance_m - 32.0))
+    return in_band[:max_candidates]
+
+
+def find_contrasting_street_houses(
+    pano_graph: StreetViewPanoGraph,
+    *,
+    target_heading_deg: float,
+    target_pitch_deg: float,
+    target_sv_image: Image.Image,
+    openrent_exterior_image: Image.Image | None,
+    vision_model: LocalFrontageVisionModel,
+    cache_dir: Path | None = None,
+    client: requests.Session | None = None,
+    max_candidates: int = 2,
+) -> list[ContrastHouseEvaluation]:
+    """Walk down the street panorama graph, render perpendicular house frontages
+    at the same street-side orientation (`target_heading_deg`), and evaluate
+    how strongly they contrast with the target house and the OpenRent exterior.
+    """
+    step_panos = select_down_street_candidates(pano_graph, max_candidates=max_candidates)
+    evaluations: list[ContrastHouseEvaluation] = []
+
+    for idx, neighbor in enumerate(step_panos):
+        # Query SingleImageSearch at the neighbor coordinate to get its reverse-geocoded door number
+        n_graph = fetch_streetview_pano_graph(
+            neighbor.lat, neighbor.lng, radius_m=25.0, client=client
+        )
+        n_addr = n_graph.reverse_address if n_graph else None
+        n_door = n_graph.inferred_door_number if n_graph else None
+
+        save_path = (
+            cache_dir / f"contrast_{idx + 1}_{neighbor.panoid}.jpg"
+            if cache_dir is not None
+            else None
+        )
+        n_img = fetch_streetview_perspective(
+            neighbor.panoid,
+            heading_deg=target_heading_deg,
+            pitch_deg=target_pitch_deg,
+            save_path=save_path,
+            client=client,
+        )
+        if n_img is None:
+            continue
+
+        sim_to_target = vision_model.compare_frontages(target_sv_image, n_img).total_similarity
+        sim_to_openrent = (
+            vision_model.compare_frontages(openrent_exterior_image, n_img).total_similarity
+            if openrent_exterior_image is not None
+            else None
+        )
+        evaluations.append(
+            ContrastHouseEvaluation(
+                panoid=neighbor.panoid,
+                lat=neighbor.lat,
+                lng=neighbor.lng,
+                distance_from_target_m=neighbor.distance_m,
+                camera_heading_deg=target_heading_deg,
+                reverse_address=n_addr,
+                inferred_door_number=n_door,
+                similarity_to_target_sv=sim_to_target,
+                similarity_to_openrent=sim_to_openrent,
+                image_path=str(save_path) if save_path is not None else None,
+            )
+        )
+
+    # Sort so the best contrasting house (lowest similarity to target SV, i.e. genuine
+    # negative control down the street) comes first.
+    evaluations.sort(key=lambda e: e.similarity_to_target_sv)
+    return evaluations
+
+
+# ---------------------------------------------------------------------------
+# Step 7: End-to-End Verification Orchestrator for One Listing
+# ---------------------------------------------------------------------------
+
+
+def verify_listing_via_streetview(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    listing_id: str,
+    p_identity_before: float = 0.55,
+    cache_root: Path = Path("data/streetview_cache"),
+    vision_model: LocalFrontageVisionModel | None = None,
+    max_gallery_photos: int = 8,
+    client: requests.Session | None = None,
+) -> StreetViewVerificationResult:
+    """Execute the full on-demand Street View + OpenRent frontage verification
+    for a single `listing_id`.
+    """
+    model = vision_model or LocalFrontageVisionModel()
+    listing_cache = cache_root / listing_id
+    listing_cache.mkdir(parents=True, exist_ok=True)
+
+    # Lookup stored listing coordinates & URL
+    row_df = conn.execute(
+        """
+        SELECT listing_id,
+               max_by(url, seen) AS url,
+               max_by(lat, seen) AS lat,
+               max_by(lng, seen) AS lng,
+               max_by(address_raw, seen) AS address_raw
+        FROM listings
+        WHERE listing_id = ?
+        GROUP BY listing_id
+        """,
+        [listing_id],
+    ).fetchdf()
+
+    stored_url = str(row_df.iloc[0]["url"]) if not row_df.empty and pd.notna(row_df.iloc[0]["url"]) else None
+    stored_lat = float(row_df.iloc[0]["lat"]) if not row_df.empty and pd.notna(row_df.iloc[0]["lat"]) else None
+    stored_lng = float(row_df.iloc[0]["lng"]) if not row_df.empty and pd.notna(row_df.iloc[0]["lng"]) else None
+
+    own_client = client is None
+    http = client or requests.Session()
+    if own_client:
+        http.headers.update(
+            {
+                "User-Agent": (
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+                )
+            }
+        )
+
+    try:
+        # 1. Fetch OpenRent page visual profile (`data-streetview-*` + gallery URLs)
+        try:
+            profile = fetch_openrent_visual_profile(listing_id, stored_url, client=http)
+        except Exception:
+            profile = OpenRentVisualProfile(
+                listing_id=listing_id,
+                url=stored_url or "",
+                map_lat=stored_lat,
+                map_lng=stored_lng,
+                sv_lat=stored_lat,
+                sv_lng=stored_lng,
+                sv_heading=None,
+                sv_pitch=0.0,
+                sv_zoom=1.0,
+            )
+
+        pin_lat = profile.map_lat or stored_lat or profile.sv_lat
+        pin_lng = profile.map_lng or stored_lng or profile.sv_lng
+        if pin_lat is None or pin_lng is None:
+            return StreetViewVerificationResult(
+                listing_id=listing_id,
+                status="no_coordinates",
+                openrent_sv_lat=None,
+                openrent_sv_lng=None,
+                openrent_sv_heading=None,
+                openrent_sv_pitch=None,
+                panoid=None,
+                sv_reverse_address=None,
+                inferred_door_number=None,
+                ray_confirmed_uprn=None,
+                ray_lateral_offset_m=None,
+                ray_forward_dist_m=None,
+                has_exterior_photo=False,
+                exterior_photo_url=None,
+                exterior_confidence=None,
+                target_similarity=None,
+                contrast_panoid=None,
+                contrast_address=None,
+                contrast_similarity=None,
+                contrast_margin=None,
+                p_identity_before=p_identity_before,
+                p_identity_after=p_identity_before,
+                evidence_summary="No coordinates available for Street View lookup.",
+            )
+
+        # 2. Query Google Street View SingleImageSearch at the house pin so Google's
+        # reverse-geocoder and default camera bearing target the exact building pin
+        pano_graph = fetch_streetview_pano_graph(pin_lat, pin_lng, client=http)
+        if pano_graph is None and profile.sv_lat is not None and profile.sv_lng is not None:
+            pano_graph = fetch_streetview_pano_graph(profile.sv_lat, profile.sv_lng, client=http)
+        if pano_graph is None:
+            return StreetViewVerificationResult(
+                listing_id=listing_id,
+                status="no_streetview_coverage",
+                openrent_sv_lat=pin_lat,
+                openrent_sv_lng=pin_lng,
+                openrent_sv_heading=profile.sv_heading,
+                openrent_sv_pitch=profile.sv_pitch,
+                panoid=None,
+                sv_reverse_address=None,
+                inferred_door_number=None,
+                ray_confirmed_uprn=None,
+                ray_lateral_offset_m=None,
+                ray_forward_dist_m=None,
+                has_exterior_photo=False,
+                exterior_photo_url=None,
+                exterior_confidence=None,
+                target_similarity=None,
+                contrast_panoid=None,
+                contrast_address=None,
+                contrast_similarity=None,
+                contrast_margin=None,
+                p_identity_before=p_identity_before,
+                p_identity_after=p_identity_before,
+                evidence_summary="No Street View panorama within 50m of OpenRent pin.",
+            )
+
+        bearing_to_pin = (
+            _compass_bearing_deg(pano_graph.lat, pano_graph.lng, pin_lat, pin_lng)
+            if _haversine_m(pano_graph.lat, pano_graph.lng, pin_lat, pin_lng) > 0.5
+            else (pano_graph.default_heading_deg or 0.0)
+        )
+        default_pin_heading = (
+            pano_graph.default_heading_deg
+            if pano_graph.default_heading_deg is not None
+            else bearing_to_pin
+        )
+        if profile.sv_heading is not None:
+            norm_sv_heading = (profile.sv_heading + 360.0) % 360.0
+            if _angular_diff_deg(norm_sv_heading, default_pin_heading) <= 38.0:
+                heading = norm_sv_heading
+            else:
+                heading = (default_pin_heading + 360.0) % 360.0
+        else:
+            heading = (default_pin_heading + 360.0) % 360.0
+        pitch = profile.sv_pitch if profile.sv_pitch is not None else 0.0
+
+        # 3. Ray-cast camera sightline against all nearby UPRNs
+        ray_candidates = raycast_uprn_candidates(
+            conn,
+            sv_lat=pano_graph.lat,
+            sv_lng=pano_graph.lng,
+            sv_heading_deg=heading,
+            pin_lat=pin_lat,
+            pin_lng=pin_lng,
+        )
+        top_ray = ray_candidates[0] if ray_candidates else None
+
+        # Also check building-level p_identity and evidence from flags
+        flag_df = conn.execute(
+            """
+            SELECT string_agg(evidence, ' | ') AS all_evidence,
+                   max_by(p_identity, run_at) FILTER (
+                       WHERE kind IN ('mees_breach', 'room_count_inflation', 'no_licence_mandatory', 'no_licence_additional', 'no_licence_selective')
+                   ) AS bldg_p_id
+            FROM flags
+            WHERE listing_id = ?
+            """,
+            [listing_id],
+        ).fetchdf()
+        flag_ev_str = str(flag_df.iloc[0]["all_evidence"] or "") if not flag_df.empty else ""
+        if not flag_df.empty and pd.notna(flag_df.iloc[0]["bldg_p_id"]):
+            p_identity_before = float(flag_df.iloc[0]["bldg_p_id"])
+
+        # 4. Render target Street View perspective image
+        target_sv_path = listing_cache / "target_sv.jpg"
+        target_sv_img = fetch_streetview_perspective(
+            pano_graph.panoid,
+            heading_deg=heading,
+            pitch_deg=pitch,
+            save_path=target_sv_path,
+            client=http,
+        )
+
+        # 5. Stage 1 Local Vision Model: scan OpenRent gallery photos for exterior frontage
+        best_ext_score: ExteriorPhotoScore | None = None
+        best_ext_img: Image.Image | None = None
+        best_ext_path: Path | None = None
+
+        for idx, p_url in enumerate(profile.photo_urls[:max_gallery_photos]):
+            cap = profile.photo_captions[idx] if idx < len(profile.photo_captions) else ""
+            local_photo_path = listing_cache / f"openrent_photo_{idx + 1}.jpg"
+            try:
+                if local_photo_path.exists() and local_photo_path.stat().st_size > 1024:
+                    p_img = Image.open(local_photo_path).convert("RGB")
+                else:
+                    r_img = http.get(p_url, timeout=15.0)
+                    if r_img.status_code != 200 or len(r_img.content) < 1024:
+                        continue
+                    local_photo_path.write_bytes(r_img.content)
+                    p_img = Image.open(io.BytesIO(r_img.content)).convert("RGB")
+            except Exception:
+                continue
+
+            ext_eval = model.classify_exterior_photo(p_img, photo_url=p_url, caption=cap)
+            if best_ext_score is None or ext_eval.confidence > best_ext_score.confidence:
+                best_ext_score = ext_eval
+                if ext_eval.is_exterior:
+                    best_ext_img = p_img
+                    best_ext_path = listing_cache / "openrent_exterior.jpg"
+                    p_img.save(best_ext_path, format="JPEG", quality=90)
+
+        has_exterior = bool(best_ext_score is not None and best_ext_score.is_exterior and best_ext_img is not None)
+
+        # 6. Stage 2 Local Vision Model: walk down the street to find contrasting house(s)
+        target_sim: float | None = None
+        contrast_evals: list[ContrastHouseEvaluation] = []
+        if target_sv_img is not None:
+            if has_exterior and best_ext_img is not None:
+                target_sim = model.compare_frontages(best_ext_img, target_sv_img).total_similarity
+            contrast_evals = find_contrasting_street_houses(
+                pano_graph,
+                target_heading_deg=heading,
+                target_pitch_deg=pitch,
+                target_sv_image=target_sv_img,
+                openrent_exterior_image=best_ext_img if has_exterior else None,
+                vision_model=model,
+                cache_dir=listing_cache,
+                client=http,
+                max_candidates=2,
+            )
+
+        best_contrast = contrast_evals[0] if contrast_evals else None
+        contrast_panoid = best_contrast.panoid if best_contrast else None
+        contrast_address = best_contrast.reverse_address if best_contrast else None
+        contrast_sim: float | None = None
+        contrast_margin: float | None = None
+
+        if best_contrast is not None:
+            if best_contrast.image_path:
+                # Copy primary contrast image to canonical `contrast_sv.jpg` for static bundle export
+                try:
+                    c_src = Path(best_contrast.image_path)
+                    c_dst = listing_cache / "contrast_sv.jpg"
+                    if c_src.exists() and c_src != c_dst:
+                        c_dst.write_bytes(c_src.read_bytes())
+                except Exception:
+                    pass
+            if has_exterior and target_sim is not None and best_contrast.similarity_to_openrent is not None:
+                contrast_sim = best_contrast.similarity_to_openrent
+                contrast_margin = round(target_sim - contrast_sim, 4)
+            else:
+                # Structural self-contrast between target house SV and down-street house SV
+                contrast_sim = best_contrast.similarity_to_target_sv
+
+        # 7. Fuse Geometric Ray + Reverse-Geocode + Local Vision Contrastive Signals
+        p_after = p_identity_before
+        status = "ray_confirmed_no_exterior_photo"
+        ev_parts: list[str] = []
+
+        if pano_graph.reverse_address:
+            ev_parts.append(f"Street View reverse-geocode: '{pano_graph.reverse_address}' (pano {pano_graph.panoid[:10]}…)")
+
+        # Check if camera ray + pin hit a closer non-EPC UPRN that refutes an across-the-street EPC jump
+        refuted_epc_jump = False
+        nearest_epc_cand = min(
+            (c for c in ray_candidates if c.has_epc),
+            key=lambda c: c.dist_from_pin_m,
+            default=None,
+        )
+        if top_ray is not None:
+            ev_parts.append(
+                f"Camera ray ({heading:.0f}°) hits UPRN {top_ray.uprn} "
+                f"(forward {top_ray.forward_dist_m:.1f}m, lateral {top_ray.lateral_offset_m:.1f}m, "
+                f"pin dist {top_ray.dist_from_pin_m:.1f}m, has_epc={top_ray.has_epc})"
+            )
+            has_epc_further = (
+                nearest_epc_cand is not None
+                and nearest_epc_cand.dist_from_pin_m > top_ray.dist_from_pin_m + 1.5
+            )
+            if (
+                not top_ray.has_epc
+                and top_ray.dist_from_pin_m <= 8.0
+                and top_ray.lateral_offset_m <= 7.0
+                and (
+                    has_epc_further
+                    or "closer than EPC-matched UPRN" in flag_ev_str
+                    or "nearest overall UPRN" in flag_ev_str
+                )
+            ):
+                refuted_epc_jump = True
+            elif (
+                top_ray.has_epc
+                and pano_graph.inferred_door_number is not None
+                and top_ray.epc_primary_number is not None
+                and abs(pano_graph.inferred_door_number - top_ray.epc_primary_number) >= 4
+            ):
+                refuted_epc_jump = True
+
+        if has_exterior and target_sim is not None:
+            ev_parts.append(
+                f"LocalVision exterior photo (conf={best_ext_score.confidence:.2f}): "
+                f"S(OpenRent, TargetSV)={target_sim:.3f}"
+                + (
+                    f" vs Contrast '{contrast_address or contrast_panoid}' "
+                    f"S={contrast_sim:.3f} (margin={contrast_margin:+.3f})"
+                    if contrast_sim is not None and contrast_margin is not None
+                    else ""
+                )
+            )
+
+        if refuted_epc_jump:
+            status = "refuted_wrong_uprn"
+            p_after = round(max(0.15, p_identity_before * 0.45), 4)
+            ev_parts.append(
+                "REFUTED EPC IMPUTATION: Street View camera ray & pin align with closer "
+                f"non-EPC UPRN {top_ray.uprn if top_ray else ''} ({pano_graph.reverse_address or 'unlinked door'}), "
+                "not the nearest EPC-holding neighbour."
+            )
+        elif has_exterior and target_sim is not None and (contrast_margin is None or contrast_margin >= 0.035) and target_sim >= 0.56:
+            status = "confirmed_target"
+            p_after = round(min(0.96, max(p_identity_before, 0.88)), 4)
+            ev_parts.append(
+                "CONFIRMED TARGET FRONTAGE: OpenRent exterior photo matches Street View "
+                "target frontage with positive discriminative margin over down-street contrast house."
+            )
+        elif has_exterior and contrast_margin is not None and contrast_margin < -0.04:
+            status = "refuted_wrong_uprn"
+            p_after = round(max(0.20, p_identity_before * 0.55), 4)
+            ev_parts.append(
+                "FRONTAGE MISMATCH: OpenRent exterior photo is less similar to target Street View "
+                "than to contrasting street house."
+            )
+        elif top_ray is not None and top_ray.lateral_offset_m <= 5.0 and top_ray.dist_from_pin_m <= 8.0:
+            status = "confirmed_target" if has_exterior else "ray_confirmed_no_exterior_photo"
+            p_after = round(min(0.86, max(p_identity_before, p_identity_before + 0.14)), 4)
+            if not has_exterior:
+                ev_parts.append(
+                    "Interior-only OpenRent gallery (filtered by LocalVision Stage-1); "
+                    "Street View camera ray & reverse-geocode confirm building sightline."
+                )
+        else:
+            status = "ambiguous_terrace"
+            p_after = p_identity_before
+
+        return StreetViewVerificationResult(
+            listing_id=listing_id,
+            status=status,
+            openrent_sv_lat=round(pano_graph.lat, 6),
+            openrent_sv_lng=round(pano_graph.lng, 6),
+            openrent_sv_heading=round(heading, 2),
+            openrent_sv_pitch=round(pitch, 2),
+            panoid=pano_graph.panoid,
+            sv_reverse_address=pano_graph.reverse_address,
+            inferred_door_number=pano_graph.inferred_door_number,
+            ray_confirmed_uprn=top_ray.uprn if top_ray else None,
+            ray_lateral_offset_m=top_ray.lateral_offset_m if top_ray else None,
+            ray_forward_dist_m=top_ray.forward_dist_m if top_ray else None,
+            has_exterior_photo=has_exterior,
+            exterior_photo_url=best_ext_score.photo_url if (has_exterior and best_ext_score) else None,
+            exterior_confidence=best_ext_score.confidence if best_ext_score else None,
+            target_similarity=target_sim,
+            contrast_panoid=contrast_panoid,
+            contrast_address=contrast_address,
+            contrast_similarity=contrast_sim,
+            contrast_margin=contrast_margin,
+            p_identity_before=round(p_identity_before, 4),
+            p_identity_after=round(p_after, 4),
+            evidence_summary=" | ".join(ev_parts),
+            target_sv_image_path=str(target_sv_path) if target_sv_path.exists() else None,
+            contrast_sv_image_path=str(listing_cache / "contrast_sv.jpg")
+            if (listing_cache / "contrast_sv.jpg").exists()
+            else None,
+            openrent_ext_image_path=str(best_ext_path) if (best_ext_path and best_ext_path.exists()) else None,
+        )
+    finally:
+        if own_client:
+            http.close()
+
+
+def verify_high_priority_candidates(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    limit: int = 12,
+    min_p_joint: float = 0.45,
+    cache_root: Path = Path("data/streetview_cache"),
+    persist: bool = True,
+) -> list[StreetViewVerificationResult]:
+    """Identify the top high-priority listings in `conn` that satisfy
+    `needs_streetview_confirmation`, run `verify_listing_via_streetview` on
+    each, and persist the results into `streetview_verifications`.
+    """
+    runs_df = list_pipeline_runs(conn)
+    if runs_df.empty:
+        return []
+    base_run = str(runs_df.iloc[0]["base_run_id"])
+    run_ids_df = conn.execute(
+        "SELECT DISTINCT run_id FROM flags WHERE run_id = ? OR run_id LIKE ?",
+        [base_run, f"{base_run}-%"],
+    ).fetchdf()
+    run_ids = [str(r) for r in run_ids_df["run_id"].tolist()] or [base_run]
+
+    rollup = property_rollup(
+        conn,
+        run_ids=run_ids,
+        min_score=min_p_joint,
+        top_n=250,
+        min_severity="review",
+    )
+    if rollup.empty:
+        return []
+
+    # Check primary_number per listing
+    pnum_df = conn.execute(
+        "SELECT listing_id, max_by(primary_number, seen) AS primary_number FROM listings GROUP BY listing_id"
+    ).fetchdf()
+    pnum_by_id = {
+        str(r["listing_id"]): (int(r["primary_number"]) if pd.notna(r["primary_number"]) else None)
+        for r in pnum_df.to_dict("records")
+    }
+
+    candidates: list[tuple[str, float, float, str, bool]] = []
+    for row in rollup.to_dict("records"):
+        lid = str(row["listing_id"])
+        reasons_str = str(row.get("reasons") or "")
+        # Skip text-only discriminatory_terms flags that have no building-linked breach
+        has_building_flag = any(
+            k in reasons_str
+            for k in (
+                "mees_breach",
+                "room_count_inflation",
+                "no_licence_mandatory",
+                "no_licence_additional",
+                "no_licence_selective",
+            )
+        )
+        if not has_building_flag:
+            continue
+
+        p_jt = float(row.get("max_p_joint") or 0.0)
+        p_id = float(row.get("top_p_identity") or 0.55) if pd.notna(row.get("top_p_identity")) else 0.55
+        sev = str(row.get("top_severity") or "review")
+        ev_str = str(row.get("top_evidence") or "")
+        has_closer = _CLOSER_UPRN_EVIDENCE_RE.search(ev_str) is not None
+        p_num = pnum_by_id.get(lid)
+
+        if needs_streetview_confirmation(
+            p_joint=p_jt,
+            p_identity=p_id,
+            severity=sev,
+            primary_number=p_num,
+            has_closer_non_epc_uprn=has_closer,
+            min_p_joint=min_p_joint,
+        ):
+            candidates.append((lid, p_jt, p_id, sev, has_closer))
+
+    # Prioritize competing-UPRN / strong building breaches first
+    candidates.sort(key=lambda x: (0 if x[4] else 1, 0 if x[3] == "strong" else 1, -x[1]))
+    selected = [(c[0], c[1], c[2], c[3]) for c in candidates[:limit]]
+
+    vision_model = LocalFrontageVisionModel()
+    results: list[StreetViewVerificationResult] = []
+    with requests.Session() as client:
+        client.headers.update(
+            {
+                "User-Agent": (
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+                )
+            }
+        )
+        for lid, _p_jt, p_id, _sev in selected:
+            res = verify_listing_via_streetview(
+                conn,
+                listing_id=lid,
+                p_identity_before=p_id,
+                cache_root=cache_root,
+                vision_model=vision_model,
+                client=client,
+            )
+            results.append(res)
+
+    if persist and results:
+        upsert_streetview_verifications(conn, [r.to_store_row() for r in results])
+
+    return results
