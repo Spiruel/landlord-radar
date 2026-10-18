@@ -481,8 +481,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         p_jt = float(row.get("max_p_joint") or 0.0)
 
         sv_info = sv_by_id.get(lid)
-        sv_status = sv_info.get("status") if sv_info else None
-        if sv_info and sv_info.get("updated_p_identity") is not None:
+        has_ext_photo = bool(sv_info.get("has_exterior_photo")) if sv_info else False
+        sv_status = sv_info.get("status") if (sv_info and has_ext_photo) else None
+        if sv_info and has_ext_photo and sv_info.get("updated_p_identity") is not None:
             p_id = float(sv_info["updated_p_identity"])
             p_jt = round(p_id * p_br, 4)
         uncertainty_m = _compute_uncertainty_radius_m(
@@ -655,7 +656,10 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
     total_licences = int(conn.execute("SELECT count(*) FROM licences").fetchone()[0])
     strong_props = sum(1 for p in properties_list if p["severity"] == "strong")
     multi_breach_props = sum(1 for p in properties_list if p["n_distinct_flag_kinds"] >= 2)
-    sv_verified_count = len(sv_by_id)
+    sv_verified_count = sum(
+        1 for r in sv_by_id.values()
+        if r.get("has_exterior_photo") and r.get("status") in ("confirmed_match", "refuted_wrong_uprn", "ambiguous_terrace")
+    )
 
     return {
         "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
@@ -1799,8 +1803,8 @@ APP_JS = r"""
     const list = (DATA.properties || []).filter(p => {
       if (state.council !== "ALL" && p.council !== state.council) return false;
       if (state.severity === "strong" && p.severity !== "strong") return false;
-      if (state.severity === "sv" && !p.sv_verification) return false;
-      if (state.severity === "sv_confirmed" && (!p.sv_verification || p.sv_verification.status !== "confirmed_match")) return false;
+      if (state.severity === "sv" && (!p.sv_verification || !p.sv_verification.has_exterior_photo)) return false;
+      if (state.severity === "sv_confirmed" && (!p.sv_verification || !p.sv_verification.has_exterior_photo || p.sv_verification.status !== "confirmed_match")) return false;
       if (state.severity === "saved" && !savedSet.has(p.listing_id)) return false;
       if (state.onlyMultiLandlord && state.selectedAgent && p.agent_name !== state.selectedAgent) return false;
       if (state.search) {
@@ -1962,7 +1966,7 @@ APP_JS = r"""
 
     props.forEach(p => {
       const isStrong = p.severity === "strong";
-      const isSvConfirmed = p.sv_verification && p.sv_verification.status === "confirmed_match";
+      const isSvConfirmed = p.sv_verification && p.sv_verification.has_exterior_photo && p.sv_verification.status === "confirmed_match";
       const isSelected = p.listing_id === state.selectedListingId || (state.selectedAgent && p.agent_name === state.selectedAgent);
       const concern = plainConcernLevel(p);
       const addrConf = plainAddressConfidence(p);
@@ -1987,7 +1991,7 @@ APP_JS = r"""
         });
         haloCircle.addTo(haloLayer);
 
-        if (p.sv_verification && p.sv_verification.sv_lat && p.sv_verification.sv_heading != null) {
+        if (p.sv_verification && p.sv_verification.has_exterior_photo && p.sv_verification.sv_lat && p.sv_verification.sv_heading != null) {
           const svLat = p.sv_verification.sv_lat;
           const svLng = p.sv_verification.sv_lng;
           const hdgRad = (p.sv_verification.sv_heading * Math.PI) / 180.0;
@@ -2029,7 +2033,7 @@ APP_JS = r"""
     props.slice(0, 180).forEach(p => {
       const card = document.createElement("div");
       const isStrong = p.severity === "strong";
-      const isSvConfirmed = p.sv_verification && p.sv_verification.status === "confirmed_match";
+      const isSvConfirmed = p.sv_verification && p.sv_verification.has_exterior_photo && p.sv_verification.status === "confirmed_match";
       const isSaved = savedSet.has(p.listing_id);
       const concern = plainConcernLevel(p);
       const addrConf = plainAddressConfidence(p);
@@ -2351,7 +2355,7 @@ APP_JS = r"""
     }).join("");
 
     let svDetailsBlock = "";
-    if (p.sv_verification) {
+    if (p.sv_verification && p.sv_verification.has_exterior_photo) {
       const sv = p.sv_verification;
       const svAddr = sv.sv_reverse_address || sv.sv_address || "Target Building";
       const rayOff = sv.ray_lateral_offset_m != null ? sv.ray_lateral_offset_m : sv.ray_dist_m;
@@ -2384,25 +2388,30 @@ APP_JS = r"""
       const imgsHtml = cards.length ? `<div class="sv-compare-grid">${cards.join("")}</div>` : "";
       svDetailsBlock = `
         <details class="expandable-box" open>
-          <summary>Street View &amp; Door-Number Register Check (${sv.status.replace(/_/g, " ")})</summary>
+          <summary>Street View Frontage Verification (${sv.status.replace(/_/g, " ")})</summary>
           <div class="expandable-body">
             <div style="margin-bottom:5px;">
-              <strong>Street View Reverse-Geocoded Door:</strong> ${svAddr}<br/>
+              <strong>Street View Target Frontage:</strong> ${svAddr}<br/>
               <strong>Camera Line-of-Sight Offset:</strong> ${rayOff != null ? rayOff + "m from building" : "N/A"} ·
-              <strong>Frontage Match Score:</strong> ${
-                sv.target_similarity != null
-                  ? (sv.target_similarity * 100).toFixed(0) + "%"
-                  : `<span title="Hugging Face zero-shot vision model (CLIP + DINOv2) evaluated all photos in the advert gallery. All photos depict indoor rooms (bedroom, kitchen, bathroom); no exterior street frontage was provided by the landlord.">Advert gallery shows interior rooms only (Vision model confirmed no exterior photo uploaded)</span>`
-              }
+              <strong>Frontage Match Score:</strong> ${sv.target_similarity != null ? (sv.target_similarity * 100).toFixed(0) + "%" : "N/A"}
               ${sv.contrast_margin != null ? ` (Margin vs neighbour down street: ${(sv.contrast_margin >= 0 ? "+" : "") + (sv.contrast_margin * 100).toFixed(1)}%)` : ""}
             </div>
             <div style="color:var(--text-1);font-size:0.72rem;background:var(--bg-subtle);padding:5px 7px;border-radius:4px;border:1px solid var(--border);">${svSum}</div>
-            ${sv.target_similarity == null ? `
-              <div style="margin-top:4px;font-size:0.70rem;color:var(--text-2);line-height:1.35;">
-                ℹ️ <strong>How we know:</strong> The Hugging Face multi-modal vision model (CLIP zero-shot classifier) inspects every photo in the OpenRent advert gallery against exterior facade vs interior room criteria (detecting sky daylight luminance, masonry, and window fenestration grids vs indoor furnishings). This listing contains only indoor photos, so building location was verified via Street View camera ray line-of-sight and door-number reverse geocoding.
-              </div>
-            ` : ""}
             ${imgsHtml}
+          </div>
+        </details>
+      `;
+    } else {
+      svDetailsBlock = `
+        <details class="expandable-box">
+          <summary>Street View Check: Unavailable (Interior Photos Only on Advert)</summary>
+          <div class="expandable-body">
+            <div style="font-size:0.75rem;color:var(--text-1);line-height:1.45;">
+              A visual Street View frontage comparison cannot be performed for this property because the landlord uploaded interior photos only (bedrooms, kitchen, living room) to the advert.
+            </div>
+            <div style="margin-top:5px;font-size:0.71rem;color:var(--text-2);background:var(--bg-subtle);padding:5px 7px;border-radius:4px;border:1px solid var(--border);">
+              <strong>How this is determined:</strong> The Hugging Face multi-modal vision model (CLIP zero-shot classifier) inspects every photo in the OpenRent advert gallery. If no exterior facade photo is present, Street View image matching is skipped to prevent invalid comparisons.
+            </div>
           </div>
         </details>
       `;
@@ -3568,7 +3577,7 @@ def export_static_site(
         assets_dir.mkdir(parents=True, exist_ok=True)
         for p in payload.get("properties", []):
             sv = p.get("sv_verification")
-            if not sv:
+            if not sv or not sv.get("has_exterior_photo"):
                 continue
             lid = p["listing_id"]
             src_dir = sv_root / lid

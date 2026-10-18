@@ -1550,6 +1550,33 @@ def verify_listing_via_streetview(
 
         has_exterior = bool(best_ext_score is not None and best_ext_score.is_exterior and best_ext_img is not None)
 
+        if not has_exterior or best_ext_img is None:
+            # Cannot perform a Street View visual check without an exterior frontage photo on the advert
+            return StreetViewVerificationResult(
+                listing_id=listing_id,
+                status="no_exterior_photo",
+                openrent_sv_lat=round(pano_graph.lat, 6),
+                openrent_sv_lng=round(pano_graph.lng, 6),
+                openrent_sv_heading=round(heading, 2),
+                openrent_sv_pitch=round(pitch, 2),
+                panoid=pano_graph.panoid,
+                sv_reverse_address=pano_graph.reverse_address,
+                inferred_door_number=pano_graph.inferred_door_number,
+                ray_confirmed_uprn=top_ray.uprn if top_ray else None,
+                ray_lateral_offset_m=top_ray.lateral_offset_m if top_ray else None,
+                ray_forward_dist_m=top_ray.forward_dist_m if top_ray else None,
+                has_exterior_photo=False,
+                exterior_photo_url=None,
+                exterior_confidence=best_ext_score.confidence if best_ext_score else None,
+                target_similarity=None,
+                contrast_panoid=None,
+                contrast_address=None,
+                contrast_similarity=None,
+                contrast_margin=None,
+                p_identity_after=p_identity_before,
+                summary="Street View visual check unavailable: advert contains interior photos only (no exterior photo to match against Street View).",
+            )
+
         # 6. Stage 2 Local Vision Model: walk down the street to find contrasting house(s)
         target_sim: float | None = None
         contrast_evals: list[ContrastHouseEvaluation] = []
