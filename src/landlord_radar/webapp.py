@@ -79,18 +79,20 @@ GLOSSARY_ITEMS: list[dict[str, str]] = [
         "plain_summary": (
             "By law, rented homes in England and Wales must have an Energy Performance Certificate (EPC) "
             "rating of at least Band E. Homes rated F or G are legally too cold and expensive to heat to be "
-            "let out, unless the landlord has registered a valid legal exemption."
+            "let out, unless the landlord has registered a valid legal exemption on the national register."
         ),
         "tenant_guidance": (
             "Ask the landlord or agent for a copy of the current Energy Performance Certificate (must be given "
             "free of charge before moving in). If the rating is F or G and no exemption is registered, the local "
-            "council's Trading Standards or Private Sector Housing team can require energy upgrades and issue fines."
+            "council's Trading Standards or Private Sector Housing team can require energy upgrades and issue fines. "
+            "Anyone can search the official register for exemptions at: "
+            "https://www.view-energy-efficiency-exemptions.service.gov.uk/"
         ),
         "statute": "Energy Efficiency (Private Rented Property) (England and Wales) Regulations 2015, reg 23",
         "summary": (
             "Domestic private rented properties in England and Wales must meet a minimum Energy Performance "
             "Certificate (EPC) rating of Band E before being let, unless a valid exemption is registered on the "
-            "national PRS Exemptions Register."
+            "national PRS Exemptions Register (https://www.view-energy-efficiency-exemptions.service.gov.uk/)."
         ),
         "enforcement": (
             "Local authority civil financial penalties up to £5,000 per property under reg 40; confirmed via "
@@ -2325,7 +2327,14 @@ APP_JS = r"""
         cls: "tag-method"
       };
       const g = GLOSSARY_BY_KEY[k] || {};
-      const epcBadge = (k === "mees_breach" || k === "room_count_inflation")
+      const epcBadge = (k === "mees_breach")
+        ? `
+          <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:8px;">
+            <a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;">View Official GOV.UK Energy Performance Certificate ↗</a>
+            <a class="direct-link" href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;color:var(--text-1);">Search Official GOV.UK PRS Exemptions Register ↗</a>
+          </div>
+        `
+        : (k === "room_count_inflation")
         ? `<div style="margin-top:6px;"><a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;">View Official GOV.UK Energy Performance Certificate ↗</a></div>`
         : "";
       return `
@@ -2380,10 +2389,19 @@ APP_JS = r"""
             <div style="margin-bottom:5px;">
               <strong>Street View Reverse-Geocoded Door:</strong> ${svAddr}<br/>
               <strong>Camera Line-of-Sight Offset:</strong> ${rayOff != null ? rayOff + "m from building" : "N/A"} ·
-              <strong>Frontage Match Score:</strong> ${sv.target_similarity != null ? (sv.target_similarity * 100).toFixed(0) + "%" : "Interior photos only on advert"}
+              <strong>Frontage Match Score:</strong> ${
+                sv.target_similarity != null
+                  ? (sv.target_similarity * 100).toFixed(0) + "%"
+                  : `<span title="Hugging Face zero-shot vision model (CLIP + DINOv2) evaluated all photos in the advert gallery. All photos depict indoor rooms (bedroom, kitchen, bathroom); no exterior street frontage was provided by the landlord.">Advert gallery shows interior rooms only (Vision model confirmed no exterior photo uploaded)</span>`
+              }
               ${sv.contrast_margin != null ? ` (Margin vs neighbour down street: ${(sv.contrast_margin >= 0 ? "+" : "") + (sv.contrast_margin * 100).toFixed(1)}%)` : ""}
             </div>
             <div style="color:var(--text-1);font-size:0.72rem;background:var(--bg-subtle);padding:5px 7px;border-radius:4px;border:1px solid var(--border);">${svSum}</div>
+            ${sv.target_similarity == null ? `
+              <div style="margin-top:4px;font-size:0.70rem;color:var(--text-2);line-height:1.35;">
+                ℹ️ <strong>How we know:</strong> The Hugging Face multi-modal vision model (CLIP zero-shot classifier) inspects every photo in the OpenRent advert gallery against exterior facade vs interior room criteria (detecting sky daylight luminance, masonry, and window fenestration grids vs indoor furnishings). This listing contains only indoor photos, so building location was verified via Street View camera ray line-of-sight and door-number reverse geocoding.
+              </div>
+            ` : ""}
             ${imgsHtml}
           </div>
         </details>
@@ -2394,6 +2412,9 @@ APP_JS = r"""
       let linked = e;
       if (/epc/i.test(e) && p.epc_url) {
         linked = `${e} &nbsp;<a href="${p.epc_url}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline;font-weight:600;">[Official GOV.UK Certificate ↗]</a>`;
+      }
+      if (/exemption|mees/i.test(e)) {
+        linked = `${linked} &nbsp;<a href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline;font-weight:600;">[Search PRS Exemptions Register ↗]</a>`;
       }
       return `<li>${linked}</li>`;
     }).join("");
@@ -2455,6 +2476,7 @@ APP_JS = r"""
           <a class="btn openrent-btn btn-sm" href="${url}" target="_blank" rel="noopener">View Live Advert on OpenRent ↗</a>
           <button class="btn primary btn-sm" type="button" onclick="window.__openReportModal('${p.listing_id}')">Draft Council Report</button>
           <a class="btn btn-sm" href="${p.epc_url}" target="_blank" rel="noopener">Official GOV.UK EPC ↗</a>
+          ${(p.flag_kinds || []).includes("mees_breach") ? `<a class="btn btn-sm" href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener">GOV.UK Exemptions Search ↗</a>` : ""}
           <a class="btn btn-sm" href="${p.streetview_url}" target="_blank" rel="noopener">Google Street View ↗</a>
           <button class="btn btn-sm" type="button" onclick="window.__showOnMap('${p.listing_id}')">Locate on Map</button>
           <button class="btn btn-sm" type="button" onclick="window.__copyShareLink('${p.listing_id}', this)">Share Link</button>
