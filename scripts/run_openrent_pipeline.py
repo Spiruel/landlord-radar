@@ -222,6 +222,14 @@ def parse_args() -> argparse.Namespace:
                          "flagged listing above --second-pass-min-score, not just the displayed top "
                          "--queue-limit) and landlords.csv (flagged_landlord_concentration, with "
                          "URLs). Created if it doesn't exist. Not written if omitted.")
+    p.add_argument("--sync-wdtk", action="store_true",
+                    help="Check register freshness, acquire newer registers from WhatDoTheyKnow MCP, "
+                         "and frame FOI requests for stale/missing councils before running triage.")
+    p.add_argument("--link-licence-uprns", action="store_true",
+                    help="Link loaded council register licences to epc_records.uprn via uk_address_matcher.")
+    p.add_argument("--cluster-landlords", action="store_true",
+                    help="Run Splink 4 probabilistic landlord entity resolution across licence holders "
+                         "and OpenRent agents/phones (store.landlord_clusters).")
     return p.parse_args()
 
 
@@ -234,6 +242,17 @@ def main() -> None:
     console.print(f"run id: [cyan]{run_id}[/cyan]  store: [cyan]{args.store}[/cyan]")
 
     conn = connect(args.store)
+
+    if args.sync_wdtk:
+        from sync_wdtk_registers import sync_wdtk_registers
+
+        sync_wdtk_registers(
+            conn,
+            manifest_path=args.manifest,
+            data_dir=args.manifest.parent,
+            link_uprns=args.link_licence_uprns,
+            console=console,
+        )
 
     # --- 1. Registers -----------------------------------------------------
     console.print("\n[bold]Registers[/bold]")
@@ -253,6 +272,14 @@ def main() -> None:
             str(len(entry.load.licences)), entry.source_path.name,
         )
     console.print(reg_table)
+
+    if args.link_licence_uprns and not args.sync_wdtk:
+        from landlord_radar.ukam_linkage import link_licences_to_uprn
+
+        matched_uprns = link_licences_to_uprn(conn)
+        console.print(
+            f"Linked [green]{len(matched_uprns)}[/green] licence(s) to EPC UPRNs via uk_address_matcher"
+        )
 
     # --- 2. Designation coverage check -------------------------------------
     designations = load_designations(args.schemes)
@@ -517,7 +544,7 @@ def main() -> None:
 
     # --- 4. Triage -------------------------------------------------------
     console.print("\n[bold]Triaging[/bold]")
-    index, licences_by_key = load_licence_index(conn)
+    index, licences_by_key = load_licence_index(conn, postcode_outward=listing_postcodes)
     if index.snapshot_date:
         oldest_age = (dt.date.today() - index.snapshot_date).days
         console.print(f"Index snapshot floor: {index.snapshot_date.isoformat()} ({oldest_age} days old)")
@@ -552,7 +579,17 @@ def main() -> None:
 
         geo_epc_match = None
         if uprn_index is not None and listing.lat is not None and listing.lng is not None:
-            geo_epc_match = geo_match_epc(listing.lat, listing.lng, uprn_index, epc_by_uprn)
+            # listing.epc_band: the advert's own self-reported EPC rating
+            # (openrent_hmo_scraper's Features table - real gap closed
+            # this session, previously always None) re-weights candidate
+            # scoring towards whichever nearby building's OWN band agrees
+            # with it - see geo_match_epc's own docstring for why this can
+            # correct a confident match landing on the wrong (but nearer)
+            # building when the map pin itself is off, the exact Ferndale
+            # Avenue failure mode found earlier this session.
+            geo_epc_match = geo_match_epc(
+                listing.lat, listing.lng, uprn_index, epc_by_uprn, listing_epc_band=listing.epc_band,
+            )
             if geo_epc_match.matched is not None:
                 n_geo_matched += 1
             elif geo_epc_match.street_match is not None:
@@ -764,7 +801,19 @@ def main() -> None:
                         exemption_note = "; no PRS exemption registered on this street either"
                     for f in r.flags:
                         if f.kind == FlagKind.NO_EPC:
-                            f.evidence = f"{f.evidence}; live find-energy-certificate.service.gov.uk search also found nothing{exemption_note} [live-confirmed]"
+                            # Append to the list - a real bug found and
+                            # fixed this session: f"{f.evidence}; ..."
+                            # stringifies the WHOLE LIST (e.g. "['a', 'b'];
+                            # ...") and reassigning that to f.evidence
+                            # silently replaces a list[str] with one
+                            # mangled string, which store.insert_flags then
+                            # json.dumps()'s as a JSON string rather than
+                            # an array - anything reading it back as a list
+                            # afterwards would iterate its characters.
+                            f.evidence.append(
+                                "Live find-energy-certificate.service.gov.uk search also found "
+                                f"nothing{exemption_note} [live-confirmed]"
+                            )
                     n_live_confirmed += 1
 
         # --- MEES_BREACH resolution: only an IMPROVED, VALID live band ----
@@ -803,7 +852,12 @@ def main() -> None:
                     for f in r.flags:
                         if f.kind == FlagKind.MEES_BREACH:
                             status = "expired" if match.expired else "valid"
-                            f.evidence = f"{f.evidence}; live find-energy-certificate.service.gov.uk search found the same band ({match.rating}, {status}) [live-confirmed]"
+                            # append, not reassign - see the NO_EPC branch's
+                            # own comment above on the bug this avoids.
+                            f.evidence.append(
+                                f"Live find-energy-certificate.service.gov.uk search found the same "
+                                f"band ({match.rating}, {status}) [live-confirmed]"
+                            )
                     n_mees_confirmed += 1
                 elif checked_live:
                     n_mees_inconclusive += 1
@@ -926,9 +980,16 @@ def main() -> None:
     # Computed once here (property_rollup with no top_n cap) and reused
     # below for the Top-level ranked results table, so the two never
     # disagree about totals due to two separate queries drifting apart.
+    # Computed once and threaded through every property_rollup call below
+    # (this one, "new since last run", and the CSV export re-derives from
+    # `rollup` rather than re-querying) - detect_relistings does its own
+    # O(n^2) pairwise scan per street group, so there is no reason to pay
+    # for it more than once per pipeline run.
+    relistings = detect_relistings(conn, max_gap_days=30)
     rollup = property_rollup(
         conn, run_ids=all_run_ids, min_score=args.second_pass_min_score,
         min_severity=args.min_severity, group_by_agent=args.group_by_agent, top_n=1_000_000,
+        relistings=relistings,
     )
     sev_df = flag_severity_breakdown(
         conn, run_ids=all_run_ids, min_score=args.second_pass_min_score, min_severity=args.min_severity,
@@ -1050,6 +1111,14 @@ def main() -> None:
             council = row.get("council") or "-"
             snapshot = _format_snapshot_date(row.get("register_snapshot_date"))
             n_ads = int(row["n_listing_ids"]) if pd.notna(row.get("n_listing_ids")) else 1
+            reasons = str(row["reasons"])
+            # detect_relistings' signal, joined in by property_rollup
+            # (_add_relisting_signal) - context for the reviewer, never a
+            # score input (see that function's own docstring on why).
+            n_relisting = int(row["n_relisting_pairs"]) if pd.notna(row.get("n_relisting_pairs")) else 0
+            if n_relisting:
+                landlord_note = "same landlord" if row.get("relisting_same_landlord") else "landlord unconfirmed"
+                reasons += f" [relisted after a gap x{n_relisting}, {landlord_note}]"
             t.add_row(
                 _confidence_cell(row.get("top_p_identity"), row.get("top_p_breach"), row["max_p_joint"]),
                 str(row["top_severity"]), str(row["n_distinct_flag_kinds"]),
@@ -1059,7 +1128,7 @@ def main() -> None:
                 f"{row['rent_pcm']:.0f}" if pd.notna(row.get("rent_pcm")) else "-",
                 str(int(row["bedrooms"])) if pd.notna(row.get("bedrooms")) else "-",
                 escape(f"{council} ({snapshot})"),
-                escape(str(row["reasons"])), _url_cell(row["url"]),
+                escape(reasons), _url_cell(row["url"]),
                 style=SEVERITY_STYLE.get(row["top_severity"], ""),
             )
         return t
@@ -1114,7 +1183,7 @@ def main() -> None:
         ]
         previous_rollup = property_rollup(
             conn, run_ids=previous_run_ids, min_score=args.second_pass_min_score,
-            min_severity=args.min_severity, top_n=1_000_000,
+            min_severity=args.min_severity, top_n=1_000_000, relistings=relistings,
         )
         previously_flagged_ids = set(previous_rollup["listing_id"]) if not previous_rollup.empty else set()
         new_rollup = rollup[~rollup["listing_id"].isin(previously_flagged_ids)]
@@ -1266,7 +1335,8 @@ def main() -> None:
     console.print(
         "\n[bold]Candidate relistings[/bold] (same street/beds/type, disjoint observation windows)"
     )
-    relistings = detect_relistings(conn, max_gap_days=30)
+    # Computed once, up in section 5 (Overview), and reused here - see that
+    # computation's own comment.
     if relistings.empty:
         console.print(
             "[dim]None - needs the store to have been populated on more than one "
@@ -1349,6 +1419,36 @@ def main() -> None:
                 "(landlords.csv) - the table above truncates to the first 2.[/dim]"
             )
 
+    # --- 11b. Splink probabilistic landlord entity resolution ----------------
+    clusters_df = None
+    if args.cluster_landlords:
+        from landlord_radar.entity_resolution import cluster_landlord_entities
+
+        console.print(
+            "\n[bold]Splink landlord entity clusters[/bold] (probabilistic linkage across "
+            "licence holders and OpenRent agents/phones)"
+        )
+        clusters_df = cluster_landlord_entities(conn, persist=True)
+        flagged_clusters = clusters_df[clusters_df["n_flagged_listings"] >= 2].head(20)
+        if flagged_clusters.empty:
+            console.print("[dim]No multi-listing flagged clusters.[/dim]")
+        else:
+            c_table = Table(box=box.SIMPLE_HEAVY)
+            for col in ("Cluster", "Canonical entity", "Member variants", "Councils", "Flagged", "Strong", "Licences", "Max p_joint"):
+                c_table.add_column(col)
+            for _, row in flagged_clusters.iterrows():
+                c_table.add_row(
+                    str(row["cluster_id"]),
+                    escape(str(row["canonical_name"])[:32]),
+                    escape(str(row["member_names"])[:48]),
+                    escape(str(row["councils"] or "-")[:28]),
+                    str(row["n_flagged_listings"]),
+                    str(row["n_strong_flags"]),
+                    str(row["n_licences"]),
+                    f"{row['max_p_joint']:.2f}",
+                )
+            console.print(c_table)
+
     # --- 12. CSV export -------------------------------------------------------
     if args.csv_out:
         args.csv_out.mkdir(parents=True, exist_ok=True)
@@ -1365,9 +1465,14 @@ def main() -> None:
             rollup_out["top_evidence"] = rollup_out["top_evidence"].map(_format_evidence)
         rollup_out.to_csv(properties_path, index=False)
         landlords.to_csv(landlords_path, index=False)
+        extra_msg = ""
+        if clusters_df is not None:
+            clusters_path = args.csv_out / "landlord_clusters.csv"
+            clusters_df.to_csv(clusters_path, index=False)
+            extra_msg = f", landlord_clusters.csv ({len(clusters_df)} row(s))"
         console.print(
             f"\n[bold]CSV export[/bold] written to [cyan]{args.csv_out}[/cyan]: "
-            f"properties.csv ({len(rollup)} row(s)), landlords.csv ({len(landlords)} row(s))"
+            f"properties.csv ({len(rollup)} row(s)), landlords.csv ({len(landlords)} row(s)){extra_msg}"
         )
 
     console.rule(f"[bold]done[/bold] - run {run_id}")

@@ -145,6 +145,61 @@ def test_load_licence_index_reconstructs_a_matchable_index():
     assert matched.council == "Leeds"
 
 
+def test_load_licence_index_filters_by_postcode_outward():
+    conn = connect(":memory:")
+    load = _register_load([
+        _licence("HMO/001", "12 Ashfield Road, Leeds, LS6 1AA"),
+        _licence("HMO/002", "1 Other Road, Bristol, BS1 1AA"),
+    ])
+    upsert_register(conn, load, council="Leeds", source_path="fixture.csv")
+
+    index, licences = load_licence_index(conn, postcode_outward={"LS6"})
+    assert set(licences) == {"Leeds:HMO/001"}
+    matches = index.match(normalise_address("12 Ashfield Rd, Leeds LS6 1AA"))
+    assert matches and matches[0].posterior > 0.5
+
+
+def test_load_licence_index_snapshot_date_unaffected_by_the_filter():
+    """LicenceIndex.snapshot_date is a global staleness floor across every
+    loaded register - see load_licence_index's own docstring on why
+    filtering the licence rows must not also narrow which register's
+    snapshot_date sets that floor, or a caller filtered to one postcode
+    area would see the index look fresher than the store actually is."""
+    conn = connect(":memory:")
+    upsert_register(
+        conn, _register_load([_licence("HMO/001", "12 Ashfield Road, Leeds, LS6 1AA")], snapshot_date=dt.date(2020, 1, 1)),
+        council="Leeds", source_path="leeds.csv",
+    )
+    upsert_register(
+        conn, _register_load([_licence("HMO/002", "1 Other Road, Bristol, BS1 1AA")], snapshot_date=dt.date(2026, 1, 1)),
+        council="Bristol", source_path="bristol.csv",
+    )
+    index, _ = load_licence_index(conn, postcode_outward={"BS1"})
+    assert index.snapshot_date == dt.date(2020, 1, 1)  # the OLDEST register overall, not just BS1's own
+
+
+def test_load_licence_index_covered_postcode_outward_stays_global_even_when_the_filter_matches_nothing():
+    """Real regression found and fixed this session: filtering to a
+    postcode_outward set the register doesn't cover at all (e.g. every
+    listing in this batch is Bristol, but only Leeds is registered) used
+    to leave index.covered_postcode_outward EMPTY - which linkage.
+    absence_posterior's no_coverage gate reads as "unknown, don't gate"
+    rather than "definitely not covered", the opposite of what's true here
+    and a real false-positive source (pinned end-to-end by test_run_
+    openrent_pipeline.py::test_out_of_area_listing_produces_no_absence_
+    flags). covered_postcode_outward must reflect the FULL store's
+    coverage regardless of how narrow this particular filtered call is."""
+    conn = connect(":memory:")
+    upsert_register(
+        conn, _register_load([_licence("HMO/001", "12 Ashfield Road, Leeds, LS6 1AA")]),
+        council="Leeds", source_path="leeds.csv",
+    )
+    index, licences = load_licence_index(conn, postcode_outward={"BS1"})
+    assert licences == {}  # the filtered load itself correctly finds nothing for BS1
+    assert "LS6" in index.covered_postcode_outward  # but global coverage still reflects the real register
+    assert "BS1" not in index.covered_postcode_outward
+
+
 def test_lapsed_licences_filters_and_orders_by_expiry():
     conn = connect(":memory:")
     load = _register_load([
@@ -1068,6 +1123,46 @@ def test_property_rollup_single_listing_n_listing_ids_is_one():
     ])
     df = property_rollup(conn, run_ids=["run-1"], min_score=0.0)
     assert df.iloc[0]["n_listing_ids"] == 1
+    assert df.iloc[0]["n_relisting_pairs"] == 0
+    assert bool(df.iloc[0]["relisting_same_landlord"]) is False
+
+
+def test_property_rollup_surfaces_a_detected_relisting():
+    """CLAUDE.md backlog item 1's other half, closed: detect_relistings'
+    output must reach property_rollup, not sit as a standalone table a
+    reviewer has to notice and cross-reference by listing_id unprompted."""
+    conn = connect(":memory:")
+    a = _listing_for_relisting("A", dt.date(2026, 1, 1), agent="Tom E.")
+    b = _listing_for_relisting("B", dt.date(2026, 1, 10), agent="Tom E.")  # relisted 5 days after A's window ends
+    upsert_listings(conn, [a])
+    upsert_listings(conn, [a.model_copy(update={"seen": dt.date(2026, 1, 5)})])  # A's own window: 1-5 Jan
+    upsert_listings(conn, [b])
+    insert_flags(conn, "run-1", [
+        TriageResult(listing=a, flags=[Flag(listing_id="A", kind=FlagKind.NO_LICENCE_MANDATORY, p_identity=0.9, p_breach=0.8, severity=Severity.STRONG)], best_match=None, absence=None),
+        TriageResult(listing=b, flags=[Flag(listing_id="B", kind=FlagKind.NO_LICENCE_MANDATORY, p_identity=0.9, p_breach=0.8, severity=Severity.STRONG)], best_match=None, absence=None),
+    ])
+
+    df = property_rollup(conn, run_ids=["run-1"], min_score=0.0)
+    assert len(df) == 1  # same street/agent/bedrooms/type - A and B are one property candidate already
+    row = df.iloc[0]
+    assert row["n_listing_ids"] == 2
+    assert row["n_relisting_pairs"] == 1
+    assert bool(row["relisting_same_landlord"]) is True
+
+
+def test_property_rollup_relistings_param_avoids_recomputing_detect_relistings():
+    """A caller running property_rollup more than once per pipeline run
+    (main table, 'new since last run', CSV export) can compute detect_
+    relistings ONCE and pass it in, rather than re-running its own O(n^2)
+    pairwise scan on every call."""
+    conn = connect(":memory:")
+    listing = _flagged_listing("A", "Aldwych Road", "Tom E.")
+    _insert_flags(conn, "run-1", listing, [
+        Flag(listing_id="A", kind=FlagKind.NO_LICENCE_MANDATORY, p_identity=0.9, p_breach=0.8, severity=Severity.STRONG),
+    ])
+    precomputed = detect_relistings(conn)
+    df = property_rollup(conn, run_ids=["run-1"], min_score=0.0, relistings=precomputed)
+    assert df.iloc[0]["n_relisting_pairs"] == 0
 
 
 def test_property_candidate_key_sql_matches_python_definition():
@@ -1099,6 +1194,25 @@ def test_property_candidate_key_sql_matches_python_definition_with_no_street():
         f"SELECT ({_PROPERTY_CANDIDATE_KEY_SQL}) FROM listings l WHERE listing_id = 'A'"
     ).fetchone()[0]
     assert sql_key == property_candidate_key(listing)
+
+
+def test_property_candidate_key_sql_matches_python_definition_with_a_phone_number():
+    """The phone-over-name advertiser preference (real precision gap
+    closed this session) must match between the two implementations too -
+    not just the no-phone fallback path the other two tests already pin."""
+    from landlord_radar.triage import property_candidate_key
+
+    conn = connect(":memory:")
+    listing = Listing(
+        listing_id="A", source="openrent", address=normalise_address("7 Example Road, Leeds LS6 1AA"),
+        seen=SNAPSHOT, bedrooms=6, property_type="House", agent="Tom E.", agent_phone="07911111111",
+    )
+    upsert_listings(conn, [listing])
+    sql_key = conn.execute(
+        f"SELECT ({_PROPERTY_CANDIDATE_KEY_SQL}) FROM listings l WHERE listing_id = 'A'"
+    ).fetchone()[0]
+    assert sql_key == property_candidate_key(listing)
+    assert "07911111111" in sql_key  # confirms phone actually won over agent name, not a no-op match
 
 
 def test_property_rollup_includes_covering_council_and_snapshot_date():
@@ -1705,3 +1819,79 @@ def test_calibration_pairs_skips_ambiguous_licence_id_across_councils():
     # ambiguous, so this must be skipped rather than paired against
     # whichever one the query happened to return first.
     assert calibration_pairs(conn) == []
+
+
+def test_upsert_register_newer_snapshot_prunes_superseded_snapshot_rows():
+    conn = connect(":memory:")
+    old_load = _register_load(
+        [_licence("Manchester-0", "10 Wilmslow Road, Manchester, M14 5TP", max_persons=5)],
+        snapshot_date=dt.date(2025, 8, 28),
+    )
+    upsert_register(conn, old_load, council="Manchester", source_path="old.xlsx")
+
+    new_load = _register_load(
+        [
+            _licence("Manchester-0", "12 Wilmslow Road, Manchester, M14 5TP", max_persons=6),
+            _licence("Manchester-1", "14 Wilmslow Road, Manchester, M14 5TP", max_persons=5),
+        ],
+        snapshot_date=dt.date(2026, 8, 11),
+    )
+    upsert_register(conn, new_load, council="Manchester", source_path="new.xlsx")
+
+    index, licences = load_licence_index(conn)
+    assert index.snapshot_date == dt.date(2026, 8, 11)
+    assert len(licences) == 2
+
+
+def test_registers_needing_refresh_and_foi_requests_roundtrip():
+    from landlord_radar.store import load_foi_requests, registers_needing_refresh, upsert_foi_requests
+
+    conn = connect(":memory:")
+    upsert_register(
+        conn,
+        _register_load(
+            [_licence("STK-1", "1 Wellington Road North, Stockport, SK4 1AA")],
+            snapshot_date=dt.date(2026, 4, 10),
+        ),
+        council="Stockport",
+        source_path="stockport.xlsx",
+    )
+    upsert_register(
+        conn,
+        _register_load(
+            [_licence("MCR-1", "10 Wilmslow Road, Manchester, M14 5TP")],
+            snapshot_date=dt.date(2026, 8, 11),
+        ),
+        council="Manchester",
+        source_path="manchester.xlsx",
+    )
+
+    df = registers_needing_refresh(
+        conn,
+        as_of=dt.date(2026, 10, 16),
+        max_age_days=180,
+        target_councils=["Stockport", "Manchester", "Birmingham"],
+    )
+    assert list(df["council"]) == ["Birmingham", "Stockport"]
+    assert list(df["reason"]) == ["missing", "stale"]
+
+    n = upsert_foi_requests(
+        conn,
+        [
+            {
+                "council": "Stockport",
+                "authority_slug": "stockport_council",
+                "request_title": "FOI: HMO Register - Stockport",
+                "request_body": "Please provide register under s.232",
+                "prefilled_url": "https://www.whatdotheyknow.com/new/stockport_council",
+                "status": "drafted",
+                "previous_snapshot_date": dt.date(2026, 4, 10),
+            }
+        ],
+    )
+    assert n == 1
+    foi_df = load_foi_requests(conn)
+    assert len(foi_df) == 1
+    assert foi_df.iloc[0]["council"] == "Stockport"
+    assert foi_df.iloc[0]["authority_slug"] == "stockport_council"
+

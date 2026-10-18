@@ -291,6 +291,11 @@ class LicenceIndex(AddressIndex):
         # its stalest source: absence reasoning must be gated on that date, not
         # on whichever register happens to cover the street in question.
         self.snapshot_date = snapshot_date
+        # Per-postcode-outward snapshot date so a multi-council index can
+        # accurately distinguish a genuinely stale register (e.g. Stockport >180d)
+        # from a fresh one (e.g. Sheffield/Manchester <90d) while keeping
+        # self.snapshot_date as the global floor fallback.
+        self.snapshot_by_postcode_outward: dict[str, dt.date] = {}
 
     def add(
         self,
@@ -306,6 +311,20 @@ class LicenceIndex(AddressIndex):
                 if self.snapshot_date is None
                 else min(self.snapshot_date, snapshot_date)
             )
+            if addr.postcode_outward:
+                ow = addr.postcode_outward
+                prev = self.snapshot_by_postcode_outward.get(ow)
+                self.snapshot_by_postcode_outward[ow] = (
+                    snapshot_date if prev is None else min(prev, snapshot_date)
+                )
+
+    def snapshot_date_for(self, addr: CanonAddress) -> dt.date | None:
+        """Return the snapshot date for ``addr``'s postcode outward area if
+        known, falling back to the global ``self.snapshot_date`` floor.
+        """
+        if addr.postcode_outward and addr.postcode_outward in self.snapshot_by_postcode_outward:
+            return self.snapshot_by_postcode_outward[addr.postcode_outward]
+        return self.snapshot_date
 
     def on_street(self, addr: CanonAddress) -> list[str]:
         """Licence ids on the same street. Used for absence reasoning.
@@ -378,10 +397,11 @@ def absence_posterior(
     """
     on_street = index.on_street(addr)
     n_lic = len(on_street)
+    eff_snapshot = index.snapshot_date_for(addr)
     stale = (
         listing_seen is not None
-        and index.snapshot_date is not None
-        and listing_seen > index.snapshot_date
+        and eff_snapshot is not None
+        and listing_seen > eff_snapshot
     )
     no_coverage = (
         bool(index.covered_postcode_outward)
@@ -399,7 +419,7 @@ def absence_posterior(
             p_unlicensed=round(1 - max(s.posterior for s in exact), 4),
             reasoning="A licence matches this address with high posterior.",
             is_street_level_only=False,
-            snapshot_date=index.snapshot_date,
+            snapshot_date=eff_snapshot,
         )
 
     if n_lic == 0:
@@ -415,10 +435,10 @@ def absence_posterior(
                 "is not the same as checking and finding nothing. Absence cannot "
                 "be asserted outside register coverage."
             )
-        elif stale:
+        elif stale and eff_snapshot is not None:
             reasoning = (
                 "No licence exists on this street, but the listing was seen "
-                f"after the register snapshot of {index.snapshot_date.isoformat()}; "
+                f"after the register snapshot of {eff_snapshot.isoformat()}; "
                 "a licence could have been granted since. Absence cannot be "
                 "asserted past the snapshot date."
             )
@@ -429,7 +449,7 @@ def absence_posterior(
             reasoning=reasoning,
             is_street_level_only=False,
             stale=stale,
-            snapshot_date=index.snapshot_date,
+            snapshot_date=eff_snapshot,
             no_coverage=no_coverage,
         )
 
@@ -446,7 +466,7 @@ def absence_posterior(
             ),
             is_street_level_only=False,
             stale=stale,
-            snapshot_date=index.snapshot_date,
+            snapshot_date=eff_snapshot,
             no_coverage=no_coverage,
         )
 
@@ -469,7 +489,7 @@ def absence_posterior(
         ),
         is_street_level_only=True,
         stale=stale,
-        snapshot_date=index.snapshot_date,
+        snapshot_date=eff_snapshot,
     )
 
 
@@ -499,6 +519,34 @@ def staleness_discount(
     """
     if days_stale <= 0:
         return ceiling
+    return max(floor, ceiling * (0.5 ** (days_stale / half_life_days)))
+
+
+def mandatory_staleness_discount(
+    days_stale: int,
+    *,
+    max_stale_days: int = 180,
+    half_life_days: float = 90.0,
+    floor: float = 0.05,
+    ceiling: float = 0.80,
+) -> float:
+    """Steeper staleness discount specifically for ``NO_LICENCE_MANDATORY``.
+
+    Mandatory HMO licensing (Housing Act 2004 s.55(2)(a), 5+ occupants in 2+
+    households) is a universal national duty that landlords of 5+ bed HMOs
+    routinely apply for upon letting or conversion, and councils grant new
+    mandatory HMO licences continuously. When a council's HMO register is
+    genuinely stale (``days_stale > max_stale_days``, default 180 days — the
+    same threshold that triggers a WDTK FOI refresh request), an apparent
+    ``no_licence_mandatory`` is overwhelmingly likely to be register lag
+    rather than a real unlicensed HMO, so the discount drops immediately to
+    ``floor`` (0.05), keeping ``p_joint`` well below the operational review
+    threshold while preserving a non-zero trace for auditability.
+    """
+    if days_stale <= 0:
+        return ceiling
+    if days_stale > max_stale_days:
+        return floor
     return max(floor, ceiling * (0.5 ** (days_stale / half_life_days)))
 
 

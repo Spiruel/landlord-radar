@@ -136,6 +136,15 @@ def test_fasthtml_app_routes_and_static_export(tmp_path):
     assert "__copyShareLink" in res_html.text
     assert 'id="select-sort"' in res_html.text
     assert 'id="btn-theme"' in res_html.text
+    # Image Lightbox & Street View zoom
+    assert 'id="modal-image-lightbox"' in res_html.text
+    assert "__openImageLightbox" in res_html.text
+    # EPC Direct Link & Tooltips on click
+    assert "find-energy-certificate.service.gov.uk" in res_html.text
+    assert "this.openTooltip()" in res_html.text
+    # Verify pure OpenStreetMap basemap (no CartoDB)
+    assert "cartodb" not in res_html.text.lower()
+    assert "tile.openstreetmap.org" in res_html.text
 
     res_json = client.get("/api/data")
     assert res_json.status_code == 200

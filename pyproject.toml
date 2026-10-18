@@ -5,15 +5,23 @@ description = "Cross-references UK rental adverts against public licensing regis
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "beautifulsoup4>=4.15.0",
+    "curl-cffi>=0.10.0",
     "duckdb>=1.5.5",
+    "httpx>=0.28.1",
+    "opencv-python-headless>=5.0.0.93",
     "openpyxl>=3.1.5",
     "pandas>=3.0.5",
     "pdfplumber>=0.11.10",
+    "pillow>=12.3.0",
     "pydantic>=2.13.5",
+    "python-fasthtml>=0.14.13",
     "pyyaml>=6.0.3",
     "rapidfuzz>=3.14.6",
+    "requests>=2.34.2",
     "rich>=15.0.0",
     "scipy>=1.14",
+    "uk-address-matcher>=1.5.1",
 ]
 
 [build-system]

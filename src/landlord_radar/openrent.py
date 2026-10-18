@@ -11,16 +11,20 @@ running, and never writes to it.
 
 Table/column names below (the ``properties`` table: url, title, price,
 location, bedrooms, bathrooms, property_type, description, features,
-date_available, is_hmo, landlord_id, landlord_name, lat, lng, last_seen) are verified
-against openrent_hmo_scraper/storage.py's init_db/save_property, not
-guessed - unlike propertydata.py's stub, whose upstream response shape was
-never seen. Three things worth knowing about that source: "location" is
-currently always identical to "title" (the scraper's
+epc_rating, date_available, is_hmo, landlord_id, landlord_name, lat, lng,
+last_seen) are verified against openrent_hmo_scraper/storage.py's init_db/
+save_property, not guessed - unlike propertydata.py's stub, whose upstream
+response shape was never seen. Worth knowing about that source: "location"
+is currently always identical to "title" (the scraper's
 PropertyParser._get_location just calls _get_title, so this module strips
 the listing-type prefix itself - see _strip_listing_type_prefix); "features"
-is currently always an empty JSON array (_get_features is a stub there), so
-the feature-appending code below is inert until that scraper changes, not
-dead code to be deleted; and "landlord_id" (parsed from OpenRent's
+and "epc_rating" were BOTH stubs (always [] / always NULL) until this
+session - real listing pages surface a "Features" table including an "EPC
+Rating" row (verified against a real listing this session:
+openrent.co.uk/property-to-rent/romford/3-bed-terraced-house-high-road-
+rm6/2981297 shows "EPC Rating E"), which Listing.epc_band (and by
+extension text_rules.check_mees, which reads it directly) was permanently
+dormant on real data without; and "landlord_id" (parsed from OpenRent's
 /messagelandlord/<id> link) is NOT a stable per-landlord advertiser id -
 verified against real scraped data, it is numerically identical to the
 listing's own URL id on every row checked, i.e. a per-property route, not
@@ -209,6 +213,7 @@ def load_openrent_listings(db_path: str | Path, seen_date: dt.date | None = None
                 landlord_id=item.get("landlord_id"),
                 lat=item.get("lat"),
                 lng=item.get("lng"),
+                epc_band=item.get("epc_rating"),
             )
         )
 

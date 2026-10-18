@@ -118,6 +118,18 @@ EXCLUDED_TOKENS: dict[str, tuple[str, ...]] = {
     "licence_id": (
         "holder", "licensee", "landlord", "address", "postcode",
         "date", "start", "end", "issued", "expiry", "expires", "expiration",
+        "person", "persons", "people", "occupant", "occupants",
+        "household", "households", "room", "rooms", "commencement", "duration",
+    ),
+    # Real registers that redact the landlord's identity under FOIA s.38/s.40(2)
+    # (e.g. Manchester's 2026-08-11 WDTK release) drop the licence-holder column
+    # entirely while keeping "Ward Name". Because "name" is in REQUIRED_TOKENS
+    # for licence_holder ("Name of licence holder"), "Ward Name" scores 86 on
+    # WRatio and falsely steals the licence_holder slot unless location/property
+    # nouns are vetoed.
+    "licence_holder": (
+        "ward", "street", "road", "property", "premises", "site", "location",
+        "building", "scheme", "type", "status", "council", "authority",
     ),
 }
 
@@ -165,6 +177,22 @@ def _numeric_plausible(series: pd.Series, lo: int, hi: int) -> tuple[bool, str]:
     return True, ""
 
 
+_DATE_TYPO_FIXES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bday\s+of\s+", re.IGNORECASE), ""),
+    (re.compile(r"\bjanurary\b", re.IGNORECASE), "January"),
+    (re.compile(r"\bfeburary\b", re.IGNORECASE), "February"),
+)
+
+
+def _clean_date_text(value: object) -> object:
+    if isinstance(value, str):
+        s = value.strip()
+        for pat, repl in _DATE_TYPO_FIXES:
+            s = pat.sub(repl, s)
+        return s
+    return value
+
+
 def _to_datetime_dayfirst(value):
     """pd.to_datetime(..., dayfirst=True) - UK council registers overwhelm-
     ingly write dates DD/MM/YYYY, and dayfirst is the only way to read
@@ -177,10 +205,35 @@ def _to_datetime_dayfirst(value):
     That warning is a false alarm for this codebase's actual mixed-format
     input, not a sign dayfirst=True is wrong here - suppressing it locally
     beats either living with per-run noise or dropping dayfirst and
-    silently misreading every genuinely ambiguous DD/MM/YYYY date instead."""
+    silently misreading every genuinely ambiguous DD/MM/YYYY date instead.
+
+    Also repairs Excel's 1930 two-digit year pivot: Sheffield's 3 September
+    2026 XLSX export stores 5-year licences expiring in 2030/2031 as
+    ``1930-06-10`` because two-digit years ``30``..``39`` were pivoted into
+    the 20th century by Excel on entry. No Housing Act 2004 HMO licence was
+    issued or expired in the 1930s, so years in [1930, 1939] are shifted
+    forward by 100 years.
+    """
+    if isinstance(value, pd.Series):
+        cleaned = value.map(_clean_date_text)
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", category=UserWarning, message="Parsing dates in.*dayfirst")
+            parsed = pd.to_datetime(cleaned, errors="coerce", dayfirst=True, format="mixed")
+        mask = parsed.notna() & (parsed.dt.year >= 1930) & (parsed.dt.year <= 1939)
+        if mask.any():
+            parsed = parsed.copy()
+            parsed.loc[mask] = parsed.loc[mask].apply(
+                lambda ts: ts.replace(year=ts.year + 100)
+            )
+        return parsed
+    cleaned = _clean_date_text(value)
+    is_iso = isinstance(cleaned, str) and bool(re.match(r"^\d{4}-\d{2}-\d{2}", cleaned))
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", category=UserWarning, message="Parsing dates in.*dayfirst")
-        return pd.to_datetime(value, errors="coerce", dayfirst=True)
+        parsed = pd.to_datetime(cleaned, errors="coerce", dayfirst=not is_iso)
+    if not pd.isna(parsed) and 1930 <= parsed.year <= 1939:
+        return parsed.replace(year=parsed.year + 100)
+    return parsed
 
 
 def _date_plausible(series: pd.Series) -> tuple[bool, str]:
@@ -364,6 +417,91 @@ class RegisterLoad:
         )
 
 
+_COMBINED_PERSONS_RE = re.compile(
+    r"(\d+)\s*(?:people|persons?|occupants?)|^\s*(\d+)\s*$", re.IGNORECASE
+)
+_COMBINED_HOUSEHOLDS_RE = re.compile(r"(\d+)\s*households?", re.IGNORECASE)
+_COMBINED_DATE_SPLIT_RE = re.compile(r"\s+(?:[-–—]|to)\s+", re.IGNORECASE)
+
+
+def _expand_combined_register_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Split combined multi-field columns emitted by some council exports
+    (e.g. Stockport's SI 2006/373 register, which packs start + expiry into
+    ``'Commencement date of licence & duration of licence'`` as
+    ``'14th November 2024 - 13th November 2029 - 5 years'`` and packs
+    persons + households into ``'Max no of persons or households permitted
+    to occupy HMO'`` as ``'5 People, 5 Households'``).
+
+    Appends synthetic columns only when the combined column actually yields
+    plausible values, leaving ``infer_columns`` to validate and score them
+    through the normal pipeline.
+    """
+    extra: dict[str, pd.Series] = {}
+    for col in df.columns:
+        ch = _clean_header(col)
+        tokens = set(ch.split())
+        # Combined occupancy column: mentions both persons/people and households.
+        if (
+            tokens & {"person", "persons", "people", "occupant", "occupants"}
+            and tokens & {"household", "households"}
+        ):
+            s = df[col].astype(str)
+            persons = s.str.extract(_COMBINED_PERSONS_RE)
+            persons_col = persons[0].fillna(persons[1]).fillna("")
+            households_col = s.str.extract(_COMBINED_HOUSEHOLDS_RE)[0].fillna("")
+            if (persons_col != "").sum() >= max(3, int(0.2 * len(df))):
+                extra["Maximum number of persons"] = persons_col
+            if (households_col != "").sum() >= max(3, int(0.2 * len(df))):
+                extra["Maximum number of households"] = households_col
+
+        # Combined date-range column: mentions commencement/start/date & duration/expiry.
+        if (
+            tokens & {"commencement", "start", "date", "issued", "effective"}
+            and tokens & {"duration", "term", "expiry", "end", "period"}
+        ):
+            parts = df[col].astype(str).str.split(_COMBINED_DATE_SPLIT_RE, n=2, expand=True)
+            if parts.shape[1] >= 2:
+                issued_col = parts[0].fillna("").str.strip()
+                expires_col = parts[1].fillna("").str.strip()
+                if _date_plausible(issued_col)[0]:
+                    extra["Licence start date"] = issued_col
+                if _date_plausible(expires_col)[0]:
+                    extra["Licence expiry date"] = expires_col
+
+    if not extra:
+        return df
+    out = df.copy()
+    for k, v in extra.items():
+        if k not in out.columns:
+            out[k] = v
+    return out
+
+
+def _detect_register_format(path: Path) -> str:
+    """Detect whether ``path`` is a PDF, Excel workbook, or CSV.
+
+    WhatDoTheyKnow occasionally appends ``.txt`` to binary Excel attachments
+    (e.g. Stockport's ``HMO Public Register April 2026 redacted.xlsx.txt``
+    starts with ``PK\\x03\\x04``). Checking the magic bytes first avoids feeding
+    a ZIP container to ``pd.read_csv``.
+    """
+    try:
+        with path.open("rb") as fh:
+            magic = fh.read(4)
+    except OSError:
+        magic = b""
+    if magic.startswith(b"%PDF"):
+        return "pdf"
+    if magic.startswith((b"PK\x03\x04", b"\xd0\xcf\x11\xe0")):
+        return "excel"
+    suffix = path.suffix.lower()
+    if suffix == ".pdf":
+        return "pdf"
+    if suffix in {".xlsx", ".xls"}:
+        return "excel"
+    return "csv"
+
+
 def load_register(
     path: str | Path,
     council: str,
@@ -381,21 +519,29 @@ def load_register(
     see :func:`landlord_radar.linkage.absence_posterior`.
     """
     path = Path(path)
-    if path.suffix.lower() == ".pdf":
+    fmt = _detect_register_format(path)
+    if fmt == "pdf":
         # A PDF has no schema to fall back on, so column inference and its
         # plausibility checks below are doing more work than usual - see
         # pdf_tables.py for how the table is reconstructed from word
         # positions in the first place.
         df = extract_table(path).frame
-    elif path.suffix.lower() in {".xlsx", ".xls"}:
+    elif fmt == "excel":
         # keep_default_na=False matters as much here as for the CSV branch:
         # without it, a blank cell becomes float NaN, and str(NaN) == "nan" -
         # a non-empty string that survives every `.strip() or None` guard
         # below and ends up stored as the literal text "nan".
-        df = pd.read_excel(path, dtype=str, keep_default_na=False)
+        # Pass an open binary handle when the filename does not end in .xlsx/.xls
+        # (e.g. WDTK's .xlsx.txt attachments) so openpyxl does not reject the suffix.
+        if path.suffix.lower() in {".xlsx", ".xls"}:
+            df = pd.read_excel(path, dtype=str, keep_default_na=False)
+        else:
+            with path.open("rb") as fh:
+                df = pd.read_excel(fh, dtype=str, keep_default_na=False)
     else:
         df = pd.read_csv(path, dtype=str, keep_default_na=False, encoding_errors="replace")
     df.columns = [str(c).strip() for c in df.columns]
+    df = _expand_combined_register_columns(df)
 
     mapping = infer_columns(df)
     if "address" not in mapping.mapping:

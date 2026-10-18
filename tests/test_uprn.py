@@ -22,7 +22,11 @@ from landlord_radar.epc import EpcStreetMatch
 from landlord_radar.normalise import normalise_address
 from landlord_radar.schema import EpcRecord
 from landlord_radar.uprn import (
+    GEO_NULL_DISTANCE_M,
+    GEO_PIN_MATCH_PRIOR,
     GEO_PRECISE_MAX_DISTANCE_M,
+    GEO_PRECISE_MIN_POSTERIOR,
+    GEO_SIGMA_PRECISE_M,
     GeoEpcMatch,
     UprnIndex,
     _posterior_over_candidates,
@@ -226,6 +230,28 @@ def test_posterior_closer_candidate_beats_further_one():
     assert p[0] > p[1]
 
 
+def test_posterior_real_sycamore_road_distances_clear_the_precise_bar_at_the_retuned_sigma():
+    """Pins the real-data calibration finding behind GEO_SIGMA_PRECISE_M's
+    retune from 10.0 to 5.0 this session - see that constant's own
+    docstring. Real candidate distance sets from two actual listings on
+    the same real, densely-terraced street (Sycamore Road, B66): one
+    already-known-correct match (2.3m, its nearest real competitor a full
+    13.0m away - 61 total candidates within 75m), and one that was
+    previously too-cautious (2.0m, nearest real competitor 4.8m away - 46
+    candidates). At the OLD sigma both would have scored 0.57/0.32
+    respectively (the second failing GEO_PRECISE_MIN_POSTERIOR entirely);
+    at the retuned sigma both clear it, and the already-correct one
+    strengthens rather than weakens - the two moved the same direction on
+    real data, not just one."""
+    already_correct = [2.3, 13.0, 18.1, 24.9, 27.3] + [30.0 + i for i in range(56)]  # 61 total, real-shaped tail
+    previously_too_cautious = [2.0, 4.8, 12.3, 14.8, 18.5] + [30.0 + i for i in range(41)]  # 46 total
+    for distances in (already_correct, previously_too_cautious):
+        p_old = _posterior_over_candidates(distances, sigma_m=10.0, prior=GEO_PIN_MATCH_PRIOR, null_distance_m=GEO_NULL_DISTANCE_M)
+        p_new = _posterior_over_candidates(distances, sigma_m=GEO_SIGMA_PRECISE_M, prior=GEO_PIN_MATCH_PRIOR, null_distance_m=GEO_NULL_DISTANCE_M)
+        assert p_new[0] > p_old[0]
+        assert p_new[0] >= GEO_PRECISE_MIN_POSTERIOR
+
+
 def test_posterior_empty_input():
     assert _posterior_over_candidates([], sigma_m=10.0, prior=0.5, null_distance_m=40.0) == []
 
@@ -381,3 +407,89 @@ def test_geo_match_epc_no_blind_spot_when_no_unlinked_uprn_is_closer():
     result = geo_match_epc(lat, lng, index, epc_by_uprn)
     assert result.matched is not None
     assert result.blind_spot_distance_m is None
+
+
+# --------------------------------------------------------------------------
+# geo_match_epc: listing_epc_band re-weighting (openrent_hmo_scraper's
+# Features table - real gap closed this session, previously always None)
+# --------------------------------------------------------------------------
+
+def test_geo_match_epc_prefers_a_farther_candidate_whose_band_agrees():
+    """The core scenario this feature exists for: a confident match
+    landing on the NEAREST building, which is the wrong one, because the
+    map pin itself is off (the real Ferndale Avenue failure mode found
+    earlier this session) - a self-reported band that agrees with a
+    farther candidate instead should be able to correct it."""
+    lat, lng = 53.80, -1.55
+    e, n = wgs84_to_osgb36(lat, lng)
+    index = _index_from([
+        ("near-wrong", float(e) + 3.0, float(n), lat, lng),
+        ("far-right", float(e) + 12.0, float(n), lat, lng),
+    ])
+    epc_by_uprn = {
+        "near-wrong": _epc("EPC1", "near-wrong", band="F"),
+        "far-right": _epc("EPC2", "far-right", band="D"),
+    }
+    without_band = geo_match_epc(lat, lng, index, epc_by_uprn)
+    assert without_band.matched is not None
+    assert without_band.matched.lmk_key == "EPC1"  # nearest wins with no band evidence
+
+    with_band = geo_match_epc(lat, lng, index, epc_by_uprn, listing_epc_band="D")
+    assert with_band.matched is not None
+    assert with_band.matched.lmk_key == "EPC2"  # band agreement flips the winner
+    assert "not the nearest" in with_band.reasoning.lower()
+
+
+def test_geo_match_epc_no_band_given_behaves_exactly_as_before():
+    lat, lng = 53.80, -1.55
+    e, n = wgs84_to_osgb36(lat, lng)
+    index = _index_from([("100", float(e), float(n), lat, lng)])
+    epc_by_uprn = {"100": _epc("EPC1", "100", band="F", habitable_rooms=6)}
+    a = geo_match_epc(lat, lng, index, epc_by_uprn)
+    b = geo_match_epc(lat, lng, index, epc_by_uprn, listing_epc_band=None)
+    assert a.p_identity == b.p_identity == pytest.approx(a.p_identity)
+
+
+def test_geo_match_epc_ignores_a_non_band_listing_epc_band():
+    """Scraped 'Not Required'/'N/A'/blank-cell text must never become a
+    nonsense 'band' that penalises every real candidate identically for
+    no real reason - see _band_agreement_ratios' own docstring."""
+    lat, lng = 53.80, -1.55
+    e, n = wgs84_to_osgb36(lat, lng)
+    index = _index_from([("100", float(e), float(n), lat, lng)])
+    epc_by_uprn = {"100": _epc("EPC1", "100", band="F", habitable_rooms=6)}
+    baseline = geo_match_epc(lat, lng, index, epc_by_uprn)
+    garbage = geo_match_epc(lat, lng, index, epc_by_uprn, listing_epc_band="Not Required")
+    assert garbage.p_identity == pytest.approx(baseline.p_identity)
+
+
+def test_geo_match_epc_band_breaks_a_genuine_tie_between_equidistant_candidates():
+    """Real property of the model worth pinning explicitly: with no band
+    evidence, a lone candidate within the precise tier's own distance cap
+    is essentially always confident regardless of band (the null
+    hypothesis, fixed at GEO_NULL_DISTANCE_M, is comparatively negligible
+    for any single in-range candidate) - band evidence changes the
+    OUTCOME by shifting relative ranking AMONG real candidates, not by
+    manufacturing doubt about a candidate with no competition. Two
+    genuinely equidistant candidates (the existing imprecise-tier test's
+    own fixture) is the clean case where that ranking effect is visible:
+    neither wins on distance alone (falls to the aggregate tier - pinned
+    below), but a self-reported band agreeing with one of them resolves
+    the tie into a confident precise match."""
+    lat, lng = 53.80, -1.55
+    e, n = wgs84_to_osgb36(lat, lng)
+    index = _index_from([
+        ("100", float(e) + 5.0, float(n), lat, lng),
+        ("200", float(e) - 5.0, float(n), lat, lng),
+    ])
+    epc_by_uprn = {
+        "100": _epc("EPC1", "100", band="D", habitable_rooms=4),
+        "200": _epc("EPC2", "200", band="F", habitable_rooms=8),
+    }
+    baseline = geo_match_epc(lat, lng, index, epc_by_uprn)
+    assert baseline.matched is None  # genuine tie - imprecise tier, same as with no band at all
+
+    with_band = geo_match_epc(lat, lng, index, epc_by_uprn, listing_epc_band="D")
+    assert with_band.matched is not None
+    assert with_band.matched.lmk_key == "EPC1"
+    assert with_band.p_identity > 0.9

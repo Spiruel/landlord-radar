@@ -179,11 +179,78 @@ def check_lapsed_licence(
     ]
 
 
+# The smallest legally-sufficient SLEEPING room under the mandatory HMO
+# licence conditions - a single adult occupant's minimum, the lowest bar
+# of the three the regulations actually set (10.22 sqm for two adults
+# sharing, 4.64 sqm for one child under 10 - both stricter per-person than
+# this, never looser). check_room_count_inflation only has TOTAL floor
+# area, not a per-room breakdown (that needs real floorplan extraction -
+# CLAUDE.md backlog item 3, "run on the flagged residue only, for cost"),
+# so this is deliberately the most conservative possible reading: total
+# floor area divided evenly by bedroom count has to ALSO cover every
+# non-bedroom square metre (kitchen, bathroom, hallway) from the same
+# total, so an average already below this floor - the minimum a single
+# bedroom alone must clear - is strong indicative evidence regardless of
+# how the remaining space is actually split.
+MIN_LEGAL_SLEEPING_ROOM_SQM = 6.51
+
+
+def _epc_band_agreement_note(listing: Listing, epc: EpcRecord) -> str | None:
+    """Compares the advert's own self-reported EPC band (Listing.epc_band
+    - openrent_hmo_scraper's "Features" table, a real gap closed this
+    session: previously always None on every real listing, since
+    _get_features was a stub that never captured it) against the MATCHED
+    record's own current_band - regardless of which route (text address
+    or geo pin) produced the match. This is identity corroboration (or a
+    real caveat), independent of whatever any specific check is about:
+    "zero in on the likely address for other, non-mees_breach checks", as
+    distinct from check_mees_epc's own comparison (that one asks whether
+    the matched record's band is itself a MEES breach; this asks whether
+    the advert's own claim about its band agrees with whichever record
+    was matched at all).
+
+    Returns None when there's nothing usable to compare - the advert gave
+    no band, gave non-band text (see uprn._band_agreement_ratios' own
+    docstring for the same "false information is worse than none" reasoning
+    applied there), or the matched record itself has no band on file.
+    """
+    reported = (listing.epc_band or "").strip().upper()[:1]
+    # A set, not `in "ABCDEFG"` (string containment) - real bug found this
+    # session: the empty string is a substring of EVERY string in Python
+    # ("" in "ABCDEFG" is True), so a listing with no epc_band at all
+    # (reported == "") silently passed this guard and got compared against
+    # the matched record's real band as if "" were a genuine reported
+    # band, producing a bogus CAVEAT on every single ordinary listing that
+    # simply never had one - caught by a test expecting no note at all.
+    if reported not in {"A", "B", "C", "D", "E", "F", "G"}:
+        return None
+    actual = (epc.current_band or "").strip().upper()[:1]
+    if not actual:
+        return None
+    if actual == reported:
+        return (
+            f"Advert's own stated EPC band ({reported}) agrees with the matched record - "
+            "corroborates this identification."
+        )
+    return (
+        f"CAVEAT: advert's own stated EPC band ({reported}) does NOT match the matched "
+        f"record's band ({actual}) - worth double-checking this is the right property."
+    )
+
+
 def check_room_count_inflation(
     listing: Listing, epc: EpcRecord, *, p_identity: float | None = None, geo_matched: bool = False,
     blind_spot_distance_m: float | None = None,
 ) -> list[Flag]:
-    """Advertised bedrooms exceeding the habitable rooms recorded on the EPC.
+    """Advertised bedrooms exceeding the habitable rooms recorded on the EPC,
+    OR the EPC's own total floor area implying an implausibly small average
+    room - two independent overcrowding signals feeding one flag, since
+    both point at the same underlying claim (more sleeping space is being
+    advertised than the property plausibly has) and CLAUDE.md invariant 1
+    is about p_identity/p_breach specifically, not about refusing two
+    honest pieces of evidence for the same conclusion. Either signal alone
+    is enough to fire; when both do, the evidence lists both rather than
+    manufacturing one blended number from them.
 
     Habitable rooms on an EPC include living and dining rooms, so a let
     advertising more bedrooms than the property has habitable rooms in total
@@ -191,6 +258,13 @@ def check_room_count_inflation(
     communal space - which is itself an HMO amenity standards problem. The
     counter-explanation is simply an old EPC predating a lawful extension, so
     lodgement date is part of the evidence.
+
+    ``epc.total_floor_area`` (real field, previously parsed and stored but
+    never read anywhere in this module - a real signal gap found and
+    closed this session) is the second: see MIN_LEGAL_SLEEPING_ROOM_SQM's
+    own docstring for why an average-per-bedroom reading is a legitimate,
+    conservative floor rather than a precise per-room claim this data
+    can't support.
 
     ``p_identity``, when given, overrides the epc.uprn-presence proxy below
     (0.95/0.75) - the confident-match posterior from uprn.geo_match_epc is a
@@ -212,34 +286,91 @@ def check_room_count_inflation(
     (see uprn.geo_match_epc's own docstring on why that was tried and
     reverted) - purely a transparency note for the reviewer.
     """
-    if listing.bedrooms is None or epc.habitable_rooms is None:
+    if listing.bedrooms is None:
         return []
-    if listing.bedrooms <= epc.habitable_rooms:
+    room_gap = (
+        epc.habitable_rooms is not None and listing.bedrooms > epc.habitable_rooms
+    )
+    # total_floor_area itself is not always trustworthy: real find this
+    # session, checked against the full local EPC cache (4.4M records) -
+    # 0.09% are outright negative (min seen: -317sqm), 0.25% are exactly
+    # zero, and 6.7% read below 15sqm total - this is a genuine DLUHC EPC
+    # register data-quality problem (lodgement unit-conversion/OCR errors
+    # on the source certificate itself), not a bug in this pipeline's
+    # parsing, since the same corruption produces negative values no
+    # parser bug here could invent. <=0 is unambiguous and screened out
+    # entirely. Small-but-positive is genuinely ambiguous, though: it is
+    # exactly what a real bedsit/studio EPC also looks like, so it is
+    # downgraded (see area_data_suspect below) rather than discarded -
+    # disclosed as a caveat instead of quietly dropped, per this project's
+    # calibrated-uncertainty ethos.
+    area_trustworthy = epc.total_floor_area is not None and epc.total_floor_area > 0
+    avg_room_sqm = (
+        round(epc.total_floor_area / listing.bedrooms, 1)
+        if area_trustworthy and listing.bedrooms
+        else None
+    )
+    area_implausible = avg_room_sqm is not None and avg_room_sqm < MIN_LEGAL_SLEEPING_ROOM_SQM
+    # A too-small AVERAGE could just mean too many bedrooms are claimed
+    # against a normal-sized house - real overcrowding evidence. A too-small
+    # TOTAL (checked against real houses this session: genuine semi-detached/
+    # end-terrace Houses with 5-6 habitable_rooms of their own showing
+    # 11-24sqm total) cannot be a whole dwelling at all - more likely the
+    # figure itself is corrupt than the building. 30sqm is below the
+    # Nationally Described Space Standard's 37sqm minimum for even a
+    # 1-person flat, so nothing legitimate should read lower as a TOTAL.
+    area_data_suspect = area_implausible and epc.total_floor_area < 30
+    if not room_gap and not area_implausible:
         return []
-    gap = listing.bedrooms - epc.habitable_rooms
+
     age_years = (
         (listing.seen - epc.lodgement_date).days / 365.25
         if epc.lodgement_date
         else None
     )
-    p = 0.70 if gap >= 2 else 0.45
+    p = 0.0
+    evidence = []
+    if room_gap:
+        gap = listing.bedrooms - epc.habitable_rooms
+        p = max(p, 0.70 if gap >= 2 else 0.45)
+        evidence.append(
+            f"Advert lists {listing.bedrooms} bedrooms; EPC records "
+            f"{epc.habitable_rooms} habitable rooms in total."
+        )
+    if area_implausible and area_data_suspect:
+        p = max(p, 0.25)
+        evidence.append(
+            f"EPC total floor area is only {epc.total_floor_area:.0f}sqm in total - CAVEAT: this is "
+            "below what any genuine self-contained dwelling should read (the Nationally Described "
+            "Space Standard's floor for a 1-person flat is 37sqm), so it is at least as likely to be "
+            "a data-quality error in the source register (found this session: ~7% of the local EPC "
+            "cache reads this low, some negative) as an accurate reading of the real building - "
+            "treat as a weak corroborating signal only, not standalone overcrowding evidence."
+        )
+    elif area_implausible:
+        p = max(p, 0.65 if avg_room_sqm < MIN_LEGAL_SLEEPING_ROOM_SQM * 0.75 else 0.40)
+        evidence.append(
+            f"EPC total floor area is {epc.total_floor_area:.0f}sqm across {listing.bedrooms} "
+            f"advertised bedrooms - {avg_room_sqm}sqm/bedroom on average, below the "
+            f"{MIN_LEGAL_SLEEPING_ROOM_SQM}sqm a single sleeping room alone must meet under the "
+            "2018 mandatory HMO licence conditions, before any non-bedroom space is accounted for."
+        )
     if age_years and age_years > 8:
         p *= 0.6
-    evidence = [
-        f"Advert lists {listing.bedrooms} bedrooms; EPC records "
-        f"{epc.habitable_rooms} habitable rooms in total.",
-        (
-            f"EPC lodged {epc.lodgement_date.isoformat()}"
-            + (f" ({age_years:.0f} years before listing)" if age_years else "")
-            if epc.lodgement_date
-            else "EPC lodgement date not recorded in the register export."
-        ),
-    ]
+    evidence.append(
+        f"EPC lodged {epc.lodgement_date.isoformat()}"
+        + (f" ({age_years:.0f} years before listing)" if age_years else "")
+        if epc.lodgement_date
+        else "EPC lodgement date not recorded in the register export."
+    )
     if blind_spot_distance_m is not None:
         evidence.append(
             f"CAVEAT: a closer, non-EPC-linked UPRN exists {blind_spot_distance_m:.0f}m from the pin - "
             "its own EPC status is unknown, not this identification's only alternative."
         )
+    band_note = _epc_band_agreement_note(listing, epc)
+    if band_note:
+        evidence.append(band_note)
     return [
         Flag(
             listing_id=listing.listing_id,
@@ -249,8 +380,10 @@ def check_room_count_inflation(
             severity=Severity.REVIEW,
             evidence=evidence,
             statute=(
-                "Indicator only - possible unauthorised conversion (Town and "
-                "Country Planning Act 1990) or HMO amenity breach"
+                "Indicator only - possible unauthorised conversion (Town and Country Planning "
+                "Act 1990), HMO amenity breach, or undersized sleeping accommodation (Licensing "
+                "and Management of Houses in Multiple Occupation and Other Houses (Miscellaneous "
+                "Provisions) (England) Regulations 2018)"
             ),
             geo_matched=geo_matched,
         )
@@ -384,6 +517,9 @@ def check_mees_epc(
             f"CAVEAT: a closer, non-EPC-linked UPRN exists {blind_spot_distance_m:.0f}m from the pin - "
             "its own EPC status is unknown, not this identification's only alternative."
         )
+    band_note = _epc_band_agreement_note(listing, epc)
+    if band_note:
+        evidence.append(band_note)
     return [
         Flag(
             listing_id=listing.listing_id,
@@ -529,6 +665,39 @@ def check_no_epc(
     ]
 
 
+def _annotate_mees_corroboration(flags: list[Flag]) -> None:
+    """Real redundancy-vs-corroboration gap found this session: text_
+    rules.check_mees (reads the advert's own self-reported EPC band -
+    dormant on every real OpenRent listing seen this session, since none
+    of them surface one, but not dormant on every possible source or the
+    synthetic demo fixtures) and check_mees_epc/check_mees_street_level
+    (read a matched or geo-matched EPC record) are independent
+    evidentiary routes that can both fire MEES_BREACH for the same
+    listing. Previously nothing signalled that they AGREE - two flags
+    with the same kind and statute just look like duplication to a
+    reviewer, not corroboration. Both are gated on the identical
+    MEES_FLOOR_BANDS check (band F or G), so any two mees_breach flags on
+    one listing already agree the property is sub-standard by
+    definition - this makes that explicit by appending a short note to
+    each flag's own evidence, in place.
+
+    Never touches p_joint/p_identity/p_breach (CLAUDE.md invariant 1):
+    corroboration across independently-sourced flag KINDS is already
+    surfaced this way elsewhere without blending scores (see property_
+    rollup's own n_distinct_flag_kinds docstring) - this extends the same
+    "surface honestly, never fabricate one number" principle to two
+    flags of the SAME kind reached by different routes.
+    """
+    mees_flags = [f for f in flags if f.kind is FlagKind.MEES_BREACH]
+    if len(mees_flags) < 2:
+        return
+    for f in mees_flags:
+        f.evidence.append(
+            f"CORROBORATION: {len(mees_flags)} independently-sourced check(s) on this listing "
+            "all found a sub-floor (band F/G) EPC record - agreement, not duplicated evidence."
+        )
+
+
 def triage_listing(
     listing: Listing,
     index: LicenceIndex,
@@ -597,7 +766,9 @@ def triage_listing(
     if best is not None and best.posterior >= 0.5:
         lic = licences[best.licence_id]
         flags.extend(check_over_occupancy(listing, lic, best))
-        flags.extend(check_lapsed_licence(listing, lic, best, register_snapshot_date=index.snapshot_date))
+        flags.extend(check_lapsed_licence(
+            listing, lic, best, register_snapshot_date=index.snapshot_date_for(listing.address),
+        ))
 
     # Geo-derived licence matching: when the pin confidently resolved to a
     # specific EPC record above, that record carries its own real address
@@ -642,7 +813,7 @@ def triage_listing(
         ))
         flags.extend(check_lapsed_licence(
             listing, lic, geo_best, p_identity=geo_licence_p_identity, geo_matched=True,
-            register_snapshot_date=index.snapshot_date,
+            register_snapshot_date=index.snapshot_date_for(geo_addr),
         ))
 
     # Absence-of-licence flags, one per licence type the listing needed.
@@ -719,6 +890,7 @@ def triage_listing(
                 )
             )
 
+    _annotate_mees_corroboration(flags)
     return TriageResult(listing=listing, flags=flags, best_match=best, absence=absence, requirements=reqs)
 
 
@@ -728,6 +900,7 @@ def second_pass_stale_flags(
     *,
     council: str | None = None,
     ward: str | None = None,
+    max_stale_days: int = 180,
 ) -> list[Flag]:
     """Flags the first pass's snapshot-staleness gate suppressed, produced
     anyway under an explicit "assume the register is still accurate"
@@ -741,6 +914,14 @@ def second_pass_stale_flags(
     Severity.REVIEW, so it can never look as authoritative as a genuinely
     fresh finding and is always structurally distinguishable from one.
 
+    For ``NO_LICENCE_MANDATORY`` specifically, ``mandatory_staleness_discount``
+    is used instead of the generic discount: mandatory HMO licences are applied
+    for and granted continuously nationwide, so when a register is genuinely
+    stale (``days_stale > max_stale_days``, default 180 days), an apparent
+    ``no_licence_mandatory`` is very unlikely to be real and is discounted down
+    to the 0.05 floor (keeping ``p_joint`` below the 0.15 operational review
+    threshold).
+
     Returns an empty list for anything the first pass didn't gate (nothing
     to add), including listings with no absence evidence at all.
 
@@ -751,7 +932,7 @@ def second_pass_stale_flags(
     council and ward are fixed for one triage_listing call and this is
     always run against that same call's result immediately after.
     """
-    from .linkage import staleness_discount  # local import: avoid a cycle at module load
+    from .linkage import mandatory_staleness_discount, staleness_discount
 
     absence = result.absence
     if absence is None or not absence.stale or absence.snapshot_date is None:
@@ -763,8 +944,8 @@ def second_pass_stale_flags(
         return []
 
     days_stale = (result.listing.seen - absence.snapshot_date).days
-    discount = staleness_discount(days_stale)
-    p_identity = round(absence.p_unlicensed * discount, 4)
+    generic_discount = staleness_discount(days_stale)
+    mandatory_discount = mandatory_staleness_discount(days_stale, max_stale_days=max_stale_days)
 
     reqs = (
         result.requirements
@@ -785,6 +966,16 @@ def second_pass_stale_flags(
         kind = _SCHEME_TO_FLAG.get(req.scheme)
         if kind is None:
             continue
+        discount = mandatory_discount if kind is FlagKind.NO_LICENCE_MANDATORY else generic_discount
+        p_identity = round(absence.p_unlicensed * discount, 4)
+        ev = [caveat, req.reason, absence.reasoning]
+        if kind is FlagKind.NO_LICENCE_MANDATORY and days_stale > max_stale_days:
+            ev.append(
+                f"STALE REGISTER WARNING: Register snapshot ({absence.snapshot_date.isoformat()}) "
+                f"exceeds the {max_stale_days}-day staleness threshold ({days_stale}d old). "
+                "Mandatory HMO licences are granted continuously, so no_licence_mandatory on a "
+                "stale register is very unlikely to be a real breach and is discounted to the floor."
+            )
         out.append(
             Flag(
                 listing_id=result.listing.listing_id,
@@ -792,7 +983,7 @@ def second_pass_stale_flags(
                 p_identity=p_identity,
                 p_breach=round(req.confidence, 4),
                 severity=Severity.REVIEW,  # never STRONG - see docstring
-                evidence=[caveat, req.reason, absence.reasoning],
+                evidence=ev,
                 statute=req.statute + "; offence under s.72(1) Housing Act 2004",
                 needs_human=True,
                 stale_ground_truth=True,
@@ -812,7 +1003,7 @@ def property_candidate_key(listing: Listing) -> str:
     looks like a sequential relisting worth a reviewer's attention, not
     the identity used for counting here.
 
-    The key is (postcode_outward, street_key, agent, bedrooms,
+    The key is (postcode_outward, street_key, advertiser, bedrooms,
     property_type) - promoted from what was _dedup_same_property's private,
     street-scoped grouping (same shape, same reasoning, now the one
     definition store.py's property_rollup/review_queue also build their own
@@ -820,15 +1011,21 @@ def property_candidate_key(listing: Listing) -> str:
     in sync with this function; test_store.py's own cross-consistency test
     is the guard for that).
 
-    ``agent`` (the landlord/agent display name, when the source provides
-    one - see Listing.agent and openrent.py's landlord_name) is a much
-    stronger same-property signal than bedrooms and type alone, but is not
-    sufficient by itself, since one landlord can genuinely hold several
-    distinct properties on the same street - including it only ever
-    *splits* groups that bedrooms+type alone would have merged, it never
-    merges listings that were otherwise kept apart. When agent isn't
-    available, this falls back to exactly (postcode_outward, street_key,
-    bedrooms, property_type).
+    ``advertiser`` is ``agent_phone`` when the listing has one, else
+    ``agent`` (the landlord/agent display name), else neither - a real
+    precision gap found and closed this session: the phone number attached
+    to an advert is a far more reliable same-advertiser signal than its
+    displayed name, which is free text a source can render inconsistently
+    for the same landlord (a typo, "Tom E." vs "T Edwards", a trailing
+    space) - two listings sharing a phone number but not matching on name
+    text used to split into two property candidates for no real reason.
+    Either way, this is a much stronger same-property signal than bedrooms
+    and type alone, but is not sufficient by itself, since one landlord can
+    genuinely hold several distinct properties on the same street -
+    including it only ever *splits* groups that bedrooms+type alone would
+    have merged, it never merges listings that were otherwise kept apart.
+    When neither phone nor agent is available, this falls back to exactly
+    (postcode_outward, street_key, bedrooms, property_type).
 
     NOT keyed on listing.landlord_id, despite that looking like the more
     obvious choice: verified against real scraped data, landlord_id is
@@ -863,7 +1060,7 @@ def property_candidate_key(listing: Listing) -> str:
     return "|".join([
         listing.address.postcode_outward or "",
         listing.address.street_key,
-        listing.agent or "",
+        listing.agent_phone or listing.agent or "",
         str(listing.bedrooms) if listing.bedrooms is not None else "",
         listing.property_type or "",
     ])
@@ -895,6 +1092,7 @@ def street_level_discrepancy_flags(
     portfolio_holders: set[str] | None = None,
     agent_risk_weight: float = 0.5,
     street_gazetteer: set[str] | None = None,
+    max_stale_days: int = 180,
 ) -> list[Flag]:
     """Pigeonhole-counting signal: no per-listing address match needed.
 
@@ -981,7 +1179,7 @@ def street_level_discrepancy_flags(
     licences from index.on_street, which looks exactly like a genuine
     shortfall).
     """
-    from .linkage import staleness_discount
+    from .linkage import mandatory_staleness_discount
 
     by_street: dict[tuple[str | None, str], list[Listing]] = defaultdict(list)
     # required_licences (and the infer_households/designation-geography
@@ -1021,10 +1219,19 @@ def street_level_discrepancy_flags(
     # Pass 1: which streets have a shortfall, and which agents appear on
     # them - an agent's cross-street footprint has to be known globally
     # before any single street's per-listing weight can be computed.
+    # Streets covered by a genuinely stale register (days_stale > max_stale_days)
+    # are skipped entirely: when an HMO register is stale past 180 days, an
+    # apparent no_licence_mandatory shortfall is overwhelmingly likely to be
+    # register lag rather than a genuine unlicensed HMO.
     street_data: dict[tuple[str | None, str], tuple[list[Listing], int, int]] = {}
     agent_shortfall_streets: dict[str, set[tuple[str | None, str]]] = defaultdict(set)
     for key, group in by_street.items():
         deduped = _dedup_same_property(group)
+        snap_date = index.snapshot_date_for(deduped[0].address)
+        if snap_date is not None:
+            days_stale_group = max((l.seen - snap_date).days for l in deduped)
+            if days_stale_group > max_stale_days:
+                continue
         n = len(deduped)
         m = len(index.on_street(group[0].address))
         shortfall = n - m
@@ -1038,6 +1245,7 @@ def street_level_discrepancy_flags(
     out: list[Flag] = []
     for (postcode_outward, street_key), (deduped, n, shortfall) in street_data.items():
         group_addr = deduped[0].address
+        snap_date = index.snapshot_date_for(group_addr)
 
         portfolio_note = ""
         if licences is not None and portfolio_holders:
@@ -1057,12 +1265,14 @@ def street_level_discrepancy_flags(
 
         discount = 1.0
         stale_note = ""
-        if index.snapshot_date is not None:
-            days_stale = max((l.seen - index.snapshot_date).days for l in deduped)
+        is_stale_gt = False
+        if snap_date is not None:
+            days_stale = max((l.seen - snap_date).days for l in deduped)
             if days_stale > 0:
-                discount = staleness_discount(days_stale)
+                is_stale_gt = True
+                discount = mandatory_staleness_discount(days_stale, max_stale_days=max_stale_days)
                 stale_note = (
-                    f" Register snapshot ({index.snapshot_date.isoformat()}) is "
+                    f" Register snapshot ({snap_date.isoformat()}) is "
                     f"{days_stale} day(s) old; discounted accordingly."
                 )
 
@@ -1105,6 +1315,7 @@ def street_level_discrepancy_flags(
                     ],
                     statute=req.statute + "; offence under s.72(1) Housing Act 2004",
                     needs_human=True,
+                    stale_ground_truth=is_stale_gt,
                     street_level_aggregate=True,
                 )
             )

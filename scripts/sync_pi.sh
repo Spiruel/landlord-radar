@@ -40,9 +40,16 @@ LOGFILE="${SCRAPER_DIR}/scraper.log"
 
 # Excludes for the push direction. Notably .venv: a virtualenv built on
 # this machine's architecture will not run on the pi's (nor vice versa) -
-# `setup` builds the pi its own. data/epc is ~26GB and the scraper doesn't
-# need it; landlord_radar.duckdb is this pipeline's own store, also not
-# needed just to run the scraper.
+# `setup` builds the pi its own. The scraper (openrent_hmo_scraper/main.py,
+# the only thing this script runs on the pi) only ever touches its own
+# hmo_properties.db - it never reads anything under data/, so every one of
+# these is dead weight on a pi's much smaller SD card/storage, not data it
+# needs: data/epc (~26GB, the EPC bulk register cache), data/
+# osopenuprn_202608_csv (~2.2GB, OS Open UPRN), and landlord_radar.duckdb*
+# (~1.2GB, this pipeline's own store - the trailing `*` also catches its
+# `.wal` write-ahead-log companion, which `data/landlord_radar.duckdb` alone
+# would not match while a connection is open). Checked with `du -sh data/*`
+# this session: these three account for essentially all of data/'s ~29GB.
 EXCLUDES=(
   --exclude .git
   --exclude .venv
@@ -51,7 +58,8 @@ EXCLUDES=(
   --exclude '*.pyc'
   --exclude .DS_Store
   --exclude data/epc
-  --exclude data/landlord_radar.duckdb
+  --exclude data/osopenuprn_202608_csv
+  --exclude 'data/landlord_radar.duckdb*'
 )
 
 usage() {

@@ -1,4 +1,4 @@
-"""Sanity-check ingest.py against real council registers dropped in data/.
+"""Sanity-check ingest.py against real council registers listed in data/registers_manifest.yaml.
 
 Not part of the test suite (CLAUDE.md invariant 7: fixtures stay synthetic and
 inline), and not run in CI. This is a manual diagnostic for whoever drops a
@@ -11,37 +11,20 @@ Run: uv run python scripts/validate_real_registers.py
 
 from __future__ import annotations
 
-import datetime as dt
 import pathlib
 
-from landlord_radar.ingest import load_register
+from landlord_radar.ingest import load_registers_from_manifest
 
 DATA_DIR = pathlib.Path(__file__).resolve().parent.parent / "data"
-
-# (filename glob, council name, snapshot date the export was taken)
-# Snapshot dates are read off the filename/sheet name where the council
-# stated one; where they didn't, the file's mtime is the best available
-# proxy and is noted as such.
-REGISTERS = [
-    ("HMO public register.xlsx", "Stockport", None),
-    ("HMO Register 28.08.2025 redacted.xlsx", "Manchester", dt.date(2025, 8, 28)),
-    ("HMO List.pdf", "Barking and Dagenham", None),
-    ("HMO Public register August 2026.pdf", "Waltham Forest", dt.date(2026, 8, 5)),
-    ("HMO Register IRN37500971.pdf", "Lambeth", None),
-]
+MANIFEST_PATH = DATA_DIR / "registers_manifest.yaml"
 
 
 def main() -> None:
-    for filename, council, snapshot in REGISTERS:
-        path = DATA_DIR / filename
-        if not path.exists():
-            print(f"skip: {filename} not found in {DATA_DIR}")
-            continue
-        snap = snapshot or dt.date.fromtimestamp(path.stat().st_mtime)
+    entries = load_registers_from_manifest(MANIFEST_PATH, data_dir=DATA_DIR)
+    for entry in entries:
         print("=" * 78)
-        print(f"{filename}  (council={council})")
-        load = load_register(path, council=council, snapshot_date=snap)
-        print(load.report())
+        print(f"{entry.source_path.name}  (council={entry.council})")
+        print(entry.load.report())
         print()
 
 

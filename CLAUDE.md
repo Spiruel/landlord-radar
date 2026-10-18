@@ -70,7 +70,12 @@ via locality contamination of the street key; `s.257` HMOs being invisible;
 self-contained units being excluded entirely; the postcode-district proxy for
 ward-based designations in `data/schemes.yaml`; and the deliberate
 `room_count_inflation` false positive in the demo, which accounts for the
-precision@12 of 0.75.
+precision@13 (the full queue - `demo.py` reports it against `len(queue)`,
+not a fixed number, so this label tracks whatever the fixture set currently
+produces) of 0.7692. Re-run `uv run python scripts/demo.py` after touching
+the fixtures or the matching logic and update this figure rather than
+leaving it stale - it had drifted from an earlier precision@12/0.75 before
+this note.
 
 ## Done
 
@@ -86,35 +91,42 @@ precision@12 of 0.75.
   (ONS Postcode Directory via postcodes.io, outward-code fallback) and feeds
   `store.py`'s `council` lookup. Ward geometry for designations is still the
   postcode-district proxy noted under known limitations.
+- **Listing deduplication and observation history.** `triage.
+  property_candidate_key` (SQL equivalent: `store._PROPERTY_CANDIDATE_KEY_SQL`,
+  kept in sync via a cross-consistency test) groups listings on
+  (postcode_outward, street_key, agent, bedrooms, property_type) into one
+  property candidate - concurrent room-ads for one shared house and
+  relistings months apart both collapse to one row. `property_rollup` now
+  groups by this id (`n_listing_ids`, `urls`, `first_seen`/`last_seen`
+  span the full merged observation history); `review_queue` carries the id
+  as context without changing its per-flag grain. Landlord-level entity
+  resolution (below) is the next layer up - this only collapses ads for
+  the same property, not a landlord's distinct properties.
 
 ## Backlog, in priority order
 
-1. **Listing deduplication and observation history.** The same property appears
-   across portals, agents and repeated relistings. Without a property-candidate
-   entity, precision@k is measuring one property counted many times. The
-   history is also evidence in its own right.
-2. **Landlord-level entity resolution.** Cluster on agent, phone and licence
+1. **Landlord-level entity resolution.** Cluster on agent, phone and licence
    holder; join to Companies House officers and PSCs and to Land Registry
    corporate and overseas ownership data. The landlord is the unit of
    enforcement, not the property.
-3. **Floorplan extraction.** Room count and room area directly, checked against
+2. **Floorplan extraction.** Room count and room area directly, checked against
    the minimum sleeping-room sizes in the 2018 mandatory conditions
    regulations. Run on the flagged residue only, for cost.
-4. **Scotland.** Adverts must carry the landlord registration number or the
+3. **Scotland.** Adverts must carry the landlord registration number or the
    phrase "landlord registration pending" under s.92B of the Antisocial
    Behaviour etc. (Scotland) Act 2004. That is a text-only detection needing no
    address matching, against a single national register, with an HMO threshold
    of three rather than five. Better data than anywhere in England.
-5. **Validation harness.** First-tier Tribunal (Property Chamber) Rent
+4. **Validation harness.** First-tier Tribunal (Property Chamber) Rent
    Repayment Order decisions as adjudicated positives. Plus aggregate
    plausibility checks (`scripts/validate_plausibility.py` has a first pass):
    licensed HMO count against estimated HMO stock per council will reveal a
    precision problem without adjudicating anything.
-6. **Review loop.** Capture rejection *reasons*, not just accept/reject, so
+5. **Review loop.** Capture rejection *reasons*, not just accept/reject, so
    false positives can be attributed to stale register versus address parse
    versus household inference. `calibrate()` needs this input to be worth
    running.
-7. **Photo-to-Street-View cross-check.** A real case this session (Ferndale
+6. **Photo-to-Street-View cross-check.** A real case this session (Ferndale
    Avenue, E17) showed a confident (p=0.90) geo-match land on the wrong
    building because OpenRent's own map pin was ~58m off the true address -
    the pin was 5m from the matched building and correct by every measure
@@ -132,5 +144,8 @@ precision@12 of 0.75.
 ## Style
 
 Small, tested commits. When you change matching behaviour, report the effect on
-the demo's precision@5 and precision@12 in the commit message. Document
+the demo's precision@5 and precision@(full queue) in the commit message -
+`uv run python scripts/demo.py` prints both, the second always against
+`len(queue)` for whatever the current fixture set produces (13 as of this
+writing - see "Known limitations"), not a number to hardcode here. Document
 negative results rather than deleting the experiment.

@@ -263,6 +263,42 @@ def test_load_openrent_listings_lat_lng_default_none_without_the_columns(tmp_pat
     assert listings[0].lng is None
 
 
+def test_load_openrent_listings_passes_through_epc_rating(tmp_path):
+    """The advert's own self-reported EPC band (openrent_hmo_scraper's
+    "Features" table - real gap closed this session, see parser.py's
+    _get_epc_rating and this module's own docstring) must reach
+    Listing.epc_band, the field text_rules.check_mees reads directly and
+    was permanently dormant without."""
+    path = tmp_path / "hmo_properties.db"
+    conn = duckdb.connect(str(path))
+    conn.execute(
+        """
+        CREATE TABLE properties (
+            url VARCHAR PRIMARY KEY, title VARCHAR, price VARCHAR, location VARCHAR,
+            bedrooms INTEGER, bathrooms INTEGER, property_type VARCHAR,
+            description VARCHAR, features VARCHAR, date_available VARCHAR,
+            is_hmo BOOLEAN, epc_rating VARCHAR, last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO properties (url, title, location, features, epc_rating) VALUES (?, ?, ?, ?, ?)",
+        ["https://www.openrent.co.uk/x/2981297", "Room", "Room, Romford", "[]", "E"],
+    )
+    conn.close()
+
+    listings = load_openrent_listings(path, seen_date=SEEN)
+    assert listings[0].epc_band == "E"
+
+
+def test_load_openrent_listings_epc_band_default_none_without_the_column(tmp_path):
+    path = _make_db(tmp_path, [
+        {"url": "https://www.openrent.co.uk/x/7777777", "title": "Room", "location": "Room, Leeds"}
+    ])
+    listings = load_openrent_listings(path, seen_date=SEEN)
+    assert listings[0].epc_band is None
+
+
 def test_load_openrent_listings_opens_read_only(tmp_path):
     """Must never take a write lock - a concurrent scrape could still be
     writing to this same file."""

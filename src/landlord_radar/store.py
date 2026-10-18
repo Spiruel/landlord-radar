@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS licences (
     expires DATE,
     licence_holder TEXT,
     status TEXT,
+    uprn TEXT,
     snapshot_date DATE NOT NULL,
     loaded_at TIMESTAMP DEFAULT current_timestamp,
     PRIMARY KEY (council, licence_id)
@@ -298,6 +299,68 @@ CREATE TABLE IF NOT EXISTS reviews (
     reviewer TEXT,
     reviewed_at TIMESTAMP DEFAULT current_timestamp
 );
+
+-- WhatDoTheyKnow FOI request tracking (wdtk.py): records framed or submitted
+-- Housing Act 2004 s.232 / SI 2006/373 reg 11 HMO register requests for
+-- councils whose register is missing or older than the staleness threshold.
+CREATE TABLE IF NOT EXISTS foi_requests (
+    council TEXT PRIMARY KEY,
+    authority_slug TEXT NOT NULL,
+    request_title TEXT NOT NULL,
+    request_body TEXT NOT NULL,
+    prefilled_url TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'drafted',
+    wdtk_request_slug TEXT,
+    previous_snapshot_date DATE,
+    created_at TIMESTAMP DEFAULT current_timestamp,
+    updated_at TIMESTAMP DEFAULT current_timestamp
+);
+
+-- Backlog item 1 (CLAUDE.md): Splink probabilistic entity resolution clusters
+-- across licence holders and OpenRent landlord/agent profiles (entity_resolution.py).
+CREATE TABLE IF NOT EXISTS landlord_clusters (
+    unique_id TEXT PRIMARY KEY,
+    cluster_id TEXT NOT NULL,
+    source_table TEXT NOT NULL,
+    council TEXT,
+    raw_name TEXT,
+    clean_name TEXT,
+    phone_digits TEXT,
+    postcode_outward TEXT,
+    n_properties INTEGER,
+    updated_at TIMESTAMP DEFAULT current_timestamp
+);
+
+-- On-demand Street View & OpenRent frontage verification cache (streetview.py):
+-- stores the scraped OpenRent Street View camera pose, Google Street View
+-- panorama metadata + reverse-geocoded door number, ray-cast UPRN disambiguation,
+-- and local vision model contrastive frontage similarity metrics.
+CREATE TABLE IF NOT EXISTS streetview_verifications (
+    listing_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    openrent_sv_lat DOUBLE,
+    openrent_sv_lng DOUBLE,
+    openrent_sv_heading DOUBLE,
+    openrent_sv_pitch DOUBLE,
+    panoid TEXT,
+    sv_reverse_address TEXT,
+    inferred_door_number INTEGER,
+    ray_confirmed_uprn TEXT,
+    ray_lateral_offset_m DOUBLE,
+    ray_forward_dist_m DOUBLE,
+    has_exterior_photo BOOLEAN,
+    exterior_photo_url TEXT,
+    exterior_confidence DOUBLE,
+    target_similarity DOUBLE,
+    contrast_panoid TEXT,
+    contrast_address TEXT,
+    contrast_similarity DOUBLE,
+    contrast_margin DOUBLE,
+    p_identity_before DOUBLE,
+    p_identity_after DOUBLE,
+    evidence_summary TEXT,
+    verified_at TIMESTAMP DEFAULT current_timestamp
+);
 """
 
 # Controlled vocabulary for reviews.reason_category - deliberately closed
@@ -380,6 +443,7 @@ _MIGRATIONS = [
     "ALTER TABLE listings ADD COLUMN IF NOT EXISTS landlord_id TEXT",
     "ALTER TABLE listings ADD COLUMN IF NOT EXISTS lat DOUBLE",
     "ALTER TABLE listings ADD COLUMN IF NOT EXISTS lng DOUBLE",
+    "ALTER TABLE licences ADD COLUMN IF NOT EXISTS uprn TEXT",
 ]
 
 
@@ -460,15 +524,24 @@ def upsert_register(
 ) -> None:
     """Store one register load: its provenance row, and its licences.
 
-    Upserts on (council, licence_id): re-loading the same register (a
-    refreshed export) replaces each licence's fields and snapshot_date
-    rather than duplicating rows. A licence dropped from a newer export -
-    revoked, or the council stopped publishing it - is left in place with
-    its old snapshot_date; that's a limitation worth knowing about, not a
-    bug: this module has no signal that distinguishes "no longer exists"
-    from "not in this particular export."
+    Upserts on (council, licence_id): re-loading the same register (at the
+    same snapshot_date) replaces each licence's fields in place rather than
+    duplicating rows. When a strictly newer snapshot (`load.snapshot_date`
+    > existing `snapshot_date` for `council`) is loaded, superseded rows
+    from the older snapshot for that council are pruned first so synthetic
+    row-index IDs (`{council}-{i}` when a register omits reference numbers)
+    or revoked licences do not keep the council's staleness floor pinned to
+    the superseded snapshot date.
     """
     rows = [_licence_row(lic, load.snapshot_date) for lic in load.licences]
+    conn.execute(
+        "DELETE FROM registers WHERE council = ? AND snapshot_date != ?",
+        [council, load.snapshot_date],
+    )
+    conn.execute(
+        "DELETE FROM licences WHERE council = ? AND snapshot_date != ?",
+        [council, load.snapshot_date],
+    )
     conn.execute(
         "INSERT INTO registers (council, snapshot_date, source_path, n_licences) "
         "VALUES (?, ?, ?, ?) "
@@ -558,7 +631,9 @@ def insert_flags(conn: duckdb.DuckDBPyConnection, run_id: str, results: list[Tri
     return len(rows)
 
 
-def load_licence_index(conn: duckdb.DuckDBPyConnection) -> tuple[LicenceIndex, dict[str, Licence]]:
+def load_licence_index(
+    conn: duckdb.DuckDBPyConnection, *, postcode_outward: set[str] | None = None
+) -> tuple[LicenceIndex, dict[str, Licence]]:
     """Rebuild a LicenceIndex and licence-id lookup from everything
     currently stored, so triage can run against accumulated state across
     every register ever loaded into this store, not just the most recent
@@ -566,6 +641,39 @@ def load_licence_index(conn: duckdb.DuckDBPyConnection) -> tuple[LicenceIndex, d
     register folded in, matching LicenceIndex's own conservative
     semantics (see linkage.py) - the whole index is only as fresh as its
     stalest source.
+
+    ``postcode_outward``, if given, filters at the SQL level before a
+    single row reaches pandas - mirrors load_epc_index's own filter, added
+    for the same reason: an unfiltered ``SELECT * FROM licences`` was the
+    exact bottleneck load_epc_index was already fixed for once this
+    session (a store accumulating registers across many postcode areas
+    should not rebuild the whole index just to triage one small batch of
+    listings) - this was simply the one place that fix hadn't been
+    mirrored to yet. ``oldest`` (the snapshot floor) still comes from the
+    UNFILTERED ``registers`` table regardless: LicenceIndex.snapshot_date
+    is a global "how stale is the worst register we've loaded" statement
+    (see its own docstring), not scoped to whichever postcodes this call
+    happens to be interested in - narrowing that alongside the licence
+    rows would silently make the index look fresher than the store
+    actually is.
+
+    ``index.covered_postcode_outward`` is likewise topped up from a cheap,
+    UNFILTERED ``SELECT DISTINCT postcode_outward`` - not left to whatever
+    the filtered load happened to add - for a real bug found and fixed the
+    same session this filter was added: a batch of listings that all sit
+    OUTSIDE every loaded register's area (a real end-to-end test case -
+    Bristol listings against a Leeds-only register) filters the licence
+    rows down to zero, which would otherwise leave covered_postcode_outward
+    EMPTY. absence_posterior's no_coverage gate treats an empty
+    covered_postcode_outward as "unknown, don't gate" (its bool(...) guard)
+    rather than "definitely uncovered" - correct for a genuinely empty
+    store, wrong here, since the store plainly has Leeds licences, just
+    none of them relevant to this filtered batch. Filtering the expensive
+    per-row reconstruction while keeping coverage genuinely global is the
+    fix: cheap enough that it costs nothing to always run, and it keeps
+    covered_postcode_outward answering "does ANY loaded register cover
+    this postcode" rather than "did this particular filtered call happen
+    to touch it".
     """
     from .schema import SchemeType  # local import: avoid a cycle at module load
 
@@ -573,7 +681,14 @@ def load_licence_index(conn: duckdb.DuckDBPyConnection) -> tuple[LicenceIndex, d
     index = LicenceIndex(snapshot_date=_to_date(oldest))
     licences: dict[str, Licence] = {}
 
-    rows = _prep_for_itertuples(conn.execute("SELECT * FROM licences").fetchdf())
+    query = "SELECT * FROM licences"
+    params: list[object] = []
+    if postcode_outward:
+        placeholders = ", ".join("?" for _ in postcode_outward)
+        query += f" WHERE postcode_outward IN ({placeholders})"
+        params = [code.upper() for code in postcode_outward]
+
+    rows = _prep_for_itertuples(conn.execute(query, params).fetchdf())
     for row in rows.itertuples(index=False):
         addr = CanonAddress(
             street_key=row.street_key,
@@ -611,6 +726,13 @@ def load_licence_index(conn: duckdb.DuckDBPyConnection) -> tuple[LicenceIndex, d
         key = f"{lic.council}:{lic.licence_id}"
         licences[key] = lic
         index.add(key, addr, snapshot_date=_to_date(row.snapshot_date))
+
+    # See docstring: always the FULL, unfiltered coverage universe, not just
+    # whatever this filtered call happened to add above.
+    all_covered = conn.execute(
+        "SELECT DISTINCT postcode_outward FROM licences WHERE postcode_outward IS NOT NULL"
+    ).fetchdf()["postcode_outward"]
+    index.covered_postcode_outward.update(all_covered)
 
     return index, licences
 
@@ -678,6 +800,18 @@ def load_epc_index(
     should not rebuild an index over all of it just to triage one small
     batch of listings.
 
+    ``index.covered_postcode_outward``/``known_street_keys`` are topped up
+    from cheap, UNFILTERED ``SELECT DISTINCT`` queries regardless - the
+    same real bug found and fixed for load_licence_index's own filter (see
+    its docstring): a batch whose every listing sits outside every
+    postcode this call's filter actually matches would otherwise leave
+    both sets EMPTY, which check_no_epc's own coverage/plausible-street
+    gates read as "unknown, don't gate" rather than "definitely not
+    covered" - wrong whenever the wider store genuinely has EPC data
+    elsewhere. known_street_keys is meant to be nationwide anyway (see
+    AddressIndex's own docstring - "deliberately postcode-agnostic"), so
+    this is a correctness fix for it, not just a defensive one.
+
     Builds via .itertuples() and EpcRecord.model_construct() (skip
     validation), not .iterrows() and the validating constructor - see
     _prep_for_itertuples' own docstring for the real numbers behind this:
@@ -721,6 +855,17 @@ def load_epc_index(
         )
         by_key[rec.lmk_key] = rec
         index.add(rec.lmk_key, addr)
+
+    # See docstring: always the FULL, unfiltered universe, not just
+    # whatever this filtered call happened to add above.
+    all_covered = conn.execute(
+        "SELECT DISTINCT postcode_outward FROM epc_records WHERE postcode_outward IS NOT NULL"
+    ).fetchdf()["postcode_outward"]
+    index.covered_postcode_outward.update(all_covered)
+    all_streets = conn.execute(
+        "SELECT DISTINCT street_key FROM epc_records WHERE street_key IS NOT NULL"
+    ).fetchdf()["street_key"]
+    index.known_street_keys.update(all_streets)
 
     return index, by_key
 
@@ -1588,16 +1733,17 @@ def _severity_rank_sql(column: str) -> str:
 
 # The SQL equivalent of triage.property_candidate_key, over a table alias
 # ``l`` exposing the same flattened listings columns (street_key,
-# postcode_outward, agent, bedrooms, property_type) - see that function's
-# own docstring for the grouping reasoning and the "why not landlord_id"
-# real-data finding. MUST stay in sync with the Python definition; test_
-# store.py's test_property_candidate_key_sql_matches_python_definition is
-# the guard against the two drifting apart.
+# postcode_outward, agent, agent_phone, bedrooms, property_type) - see that
+# function's own docstring for the grouping reasoning, the phone-over-name
+# advertiser preference, and the "why not landlord_id" real-data finding.
+# MUST stay in sync with the Python definition; test_store.py's test_
+# property_candidate_key_sql_matches_python_definition is the guard against
+# the two drifting apart.
 _PROPERTY_CANDIDATE_KEY_SQL = """
     CASE WHEN l.street_key IS NULL THEN 'listing:' || l.listing_id
          ELSE COALESCE(l.postcode_outward, '') || '|' || l.street_key || '|' ||
-              COALESCE(l.agent, '') || '|' || COALESCE(l.bedrooms::VARCHAR, '') || '|' ||
-              COALESCE(l.property_type, '')
+              COALESCE(NULLIF(l.agent_phone, ''), NULLIF(l.agent, ''), '') || '|' ||
+              COALESCE(l.bedrooms::VARCHAR, '') || '|' || COALESCE(l.property_type, '')
     END
 """
 
@@ -1610,6 +1756,7 @@ def property_rollup(
     min_severity: str | None = None,
     group_by_agent: bool = False,
     top_n: int = 25,
+    relistings: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """One row per PROPERTY CANDIDATE (see triage.property_candidate_key -
     CLAUDE.md backlog item 1: "without a property-candidate entity,
@@ -1784,7 +1931,7 @@ def property_rollup(
         if group_by_agent
         else "max_p_joint DESC, n_distinct_flag_kinds DESC"
     )
-    return conn.execute(
+    df = conn.execute(
         f"""
         WITH latest_listing AS (
             SELECT * FROM listings
@@ -1822,6 +1969,7 @@ def property_rollup(
                max_by(lp.url, f.p_joint) AS url,
                max_by(lp.agent, f.p_joint) AS agent_name,
                count(DISTINCT lp.listing_id) AS n_listing_ids,
+               list(DISTINCT lp.listing_id) AS listing_ids,
                string_agg(DISTINCT lp.url, '; ') AS urls,
                min(lp.first_seen) AS first_seen,
                max(lp.last_seen) AS last_seen,
@@ -1857,6 +2005,55 @@ def property_rollup(
         """,
         [*params, top_n],
     ).fetchdf()
+
+    return _add_relisting_signal(df, relistings if relistings is not None else detect_relistings(conn))
+
+
+def _add_relisting_signal(df: pd.DataFrame, relistings: pd.DataFrame) -> pd.DataFrame:
+    """CLAUDE.md backlog item 1's other half, closed properly this time:
+    detect_relistings computed a genuinely good corroborating signal
+    (persistent relisting by the same advertiser after a gap) and it never
+    reached a Flag or property_rollup - only its own standalone report
+    table, which a reviewer had to notice and cross-reference by
+    listing_id unprompted. This joins it in as CONTEXT, the same
+    "portfolio_holders is a fact worth a reviewer's attention, not a
+    scored input" pattern street_level_discrepancy_flags already
+    established - it never touches p_joint/p_identity/p_breach (CLAUDE.md
+    invariant 1 is about flags specifically, but the same "don't
+    manufacture a blended number" spirit applies here too: a relisting
+    gap is real evidence about ADVERTISING BEHAVIOUR, not directly about
+    whether a specific flagged breach is true).
+
+    Matched purely on listing_id SET membership - not on property_
+    candidate_key's own grouping - because detect_relistings' pairing
+    (street/postcode/bedrooms/property_type, excluding only a KNOWN agent
+    mismatch) is looser than property_candidate_key's (which requires
+    agent to match too, when both sides have one), so a genuine relisting
+    pair can legitimately straddle what property_candidate_key treats as
+    two different candidates. Checking whether the pair's two listing_ids
+    both fall inside THIS row's own ``listing_ids`` sidesteps the mismatch
+    entirely.
+
+    ``n_relisting_pairs`` is 0 for the overwhelming majority of rows (see
+    detect_relistings' own docstring: it needs the store to have been
+    scraped on more than one calendar day to find anything at all).
+    ``relisting_same_landlord`` is True only when at least one such pair
+    shares an agent display name - see detect_relistings' own naming
+    caveat: this is "same displayed name", not a verified identity match.
+    """
+    pairs = list(
+        relistings[["earlier_listing_id", "later_listing_id", "same_landlord"]].itertuples(index=False, name=None)
+    ) if not relistings.empty else []
+
+    def _info(listing_ids) -> tuple[int, bool]:
+        ids = set(listing_ids)
+        matches = [(a, b, sl) for a, b, sl in pairs if a in ids and b in ids]
+        return len(matches), any(sl for _, _, sl in matches)
+
+    info = df["listing_ids"].map(_info)
+    df["n_relisting_pairs"] = [n for n, _ in info]
+    df["relisting_same_landlord"] = [sl for _, sl in info]
+    return df
 
 
 def flag_kind_breakdown(
@@ -2131,4 +2328,203 @@ def detect_relistings(conn: duckdb.DuckDBPyConnection, *, max_gap_days: int = 30
                             and earlier["agent"] == later["agent"]
                         ),
                     })
-    return pd.DataFrame(rows).sort_values("gap_days") if rows else pd.DataFrame(rows)
+    if not rows:
+        # Real gap found via property_rollup's new relisting cross-
+        # reference (_add_relisting_signal): pd.DataFrame([]) has NO
+        # columns at all, unlike the windows.empty branch above (which
+        # explicitly assigns them) - any caller indexing into this
+        # result's own columns when it's empty would KeyError.
+        return pd.DataFrame(columns=[
+            "street_key", "postcode_outward", "bedrooms", "property_type",
+            "earlier_listing_id", "earlier_last_seen", "later_listing_id",
+            "later_first_seen", "gap_days", "same_landlord",
+        ])
+    return pd.DataFrame(rows).sort_values("gap_days")
+
+
+def registers_needing_refresh(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    as_of: dt.date | None = None,
+    max_age_days: int = 180,
+    target_councils: list[str] | None = None,
+) -> pd.DataFrame:
+    """Identify councils whose HMO register in the store is missing or older
+    than ``max_age_days`` relative to ``as_of`` (defaults to today).
+
+    Returns a DataFrame with columns ``[council, snapshot_date, n_licences,
+    age_days, reason]`` where ``reason`` is ``'missing'`` (in
+    ``target_councils`` or ``postcode_areas`` with no loaded register) or
+    ``'stale'`` (loaded register's ``max(snapshot_date)`` is older than
+    ``max_age_days``).
+    """
+    as_of = as_of or dt.date.today()
+    reg_df = conn.execute(
+        """
+        SELECT council,
+               max(snapshot_date) AS snapshot_date,
+               max_by(n_licences, snapshot_date) AS n_licences
+        FROM registers
+        GROUP BY council
+        """
+    ).fetchdf()
+
+    by_council: dict[str, dict] = {}
+    for row in reg_df.to_dict("records"):
+        snap = _to_date(row["snapshot_date"])
+        by_council[str(row["council"])] = {
+            "snapshot_date": snap,
+            "n_licences": int(row["n_licences"] or 0),
+        }
+
+    candidates = set(by_council.keys())
+    if target_councils:
+        candidates |= set(target_councils)
+
+    rows: list[dict] = []
+    for council in sorted(candidates):
+        info = by_council.get(council)
+        if info is None or info["snapshot_date"] is None:
+            rows.append({
+                "council": council,
+                "snapshot_date": None,
+                "n_licences": 0,
+                "age_days": None,
+                "reason": "missing",
+            })
+            continue
+        age_days = (as_of - info["snapshot_date"]).days
+        if age_days > max_age_days:
+            rows.append({
+                "council": council,
+                "snapshot_date": info["snapshot_date"],
+                "n_licences": info["n_licences"],
+                "age_days": age_days,
+                "reason": "stale",
+            })
+
+    if not rows:
+        return pd.DataFrame(columns=[
+            "council", "snapshot_date", "n_licences", "age_days", "reason",
+        ])
+    out = pd.DataFrame(rows)
+    out["_sort_missing"] = out["reason"].map(lambda r: 0 if r == "missing" else 1)
+    out["_sort_age"] = out["age_days"].fillna(999999)
+    out = out.sort_values(
+        by=["_sort_missing", "_sort_age", "council"],
+        ascending=[True, False, True],
+    ).drop(columns=["_sort_missing", "_sort_age"]).reset_index(drop=True)
+    return out
+
+
+def upsert_foi_requests(conn: duckdb.DuckDBPyConnection, rows: list[dict]) -> int:
+    """Record framed or submitted WhatDoTheyKnow FOI requests in ``foi_requests``.
+
+    Idempotent on ``council``: re-running ``sync_wdtk_registers.py`` updates
+    the council's latest request metadata and timestamp in place.
+    """
+    if not rows:
+        return 0
+    normalised = [
+        {
+            "council": str(r["council"]),
+            "authority_slug": str(r["authority_slug"]),
+            "request_title": str(r["request_title"]),
+            "request_body": str(r["request_body"]),
+            "prefilled_url": str(r["prefilled_url"]),
+            "status": str(r.get("status") or "drafted"),
+            "wdtk_request_slug": r.get("wdtk_request_slug"),
+            "previous_snapshot_date": r.get("previous_snapshot_date"),
+        }
+        for r in rows
+    ]
+    df = pd.DataFrame(normalised)
+    conn.register("_foi_rows", df)
+    conn.execute(
+        """
+        INSERT INTO foi_requests (
+            council, authority_slug, request_title, request_body,
+            prefilled_url, status, wdtk_request_slug, previous_snapshot_date
+        )
+        SELECT council, authority_slug, request_title, request_body,
+               prefilled_url, status, wdtk_request_slug, previous_snapshot_date
+        FROM _foi_rows
+        ON CONFLICT (council) DO UPDATE SET
+            authority_slug = excluded.authority_slug,
+            request_title = excluded.request_title,
+            request_body = excluded.request_body,
+            prefilled_url = excluded.prefilled_url,
+            status = excluded.status,
+            wdtk_request_slug = COALESCE(excluded.wdtk_request_slug, foi_requests.wdtk_request_slug),
+            previous_snapshot_date = excluded.previous_snapshot_date,
+            updated_at = now()
+        """
+    )
+    conn.unregister("_foi_rows")
+    return len(normalised)
+
+
+def load_foi_requests(conn: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    """Return all tracked WhatDoTheyKnow FOI requests ordered by council."""
+    return conn.execute(
+        "SELECT council, authority_slug, request_title, request_body, "
+        "prefilled_url, status, wdtk_request_slug, previous_snapshot_date, "
+        "created_at, updated_at FROM foi_requests ORDER BY council"
+    ).fetchdf()
+
+
+def upsert_streetview_verifications(conn: duckdb.DuckDBPyConnection, rows: list[dict]) -> int:
+    """Persist Street View & OpenRent frontage verification rows in
+    ``streetview_verifications`` (idempotent on ``listing_id``).
+    """
+    if not rows:
+        return 0
+    cols = [
+        "listing_id",
+        "status",
+        "openrent_sv_lat",
+        "openrent_sv_lng",
+        "openrent_sv_heading",
+        "openrent_sv_pitch",
+        "panoid",
+        "sv_reverse_address",
+        "inferred_door_number",
+        "ray_confirmed_uprn",
+        "ray_lateral_offset_m",
+        "ray_forward_dist_m",
+        "has_exterior_photo",
+        "exterior_photo_url",
+        "exterior_confidence",
+        "target_similarity",
+        "contrast_panoid",
+        "contrast_address",
+        "contrast_similarity",
+        "contrast_margin",
+        "p_identity_before",
+        "p_identity_after",
+        "evidence_summary",
+    ]
+    normalised = [{c: r.get(c) for c in cols} for r in rows]
+    df = pd.DataFrame(normalised)
+    conn.register("_sv_rows", df)
+    col_csv = ", ".join(cols)
+    update_set = ", ".join(f"{c} = excluded.{c}" for c in cols if c != "listing_id")
+    conn.execute(
+        f"""
+        INSERT INTO streetview_verifications ({col_csv})
+        SELECT {col_csv} FROM _sv_rows
+        ON CONFLICT (listing_id) DO UPDATE SET
+            {update_set},
+            verified_at = now()
+        """
+    )
+    conn.unregister("_sv_rows")
+    return len(normalised)
+
+
+def load_streetview_verifications(conn: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    """Return all persisted Street View frontage verification records."""
+    return conn.execute(
+        "SELECT * FROM streetview_verifications ORDER BY verified_at DESC, listing_id"
+    ).fetchdf()
+

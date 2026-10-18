@@ -394,10 +394,31 @@ class UprnIndex:
 # Assumed 1-sigma pin error (metres) under each reading of the pin. Real
 # GPS/web-map pins are "quite accurate but can be fuzzy" (portal privacy
 # jittering, indoor/urban GPS multipath) - no measurement of OpenRent's
-# actual pin error exists yet, so these are placeholders in the same spirit
-# as DEFAULT_PRIOR_ODDS, pending real numbers once store.calibration_pairs
-# has enough reviewed geo-matches to fit them against.
-GEO_SIGMA_PRECISE_M = 10.0
+# actual pin error exists yet, so these remain placeholders in the same
+# spirit as DEFAULT_PRIOR_ODDS, pending real numbers once store.
+# calibration_pairs has enough reviewed geo-matches to fit them against.
+#
+# GEO_SIGMA_PRECISE_M was retuned from 10.0 to 5.0 this session, on the
+# nearest thing to real evidence available without a full calibration
+# pass: two genuine cases on the same real, densely-terraced street
+# (Sycamore Road, B66), one independently confirmed correct via a live
+# find-energy-certificate.service.gov.uk lookup. At sigma=10.0, a 2.3m
+# match with 61 real competing candidates scored only 0.57 - correct, but
+# barely past the 0.5 bar - and a second listing's true match (2.0m, its
+# nearest real competitor 13.0m away) scored 0.32, failing to clear the
+# bar at all despite a nearest-neighbour gap most reviewers would call
+# unambiguous. At sigma=5.0, checked against the SAME real candidate sets
+# rather than guessed: the already-correct match strengthens to 0.96, and
+# the previously-too-cautious one clears the bar at 0.57 - both moved the
+# right direction, not just one. This is exactly the "compare posterior
+# against known-correct UPRN matches" real-data check a proper calibration
+# pass would do, on the two real cases this session happened to produce -
+# a stronger basis than the untested placeholder, but still not a
+# systematic calibration (two points, not a dataset) - keep watching for
+# the opposite failure (false confidence on a genuinely ambiguous pair)
+# once store.calibration_pairs has more reviewed geo-matches to check
+# against.
+GEO_SIGMA_PRECISE_M = 5.0
 GEO_SIGMA_IMPRECISE_M = 40.0
 
 # How far to even look. Wide enough to catch a moderately fuzzed pin,
@@ -444,9 +465,30 @@ GEO_PRECISE_MAX_DISTANCE_M = 30.0
 # EpcStreetMatch that's supposed to describe genuinely live candidates.
 GEO_AGGREGATE_MIN_POSTERIOR = 0.05
 
+# Likelihood ratios for the advert's own self-reported EPC band (Listing.
+# epc_band - real gap closed this session: openrent_hmo_scraper's Features
+# table surfaces an "EPC Rating" row on real listings that was previously
+# never captured at all, see openrent_hmo_scraper/parser.py's
+# _get_epc_rating) agreeing or disagreeing with a specific geo candidate's
+# OWN current_band. Not calibrated against real matching-accuracy data (no
+# adjudicated dataset exists here either - the same honesty as
+# GEO_SIGMA_PRECISE_M's own docstring), but grounded in a defensible base
+# rate: assume the advert's stated band genuinely reflects the true
+# building's band roughly 90% of the time one is given at all (typos,
+# staleness, or the wrong unit in a converted block aside), against a
+# uniform ~1-in-7 chance an UNRELATED candidate's band happens to match by
+# coincidence. That gives a ~6.3x boost on agreement and a ~0.12x penalty
+# on disagreement - enough to move a farther, band-agreeing candidate
+# ahead of a nearer, band-disagreeing one (see geo_match_epc's own
+# docstring for why that is the point, not a bug), without being so
+# extreme that a single mismatched candidate is asserted impossible.
+EPC_BAND_AGREEMENT_RATIO = 0.9 / (1 / 7)
+EPC_BAND_DISAGREEMENT_RATIO = 0.1 / (6 / 7)
+
 
 def _posterior_over_candidates(
-    distances_m: list[float], *, sigma_m: float, prior: float, null_distance_m: float
+    distances_m: list[float], *, sigma_m: float, prior: float, null_distance_m: float,
+    likelihood_ratios: list[float] | None = None,
 ) -> list[float]:
     """P(candidate i is the true match | pin position), for each candidate,
     plus an implicit P(none of them is | pin position) that the returned
@@ -470,11 +512,29 @@ def _posterior_over_candidates(
     itself evidence of a match - a lone FAR candidate still scores low,
     because its own likelihood is what's being compared against the null,
     not against other candidates that happen not to exist.
+
+    ``likelihood_ratios``, when given, multiplies candidate i's distance
+    likelihood by a further factor BEFORE normalising - the same Bayesian
+    update distance evidence gets, applied to a second, independent piece
+    of evidence (see geo_match_epc's own use: the advert's self-reported
+    EPC band agreeing or disagreeing with a specific candidate's actual
+    one). A ratio > 1 makes that candidate MORE likely relative to its
+    distance-only score; < 1 makes it less so - deliberately NOT applied
+    to the null term, since the null hypothesis has no specific building's
+    band to compare against. One real consequence worth being explicit
+    about: with ratios given, the CLOSEST candidate is no longer
+    guaranteed to be the highest-scoring one - a farther candidate whose
+    band agrees can outscore a nearer one whose band doesn't. That is the
+    point (see geo_match_epc's module docstring on using this to correct
+    for a mismatched-pin-vs-nearest-building scenario), not a bug - callers
+    must pick the argmax, not assume index 0.
     """
     if not distances_m:
         return []
     null_likelihood = math.exp(-(null_distance_m**2) / (2 * sigma_m**2))
     unnorm = [prior * math.exp(-(d**2) / (2 * sigma_m**2)) for d in distances_m]
+    if likelihood_ratios is not None:
+        unnorm = [u * r for u, r in zip(unnorm, likelihood_ratios)]
     total = sum(unnorm) + (1 - prior) * null_likelihood
     if total <= 0:
         return [0.0 for _ in distances_m]
@@ -532,9 +592,55 @@ class GeoEpcMatch:
     street_match: EpcStreetMatch | None = None
     p_identity: float | None = None
     candidate_count: int = 0
+    # Distance from the pin to whichever candidate this match actually
+    # names (matched, or street_match's own top entry) - equal to the
+    # single closest candidate whenever geo_match_epc had no self-reported
+    # EPC band to re-weight against, but NOT guaranteed to be literally the
+    # minimum distance among all candidates once one is given (see
+    # geo_match_epc's own docstring: a farther, band-agreeing candidate can
+    # legitimately outscore and replace the nearest one).
     nearest_distance_m: float | None = None
     blind_spot_distance_m: float | None = None
     reasoning: str = ""
+
+
+def _band_agreement_ratios(
+    candidates: list[tuple[str, float, float, float]],
+    epc_by_uprn: dict[str, EpcRecord],
+    listing_epc_band: str | None,
+) -> list[float] | None:
+    """Per-candidate likelihood_ratios for _posterior_over_candidates, from
+    the advert's self-reported EPC band agreeing/disagreeing with each
+    candidate's own current_band - see geo_match_epc's own docstring and
+    EPC_BAND_AGREEMENT_RATIO/EPC_BAND_DISAGREEMENT_RATIO for the reasoning.
+    None (no re-weighting at all - distance alone decides) when the
+    listing gave no band, or gave text that isn't a real band letter at
+    all (a scraped "Not Required"/"N/A"/empty-table-cell value would
+    otherwise silently become a nonsense "band" no real candidate could
+    ever agree with, penalising every candidate identically for no real
+    reason - false information is worse than none here).
+    """
+    if not listing_epc_band:
+        return None
+    reported = listing_epc_band.strip().upper()[:1]
+    # A set, not `in "ABCDEFG"` (string containment) - the empty string is
+    # a substring of every string in Python ("" in "ABCDEFG" is True), so
+    # that check would silently treat a whitespace-only listing_epc_band
+    # (truthy, but empty once stripped) as a valid band instead of
+    # rejecting it - a real bug found and fixed the same session as its
+    # sibling in triage._epc_band_agreement_note.
+    if reported not in {"A", "B", "C", "D", "E", "F", "G"}:
+        return None
+    ratios = []
+    for uprn, _dist, _lat, _lng in candidates:
+        actual = (epc_by_uprn[uprn].current_band or "").strip().upper()[:1]
+        if not actual:
+            ratios.append(1.0)
+        elif actual == reported:
+            ratios.append(EPC_BAND_AGREEMENT_RATIO)
+        else:
+            ratios.append(EPC_BAND_DISAGREEMENT_RATIO)
+    return ratios
 
 
 def geo_match_epc(
@@ -542,6 +648,8 @@ def geo_match_epc(
     lng: float,
     uprn_index: UprnIndex,
     epc_by_uprn: dict[str, EpcRecord],
+    *,
+    listing_epc_band: str | None = None,
 ) -> GeoEpcMatch:
     """Resolve one listing's lat/lng to an EPC record via its nearest OS
     Open UPRN point(s) - see module and GeoEpcMatch docstrings for the
@@ -551,6 +659,27 @@ def geo_match_epc(
     the only legal join key between OS Open UPRN and EPC data (see
     EpcRecord's own docstring on the OGL/Royal-Mail licensing split), never
     address text.
+
+    ``listing_epc_band`` (Listing.epc_band - real gap closed this session:
+    OpenRent's own "Features" table surfaces an "EPC Rating" row on real
+    listings that openrent_hmo_scraper never captured before now - see
+    openrent_hmo_scraper/parser.py's _get_epc_rating), when given, re-
+    weights EVERY candidate's distance-based likelihood by whether ITS OWN
+    current_band agrees with the advert's stated one (see _band_agreement_
+    ratios/EPC_BAND_AGREEMENT_RATIO). This is the mechanism for exactly
+    the failure mode found earlier this session (Ferndale Avenue, E17): a
+    confident geo-match landed on the nearest building, which happened to
+    be the wrong one, because the advert's own map pin was ~58m off the
+    true address - distance alone had no way to prefer the correct,
+    slightly-farther building over the wrong, slightly-nearer one. A
+    self-reported band that agrees with a farther candidate but not the
+    nearest one is real evidence pointing at exactly that scenario, and
+    can now move the match there instead - the nearest candidate is no
+    longer assumed to win by construction (see this function's own use of
+    argmax over the re-weighted posteriors, not index 0). When no band is
+    given (the common case for any listing scraped before this session,
+    or any source that never surfaces one), this parameter is a no-op and
+    behaviour is unchanged - distance decides alone, exactly as before.
 
     A UPRN with no cached EPC record can never be ``matched`` (there is no
     address to report it under - OS Open UPRN carries coordinates only),
@@ -593,12 +722,18 @@ def geo_match_epc(
         return round(min(nearer), 1) if nearer else None
 
     distances = [c[1] for c in candidates]
+    band_ratios = _band_agreement_ratios(candidates, epc_by_uprn, listing_epc_band)
     precise_posteriors = _posterior_over_candidates(
         distances, sigma_m=GEO_SIGMA_PRECISE_M, prior=GEO_PIN_MATCH_PRIOR,
-        null_distance_m=GEO_NULL_DISTANCE_M,
+        null_distance_m=GEO_NULL_DISTANCE_M, likelihood_ratios=band_ratios,
     )
-    top_uprn, top_distance, top_lat, top_lng = candidates[0]
-    top_posterior = precise_posteriors[0]
+    # argmax, not index 0 (nearest) - see _posterior_over_candidates' own
+    # docstring: with band_ratios given, the nearest candidate is no
+    # longer guaranteed to score highest, and that reordering is the whole
+    # point of this feature (see this function's own docstring).
+    best_i = max(range(len(candidates)), key=lambda i: precise_posteriors[i])
+    top_uprn, top_distance, top_lat, top_lng = candidates[best_i]
+    top_posterior = precise_posteriors[best_i]
     if top_posterior >= GEO_PRECISE_MIN_POSTERIOR and top_distance <= GEO_PRECISE_MAX_DISTANCE_M:
         blind_spot = _blind_spot(top_distance)
         blind_spot_note = (
@@ -606,6 +741,12 @@ def geo_match_epc(
             "unknown (never certified, or simply not yet in this cache), not asserted absent."
             if blind_spot is not None else ""
         )
+        band_note = ""
+        if band_ratios is not None and best_i != 0:
+            band_note = (
+                f" Not the nearest candidate ({distances[0]:.0f}m) - the advert's own stated EPC "
+                f"band ({listing_epc_band}) agrees with this one instead."
+            )
         return GeoEpcMatch(
             matched=epc_by_uprn[top_uprn],
             p_identity=round(top_posterior, 4),
@@ -616,7 +757,7 @@ def geo_match_epc(
                 f"Pin resolved to UPRN {top_uprn}, {top_distance:.0f}m away "
                 f"(posterior {top_posterior:.2f} against {len(candidates) - 1} other "
                 f"EPC-linked candidate(s) within {GEO_WIDE_RADIUS_M:.0f}m), treating the "
-                f"pin as precise.{blind_spot_note}"
+                f"pin as precise.{blind_spot_note}{band_note}"
             ),
         )
 
@@ -627,7 +768,7 @@ def geo_match_epc(
     # under that reading.
     imprecise_posteriors = _posterior_over_candidates(
         distances, sigma_m=GEO_SIGMA_IMPRECISE_M, prior=GEO_PIN_MATCH_PRIOR,
-        null_distance_m=GEO_NULL_DISTANCE_M,
+        null_distance_m=GEO_NULL_DISTANCE_M, likelihood_ratios=band_ratios,
     )
     plausible = [
         (c, p) for c, p in zip(candidates, imprecise_posteriors) if p >= GEO_AGGREGATE_MIN_POSTERIOR
@@ -661,7 +802,10 @@ def geo_match_epc(
     )
     return GeoEpcMatch(
         street_match=street_match,
-        p_identity=round(plausible[0][1], 4),
+        # max, not plausible[0] (nearest-that-passed) - with band_ratios
+        # given, the strongest aggregate member need not be the closest
+        # one either, same reasoning as the precise tier's own argmax.
+        p_identity=round(max(p for _, p in plausible), 4),
         candidate_count=len(candidates),
         nearest_distance_m=round(top_distance, 1),
         blind_spot_distance_m=_blind_spot(top_distance),

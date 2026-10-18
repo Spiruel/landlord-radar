@@ -1,10 +1,10 @@
-"""FastHTML geospatial and network-graph web application for Landlord Radar.
+"""FastHTML map and network-graph web application for Landlord Radar.
 
 Provides both:
 1. A live FastHTML server (`create_app(store_path)`) with JSON/HTML routes, and
 2. A static site exporter (`export_static_site(store_path, out_dir)`) that
    renders the FastHTML component tree with embedded JSON data so the entire
-   geospatial map (with shaded uncertainty halos and animated landlord arcs),
+   interactive map (with shaded uncertainty halos and animated landlord arcs),
    in-browser force-directed graph cluster analyzer, rule-breach glossary, and
    splash screen modal run 100% interactively on GitHub Pages
    (`https://spiruel.github.io/landlord-radar/`).
@@ -36,6 +36,7 @@ from fasthtml.common import (
     Head,
     Header,
     Html,
+    Img,
     Input,
     Label,
     Link,
@@ -51,6 +52,7 @@ from fasthtml.common import (
     Span,
     Style,
     Summary,
+    Textarea,
     Title,
     to_xml,
 )
@@ -307,8 +309,8 @@ def _compute_uncertainty_radius_m(
     is_street_level: bool,
     sv_status: str | None = None,
 ) -> float:
-    """Compute a ground-truth-scaled uncertainty halo radius (in metres) for
-    the geospatial map's shaded uncertainty circle.
+    """Compute an uncertainty halo radius (in metres) for the map's shaded
+    uncertainty circle.
     """
     if sv_status == "confirmed_match":
         return 7.0
@@ -321,7 +323,7 @@ def _compute_uncertainty_radius_m(
 
 
 def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
-    """Extract and structure the complete geospatial, landlord-cluster, FOI,
+    """Extract and structure the complete map, landlord-cluster, FOI,
     and Street View dataset from DuckDB for the FastHTML frontend.
     """
     runs_df = list_pipeline_runs(conn)
@@ -421,6 +423,25 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         agent_to_cluster = {}
         cluster_meta = {}
 
+    # Map listing_id -> matched EPC record for direct official certificate links
+    epc_by_id: dict[str, dict[str, Any]] = {}
+    try:
+        epc_df = conn.execute(
+            """
+            SELECT l.listing_id,
+                   max_by(e.lmk_key, e.lodgement_date) AS lmk_key,
+                   max_by(e.current_band, e.lodgement_date) AS current_band,
+                   max_by(e.address_raw, e.lodgement_date) AS epc_address
+            FROM listings l
+            JOIN epc_records e ON e.street_key = l.street_key AND e.postcode_outward = l.postcode_outward
+            GROUP BY l.listing_id
+            """
+        ).fetchdf()
+        for r in epc_df.to_dict("records"):
+            epc_by_id[str(r["listing_id"])] = r
+    except Exception:
+        epc_by_id = {}
+
     properties_list: list[dict[str, Any]] = []
     for row in rollup_df.to_dict("records"):
         lid = str(row["listing_id"])
@@ -459,6 +480,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
 
         sv_info = sv_by_id.get(lid)
         sv_status = sv_info.get("status") if sv_info else None
+        if sv_info and sv_info.get("updated_p_identity") is not None:
+            p_id = float(sv_info["updated_p_identity"])
+            p_jt = round(p_id * p_br, 4)
         uncertainty_m = _compute_uncertainty_radius_m(
             p_id,
             has_closer_non_epc_uprn=has_closer,
@@ -479,10 +503,21 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         f_lng = round(float(lng), 6)
         sv_pano_url = f"https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={f_lat},{f_lng}"
 
+        epc_meta = epc_by_id.get(lid, {})
+        lmk_key = str(epc_meta.get("lmk_key") or "") if pd.notna(epc_meta.get("lmk_key")) else ""
+        cur_band = str(epc_meta.get("current_band") or "") if pd.notna(epc_meta.get("current_band")) else None
+        p_out = str(c_info.get("postcode_outward") or "")
+        if lmk_key:
+            epc_link = f"https://find-energy-certificate.service.gov.uk/energy-certificate/{lmk_key}"
+        elif p_out:
+            epc_link = f"https://find-energy-certificate.service.gov.uk/find-a-certificate/search-by-postcode?postcode={p_out}"
+        else:
+            epc_link = "https://find-energy-certificate.service.gov.uk/find-a-certificate/type-of-property"
+
         properties_list.append({
             "listing_id": lid,
             "address": str(row.get("address_raw") or lid),
-            "postcode_outward": str(c_info.get("postcode_outward") or ""),
+            "postcode_outward": p_out,
             "street_key": str(c_info.get("street_key") or ""),
             "council": str(row.get("council") or "Unresolved") if pd.notna(row.get("council")) else "Unresolved",
             "register_snapshot_date": snap_str,
@@ -508,6 +543,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             "uncertainty_radius_m": uncertainty_m,
             "streetview_url": sv_pano_url,
             "sv_verification": sv_info,
+            "epc_lmk_key": lmk_key or None,
+            "epc_current_band": cur_band,
+            "epc_url": epc_link,
         })
 
     # Build landlord portfolio summaries (2+ properties in properties_list)
@@ -639,7 +677,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# FastHTML CSS & Client-Side Geospatial + Force-Graph Engine
+# FastHTML CSS & Client-Side Map + Force-Graph Engine
 # ---------------------------------------------------------------------------
 
 APP_CSS = """
@@ -1360,6 +1398,14 @@ details.expandable-box[open] > summary::after {
   border: 1px solid var(--border);
   border-radius: 4px;
   overflow: hidden;
+  position: relative;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+}
+.sv-img-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+  box-shadow: var(--shadow-md);
 }
 .sv-img-card img {
   width: 100%;
@@ -1367,10 +1413,74 @@ details.expandable-box[open] > summary::after {
   object-fit: cover;
   display: block;
 }
+.sv-expand-hint {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  background: rgba(17, 24, 39, 0.78);
+  color: #ffffff;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 0.63rem;
+  font-weight: 600;
+  pointer-events: none;
+}
 .sv-img-cap {
   font-size: 0.66rem;
   color: var(--text-2);
   padding: 4px 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+/* Leaflet Tooltip High-Contrast Interactive Styling */
+.leaflet-tooltip {
+  background: var(--bg-1) !important;
+  color: var(--text-0) !important;
+  border: 1px solid var(--border-strong) !important;
+  border-radius: 4px !important;
+  padding: 4px 8px !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  font-size: 0.73rem !important;
+  font-weight: 600 !important;
+  box-shadow: var(--shadow-md) !important;
+  pointer-events: auto !important;
+  cursor: pointer !important;
+  user-select: text !important;
+}
+.leaflet-tooltip-top:before { border-top-color: var(--border-strong) !important; }
+.leaflet-tooltip-bottom:before { border-bottom-color: var(--border-strong) !important; }
+.leaflet-tooltip-left:before { border-left-color: var(--border-strong) !important; }
+.leaflet-tooltip-right:before { border-right-color: var(--border-strong) !important; }
+
+/* Image Lightbox Modal */
+#modal-image-lightbox .modal-card {
+  max-width: 960px;
+  width: 95%;
+  padding: 0;
+  overflow: hidden;
+}
+.lightbox-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: #0b0f17;
+}
+#lightbox-img {
+  max-width: 100%;
+  max-height: 78vh;
+  max-height: 78dvh;
+  object-fit: contain;
+  display: block;
+  border-radius: 4px;
+}
+#lightbox-caption {
+  font-size: 0.78rem;
+  color: #cbd5e1;
+  margin-top: 10px;
+  text-align: center;
+  line-height: 1.4;
 }
 /* Mobile Bottom Tab Bar (Hidden on Desktop) */
 .mobile-tabbar {
@@ -1531,6 +1641,21 @@ APP_JS = r"""
     }
   };
 
+  const WATCHLIST_KEY = "lr_saved_watchlist_v1";
+  let savedSet = new Set();
+  try {
+    const rawSaved = localStorage.getItem(WATCHLIST_KEY);
+    if (rawSaved) {
+      JSON.parse(rawSaved).forEach(id => savedSet.add(String(id)));
+    }
+  } catch (e) {}
+
+  function persistWatchlist() {
+    try {
+      localStorage.setItem(WATCHLIST_KEY, JSON.stringify(Array.from(savedSet)));
+    } catch (e) {}
+  }
+
   let state = {
     search: "",
     council: "ALL",
@@ -1557,8 +1682,22 @@ APP_JS = r"""
     const sv = p.sv_verification;
     if (sv && sv.status === "confirmed_match") {
       return {
-        badge: "Street View Confirmed",
-        summary: `House frontage matched via Street View (${sv.sv_reverse_address || "exact door confirmed"}).`,
+        badge: `Street View Confirmed (${sv.sv_reverse_address || "Exact Door"})`,
+        summary: `Street View camera ray & door check confirmed ${sv.sv_reverse_address || "the exact building"} (${sv.evidence_summary || "matched"}).`,
+        cls: "tag-sv"
+      };
+    }
+    if (sv && sv.status === "refuted_wrong_uprn") {
+      return {
+        badge: `Street View Door Check (${sv.sv_reverse_address || "Neighbour Differs"})`,
+        summary: `Street View resolved this pin to ${sv.sv_reverse_address || "the adjacent door"}, showing the cold EPC record belonged to a neighbour on the same street.`,
+        cls: "tag-rooms"
+      };
+    }
+    if (sv && sv.sv_reverse_address) {
+      return {
+        badge: `Street View Door: ${sv.sv_reverse_address}`,
+        summary: `Street View camera angle points at ${sv.sv_reverse_address} (${sv.ray_lateral_offset_m != null ? sv.ray_lateral_offset_m + "m offset" : "on street"}).`,
         cls: "tag-sv"
       };
     }
@@ -1619,7 +1758,7 @@ APP_JS = r"""
     btn.addEventListener("click", () => setMobileTab(btn.getAttribute("data-tab")));
   });
 
-  // --- 1. Initialize Leaflet Geospatial Map ---
+  // --- 1. Initialize Leaflet Map (Standard OpenStreetMap Only) ---
   const map = L.map("map-container", {
     center: [52.55, -1.15],
     zoom: 6,
@@ -1628,37 +1767,12 @@ APP_JS = r"""
   });
   L.control.zoom({ position: "bottomright" }).addTo(map);
 
-  const tilesLight = L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
-    attribution: '&copy; OpenStreetMap &copy; CARTO',
-    maxZoom: 20
-  }).addTo(map);
-  const tilesDark = L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-    attribution: '&copy; OpenStreetMap &copy; CARTO',
-    maxZoom: 20
-  });
-  const tilesStreet = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    attribution: '&copy; OpenStreetMap contributors',
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     maxZoom: 19
-  });
+  }).addTo(map);
 
-  let currentTileMode = "light"; // "light" | "street" | "dark"
-  function setBasemap(mode) {
-    [tilesLight, tilesDark, tilesStreet].forEach(layer => {
-      if (map.hasLayer(layer)) map.removeLayer(layer);
-    });
-    currentTileMode = mode;
-    if (mode === "dark") tilesDark.addTo(map);
-    else if (mode === "street") tilesStreet.addTo(map);
-    else tilesLight.addTo(map);
-  }
-
-  document.getElementById("btn-basemap").addEventListener("click", () => {
-    if (currentTileMode === "light") setBasemap("street");
-    else if (currentTileMode === "street") setBasemap("dark");
-    else setBasemap("light");
-  });
-
-  // Editorial Light / Dark Theme Toggle (Improvement #5)
+  // Editorial Light / Dark Theme Toggle
   const btnTheme = document.getElementById("btn-theme");
   if (btnTheme) {
     btnTheme.addEventListener("click", () => {
@@ -1666,11 +1780,9 @@ APP_JS = r"""
       if (state.theme === "dark") {
         document.documentElement.setAttribute("data-theme", "dark");
         btnTheme.textContent = "Light Theme";
-        setBasemap("dark");
       } else {
         document.documentElement.removeAttribute("data-theme");
         btnTheme.textContent = "Dark Theme";
-        setBasemap("light");
       }
       drawGraph();
     });
@@ -1686,10 +1798,13 @@ APP_JS = r"""
       if (state.council !== "ALL" && p.council !== state.council) return false;
       if (state.severity === "strong" && p.severity !== "strong") return false;
       if (state.severity === "sv" && !p.sv_verification) return false;
+      if (state.severity === "sv_confirmed" && (!p.sv_verification || p.sv_verification.status !== "confirmed_match")) return false;
+      if (state.severity === "saved" && !savedSet.has(p.listing_id)) return false;
       if (state.onlyMultiLandlord && state.selectedAgent && p.agent_name !== state.selectedAgent) return false;
       if (state.search) {
         const q = state.search.toLowerCase();
-        const hay = `${p.address} ${p.agent_name} ${p.council} ${p.postcode_outward} ${p.listing_id}`.toLowerCase();
+        const svAddr = (p.sv_verification && p.sv_verification.sv_reverse_address) ? p.sv_verification.sv_reverse_address : "";
+        const hay = `${p.address} ${svAddr} ${p.agent_name} ${p.council} ${p.postcode_outward} ${p.listing_id}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (p.flag_kinds && p.flag_kinds.length > 0) {
@@ -1699,7 +1814,6 @@ APP_JS = r"""
       return true;
     });
 
-    // Multi-Sort Controls (Improvement #4)
     list.sort((a, b) => {
       if (state.sortBy === "address_match") {
         const svA = (a.sv_verification && a.sv_verification.status === "confirmed_match") ? 1 : 0;
@@ -1722,7 +1836,6 @@ APP_JS = r"""
         if (pB !== pA) return pB - pA;
         return b.max_p_joint - a.max_p_joint;
       }
-      // Default: "concern" (strong first, then max_p_joint)
       const sA = a.severity === "strong" ? 1 : 0;
       const sB = b.severity === "strong" ? 1 : 0;
       if (sB !== sA) return sB - sA;
@@ -1823,8 +1936,9 @@ APP_JS = r"""
           <strong>Location Match:</strong> ${addrConf.badge}
         </div>
         <div class="map-popup-actions">
-          <a class="btn btn-sm openrent-btn" href="${url}" target="_blank" rel="noopener">View on OpenRent ↗</a>
+          <a class="btn btn-sm openrent-btn" href="${url}" target="_blank" rel="noopener">OpenRent ↗</a>
           <button class="btn btn-sm primary" type="button" onclick="window.__inspectFromPopup('${p.listing_id}')">Full Record</button>
+          <button class="btn btn-sm" type="button" onclick="window.__openReportModal('${p.listing_id}')">Draft Report</button>
         </div>
       </div>
     `;
@@ -1853,14 +1967,21 @@ APP_JS = r"""
 
       if (state.showUncertaintyHalos && (isSelected || map.getZoom() >= 13 || isStrong || isSvConfirmed)) {
         const haloColor = isSvConfirmed ? "#047857" : (p.has_closer_non_epc_uprn ? "#b91c1c" : "#b45309");
-        L.circle([p.lat, p.lng], {
+        const haloCircle = L.circle([p.lat, p.lng], {
           radius: p.uncertainty_radius_m || 22,
           color: haloColor,
           weight: isSelected ? 2.2 : 1.2,
           dashArray: isSvConfirmed ? null : "4, 4",
           fillColor: haloColor,
           fillOpacity: isSelected ? 0.24 : 0.12
-        }).addTo(haloLayer);
+        });
+        haloCircle.bindTooltip(`Address Pin Uncertainty: ±${p.uncertainty_radius_m || 22}m (${addrConf.badge}) — Click to inspect`, { sticky: true, opacity: 0.95 });
+        haloCircle.on("click", function(e) {
+          L.DomEvent.stopPropagation(e);
+          this.openTooltip();
+          selectProperty(p.listing_id, false, false);
+        });
+        haloCircle.addTo(haloLayer);
 
         if (p.sv_verification && p.sv_verification.sv_lat && p.sv_verification.sv_heading != null) {
           const svLat = p.sv_verification.sv_lat;
@@ -1869,11 +1990,18 @@ APP_JS = r"""
           const rayLenDeg = 0.00022;
           const endLat = svLat + Math.cos(hdgRad) * rayLenDeg;
           const endLng = svLng + (Math.sin(hdgRad) * rayLenDeg) / Math.cos((svLat * Math.PI) / 180.0);
-          L.polyline([[svLat, svLng], [endLat, endLng]], {
+          const rayLine = L.polyline([[svLat, svLng], [endLat, endLng]], {
             color: "#047857",
             weight: 3,
             opacity: 0.9
-          }).bindTooltip(`Street View Camera Angle (${Math.round(p.sv_verification.sv_heading)}°)`).addTo(haloLayer);
+          });
+          rayLine.bindTooltip(`Street View Camera Angle (${Math.round(p.sv_verification.sv_heading)}° → ${p.sv_verification.sv_reverse_address || "Target"}) — Click to inspect`, { sticky: true, opacity: 0.95 });
+          rayLine.on("click", function(e) {
+            L.DomEvent.stopPropagation(e);
+            this.openTooltip();
+            selectProperty(p.listing_id, false, false);
+          });
+          rayLine.addTo(haloLayer);
         }
       }
 
@@ -1884,8 +2012,12 @@ APP_JS = r"""
         fillOpacity: 0.92,
         weight: isSelected ? 2.5 : 1.4
       });
-      marker.bindPopup(buildMapPopupHtml(p), { maxWidth: 290 });
-      marker.on("click", () => selectProperty(p.listing_id, false, false));
+      marker.bindTooltip(`${p.address} (${concern.label})`, { direction: "top", offset: [0, -6], opacity: 0.95 });
+      marker.bindPopup(buildMapPopupHtml(p), { maxWidth: 300 });
+      marker.on("click", function(e) {
+        selectProperty(p.listing_id, false, false);
+        this.openPopup();
+      });
       marker.addTo(markerLayer);
       markerById[p.listing_id] = marker;
     });
@@ -1894,6 +2026,7 @@ APP_JS = r"""
       const card = document.createElement("div");
       const isStrong = p.severity === "strong";
       const isSvConfirmed = p.sv_verification && p.sv_verification.status === "confirmed_match";
+      const isSaved = savedSet.has(p.listing_id);
       const concern = plainConcernLevel(p);
       const addrConf = plainAddressConfidence(p);
       const url = openrentUrl(p);
@@ -1911,7 +2044,10 @@ APP_JS = r"""
       card.innerHTML = `
         <div class="card-top">
           <div class="card-addr">${p.address}</div>
-          <span class="score-badge ${concern.isStrong ? "strong" : ""}">${concern.label}</span>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <button type="button" class="btn btn-sm ${isSaved ? "active" : ""}" style="padding:1px 6px;font-size:0.68rem;" title="Save to shortlist" onclick="event.stopPropagation();window.__toggleWatchlist('${p.listing_id}')">${isSaved ? "★ Saved" : "☆ Save"}</button>
+            <span class="score-badge ${concern.isStrong ? "strong" : ""}">${concern.label}</span>
+          </div>
         </div>
         <div class="card-meta">
           <span><strong>${p.rent_pcm ? "£" + p.rent_pcm + "/mo" : "Rent N/A"}</strong></span>
@@ -1937,6 +2073,20 @@ APP_JS = r"""
       drawPortfolioArcs(agentProps);
     }
   }
+
+  window.__toggleWatchlist = function(listingId) {
+    if (savedSet.has(listingId)) {
+      savedSet.delete(listingId);
+    } else {
+      savedSet.add(listingId);
+    }
+    persistWatchlist();
+    renderMapAndList();
+    if (state.selectedListingId === listingId) {
+      const p = (DATA.properties || []).find(x => x.listing_id === listingId);
+      if (p) renderInspector(p);
+    }
+  };
 
   function updateUrlParams(listingId, agentName) {
     try {
@@ -2010,7 +2160,7 @@ APP_JS = r"""
     }
   }
 
-  // Improvement #1: Plain-English Renter & Council Check Guide tailored to the property's flags
+  // Plain-English Renter & Council Check Guide tailored to the property's flags
   function buildActionChecklistHtml(p) {
     const steps = [];
     const kinds = new Set(p.flag_kinds || []);
@@ -2042,32 +2192,97 @@ APP_JS = r"""
     return steps.join("");
   }
 
-  // Improvement #2: One-Click Case Summary Copy
+  // Statutory 12-Month Rent Repayment Order (RRO) Calculator Box
+  function buildRroCalculatorHtml(p) {
+    const kinds = new Set(p.flag_kinds || []);
+    const isUnlicensed = kinds.has("no_licence_mandatory") || kinds.has("no_licence_additional") || kinds.has("no_licence_selective");
+    if (!isUnlicensed || !p.rent_pcm) return "";
+    const monthly = Math.round(Number(p.rent_pcm));
+    const max12Mo = (monthly * 12).toLocaleString("en-GB");
+    const schemeName = kinds.has("no_licence_mandatory")
+      ? "Mandatory HMO Licence (5+ sharers)"
+      : (kinds.has("no_licence_additional") ? "Additional HMO Licence (3–4 sharers)" : "Selective Rental Licence");
+    return `
+      <div style="margin-top:8px;padding:8px 10px;background:var(--accent-soft);border:1px solid var(--accent-border);border-radius:4px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span style="font-size:0.74rem;font-weight:700;color:var(--accent);">Rent Repayment Order (RRO) Estimate</span>
+          <span style="font-size:0.82rem;font-weight:800;color:var(--text-0);">Up to £${max12Mo} (12 months' rent)</span>
+        </div>
+        <div style="font-size:0.71rem;color:var(--text-1);margin-top:3px;line-height:1.4;">
+          If this property requires a <strong>${schemeName}</strong> and is being let unlicensed, tenants can apply to the First-tier Tribunal (Housing &amp; Planning Act 2016 s.40) to reclaim up to 12 months' rent (£${monthly.toLocaleString("en-GB")}/mo × 12), and the landlord cannot serve a valid Section 21 notice while unlicensed.
+        </div>
+      </div>
+    `;
+  }
+
+  // Formal Council Enforcement & Renter Inquiry Report Generator
+  function generateCouncilReportText(p) {
+    const url = openrentUrl(p);
+    const addrConf = plainAddressConfidence(p);
+    const sv = p.sv_verification;
+    const resolvedDoor = (sv && sv.sv_reverse_address) ? sv.sv_reverse_address : p.address;
+    const issuesLines = (p.flag_kinds || []).map(k => {
+      const m = RULE_META[k];
+      const g = GLOSSARY_BY_KEY[k];
+      return `  - ${m ? m.plainTitle : k}${g && g.statute ? ` (${g.statute})` : ""}`;
+    }).join("\n");
+    const evLines = (p.evidence || []).map(e => `  * ${e}`).join("\n");
+    const svLine = sv
+      ? `Street View Verification: Status=${sv.status} | Door=${sv.sv_reverse_address || "N/A"} | Offset=${sv.ray_lateral_offset_m != null ? sv.ray_lateral_offset_m + "m" : "N/A"} | ${sv.evidence_summary || ""}`
+      : `Location Pin Confidence: ${addrConf.badge} (${addrConf.summary})`;
+
+    return [
+      `To: Private Sector Housing / HMO Licensing Enforcement Team — ${p.council} Council`,
+      `Subject: Request for Compliance / Licensing Review — ${resolvedDoor} (${p.postcode_outward || p.council})`,
+      ``,
+      `Dear Private Sector Housing Team,`,
+      ``,
+      `I am writing to share public-register compliance findings regarding a rental property currently or recently advertised on OpenRent within ${p.council}:`,
+      ``,
+      `1. PROPERTY & ADVERT SUMMARY`,
+      `   - Advertised Location: ${p.address}`,
+      `   - Street View Resolved Door (if applicable): ${resolvedDoor}`,
+      `   - OpenRent Listing URL: ${url} (ID: ${p.listing_id})`,
+      `   - Advertised Rent & Size: ${p.rent_pcm ? "£" + p.rent_pcm + "/month" : "Not stated"} | ${p.bedrooms ? p.bedrooms + " bedrooms" : "Room let"}`,
+      `   - Advertised Landlord / Agent Name: ${p.agent_name}`,
+      `   - Coordinates: ${p.lat}, ${p.lng}`,
+      ``,
+      `2. POTENTIAL HOUSING COMPLIANCE ISSUES IDENTIFIED`,
+      issuesLines || `  - Flagged for statutory compliance review`,
+      ``,
+      `3. MATCHED PUBLIC REGISTER & EPC EVIDENCE`,
+      evLines,
+      `   - ${svLine}`,
+      ``,
+      `Please could your team cross-check whether this property holds the required licence or valid Energy Performance Certificate exemption, and inspect if appropriate.`,
+      ``,
+      `Kind regards,`
+    ].join("\n");
+  }
+
+  window.__openReportModal = function(listingId) {
+    const p = (DATA.properties || []).find(x => x.listing_id === listingId);
+    if (!p) return;
+    const modal = document.getElementById("modal-report");
+    const titleEl = document.getElementById("report-modal-title");
+    const textareaEl = document.getElementById("report-modal-textarea");
+    const mailtoEl = document.getElementById("btn-report-mailto");
+    const reportText = generateCouncilReportText(p);
+
+    if (titleEl) titleEl.textContent = `Draft Council Enforcement Report — ${p.address} (${p.council})`;
+    if (textareaEl) textareaEl.value = reportText;
+    if (mailtoEl) {
+      const subj = encodeURIComponent(`Private Sector Housing Compliance Check: ${p.address} (${p.listing_id})`);
+      const body = encodeURIComponent(reportText);
+      mailtoEl.href = `mailto:?subject=${subj}&body=${body}`;
+    }
+    if (modal) modal.classList.add("open");
+  };
+
   window.__copyCaseSummary = function(listingId, btnEl) {
     const p = (DATA.properties || []).find(x => x.listing_id === listingId);
     if (!p) return;
-    const url = openrentUrl(p);
-    const addrConf = plainAddressConfidence(p);
-    const issuesText = (p.flag_kinds || []).map(k => {
-      const m = RULE_META[k];
-      return m ? `- ${m.plainTitle}` : `- ${k}`;
-    }).join("\n");
-    const evText = (p.evidence || []).map(e => `  * ${e}`).join("\n");
-
-    const text = [
-      `PROPERTY COMPLIANCE SUMMARY — ${p.address} (${p.council})`,
-      `OpenRent Listing: ${url} (${p.listing_id})`,
-      `Advertised Rent & Rooms: ${p.rent_pcm ? "£" + p.rent_pcm + "/month" : "N/A"} | ${p.bedrooms || "?"} bedrooms`,
-      `Landlord / Agent Name on Advert: ${p.agent_name}`,
-      `Location Match Quality: ${addrConf.badge} — ${addrConf.summary}`,
-      ``,
-      `Issues Flagged:`,
-      issuesText,
-      ``,
-      `Underlying Evidence Records:`,
-      evText
-    ].join("\n");
-
+    const text = generateCouncilReportText(p);
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(() => {
         const orig = btnEl.textContent;
@@ -2077,7 +2292,6 @@ APP_JS = r"""
     }
   };
 
-  // Improvement #3: Share Direct Link
   window.__copyShareLink = function(listingId, btnEl) {
     const p = (DATA.properties || []).find(x => x.listing_id === listingId);
     if (!p) return;
@@ -2099,8 +2313,8 @@ APP_JS = r"""
     const addrConf = plainAddressConfidence(p);
     const url = openrentUrl(p);
     const numId = String(p.listing_id || "").replace(/^openrent-/, "");
+    const isSaved = savedSet.has(p.listing_id);
 
-    // Plain-English Issue Cards
     const plainIssuesHtml = (p.flag_kinds || []).map(k => {
       const m = RULE_META[k] || {
         label: k,
@@ -2109,6 +2323,9 @@ APP_JS = r"""
         cls: "tag-method"
       };
       const g = GLOSSARY_BY_KEY[k] || {};
+      const epcBadge = (k === "mees_breach" || k === "room_count_inflation")
+        ? `<div style="margin-top:6px;"><a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;">View Official GOV.UK Energy Performance Certificate ↗</a></div>`
+        : "";
       return `
         <div class="plain-issue-card ${concern.isStrong ? "" : "review"}">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
@@ -2116,12 +2333,12 @@ APP_JS = r"""
             <button type="button" class="btn btn-sm" onclick="window.__openGlossary('${k}')">Rule Guide</button>
           </div>
           <div class="plain-issue-desc">${m.plainDesc}</div>
+          ${epcBadge}
           ${g.statute ? `<div style="font-size:0.68rem;color:var(--text-2);margin-top:4px;">Legal reference: ${g.statute}</div>` : ""}
         </div>
       `;
     }).join("");
 
-    // Expandable Street View & Frontage Comparison
     let svDetailsBlock = "";
     if (p.sv_verification) {
       const sv = p.sv_verification;
@@ -2131,48 +2348,55 @@ APP_JS = r"""
       const cards = [];
       if (sv.openrent_img_rel) {
         cards.push(`
-          <div class="sv-img-card">
+          <div class="sv-img-card" onclick="window.__openImageLightbox('${sv.openrent_img_rel}', 'OpenRent Advert Photo', 'Advert exterior photo matched by visual inspection and computer vision.')" style="cursor:zoom-in;" title="Click to enlarge image">
             <img src="${sv.openrent_img_rel}" alt="OpenRent Exterior"/>
-            <div class="sv-img-cap">OpenRent Advert Photo</div>
+            <div class="sv-img-cap">OpenRent Advert Photo <span style="opacity:0.75;font-size:0.8rem;">⤢</span></div>
           </div>
         `);
       }
       if (sv.sv_target_img_rel) {
         cards.push(`
-          <div class="sv-img-card">
+          <div class="sv-img-card" onclick="window.__openImageLightbox('${sv.sv_target_img_rel}', 'Street View Target (${svAddr})', 'Google Street View frontage at target door coordinates.')" style="cursor:zoom-in;" title="Click to enlarge image">
             <img src="${sv.sv_target_img_rel}" alt="Street View Target"/>
-            <div class="sv-img-cap">Street View (${svAddr})</div>
+            <div class="sv-img-cap">Street View (${svAddr}) <span style="opacity:0.75;font-size:0.8rem;">⤢</span></div>
           </div>
         `);
       }
       if (sv.sv_contrast_img_rel) {
         cards.push(`
-          <div class="sv-img-card">
+          <div class="sv-img-card" onclick="window.__openImageLightbox('${sv.sv_contrast_img_rel}', 'Neighbour Control (${sv.contrast_address || "Same Street"})', 'Down-street contrasting house used as negative baseline to confirm address specificity.')" style="cursor:zoom-in;" title="Click to enlarge image">
             <img src="${sv.sv_contrast_img_rel}" alt="Street View Contrast"/>
-            <div class="sv-img-cap">Neighbour Control (${sv.contrast_address || "Same Street"})</div>
+            <div class="sv-img-cap">Neighbour Control (${sv.contrast_address || "Same Street"}) <span style="opacity:0.75;font-size:0.8rem;">⤢</span></div>
           </div>
         `);
       }
       const imgsHtml = cards.length ? `<div class="sv-compare-grid">${cards.join("")}</div>` : "";
       svDetailsBlock = `
         <details class="expandable-box" open>
-          <summary>Street View & House Frontage Verification (${sv.status.replace(/_/g, " ")})</summary>
+          <summary>Street View &amp; Door-Number Register Check (${sv.status.replace(/_/g, " ")})</summary>
           <div class="expandable-body">
             <div style="margin-bottom:5px;">
-              <strong>Street View Address:</strong> ${svAddr}<br/>
+              <strong>Street View Reverse-Geocoded Door:</strong> ${svAddr}<br/>
               <strong>Camera Line-of-Sight Offset:</strong> ${rayOff != null ? rayOff + "m from building" : "N/A"} ·
               <strong>Frontage Match Score:</strong> ${sv.target_similarity != null ? (sv.target_similarity * 100).toFixed(0) + "%" : "Interior photos only on advert"}
               ${sv.contrast_margin != null ? ` (Margin vs neighbour down street: ${(sv.contrast_margin >= 0 ? "+" : "") + (sv.contrast_margin * 100).toFixed(1)}%)` : ""}
             </div>
-            <div style="color:var(--text-2);font-size:0.71rem;">${svSum}</div>
+            <div style="color:var(--text-1);font-size:0.72rem;background:var(--bg-subtle);padding:5px 7px;border-radius:4px;border:1px solid var(--border);">${svSum}</div>
             ${imgsHtml}
           </div>
         </details>
       `;
     }
 
-    const evItems = (p.evidence || []).map(e => `<li>${e}</li>`).join("");
+    const evItems = (p.evidence || []).map(e => {
+      let linked = e;
+      if (/epc/i.test(e) && p.epc_url) {
+        linked = `${e} &nbsp;<a href="${p.epc_url}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline;font-weight:600;">[Official GOV.UK Certificate ↗]</a>`;
+      }
+      return `<li>${linked}</li>`;
+    }).join("");
     const actionStepsHtml = buildActionChecklistHtml(p);
+    const rroBoxHtml = buildRroCalculatorHtml(p);
 
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
@@ -2182,7 +2406,10 @@ APP_JS = r"""
             ${p.council} · <span class="chip ${addrConf.cls}" style="padding:1px 6px;">${addrConf.badge}</span>
           </div>
         </div>
-        <span class="score-badge ${concern.isStrong ? "strong" : ""}">${concern.label}</span>
+        <div style="display:flex;align-items:center;gap:5px;">
+          <button type="button" class="btn btn-sm ${isSaved ? "active" : ""}" onclick="window.__toggleWatchlist('${p.listing_id}')">${isSaved ? "★ Saved" : "☆ Save"}</button>
+          <span class="score-badge ${concern.isStrong ? "strong" : ""}">${concern.label}</span>
+        </div>
       </div>
 
       <!-- Dedicated OpenRent Listing Info Box -->
@@ -2214,15 +2441,25 @@ APP_JS = r"""
             <span class="openrent-kv-lbl">Local Council Register</span>
             <span class="openrent-kv-val">${p.council}${p.register_snapshot_date ? ` (${p.register_snapshot_date})` : " (FOI pending)"}</span>
           </div>
+          <div class="openrent-kv-item">
+            <span class="openrent-kv-lbl">Energy Rating (EPC)</span>
+            <span class="openrent-kv-val">
+              ${p.epc_current_band ? `<span class="chip tag-sv" style="padding:1px 5px;font-weight:700;">Band ${p.epc_current_band}</span>` : "Check Register"}
+              <a href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.72rem;margin-left:4px;color:var(--accent);text-decoration:underline;">GOV.UK Certificate ↗</a>
+            </span>
+          </div>
         </div>
         <div class="openrent-actions">
           <a class="btn openrent-btn btn-sm" href="${url}" target="_blank" rel="noopener">View Live Advert on OpenRent ↗</a>
+          <button class="btn primary btn-sm" type="button" onclick="window.__openReportModal('${p.listing_id}')">Draft Council Report</button>
+          <a class="btn btn-sm" href="${p.epc_url}" target="_blank" rel="noopener">Official GOV.UK EPC ↗</a>
           <a class="btn btn-sm" href="${p.streetview_url}" target="_blank" rel="noopener">Google Street View ↗</a>
           <button class="btn btn-sm" type="button" onclick="window.__showOnMap('${p.listing_id}')">Locate on Map</button>
-          <button class="btn btn-sm" type="button" onclick="window.__copyCaseSummary('${p.listing_id}', this)">Copy Case Summary</button>
           <button class="btn btn-sm" type="button" onclick="window.__copyShareLink('${p.listing_id}', this)">Share Link</button>
         </div>
       </div>
+
+      ${rroBoxHtml}
 
       <!-- Plain-English Explanation of Why This Property Was Flagged -->
       <div style="margin-top:8px;">
@@ -2237,7 +2474,7 @@ APP_JS = r"""
 
       <!-- Expandable 1: What Renters & Councils Can Do -->
       <details class="expandable-box" open>
-        <summary>What Renters & Council Officers Can Check</summary>
+        <summary>What Renters &amp; Council Officers Can Check</summary>
         <div class="expandable-body">
           <ul class="evidence-list" style="margin-top:0;">${actionStepsHtml}</ul>
         </div>
@@ -2247,7 +2484,7 @@ APP_JS = r"""
 
       <!-- Expandable 2: Technical, Statistical & Statutory Evidence -->
       <details class="expandable-box">
-        <summary>Technical & Legal Evidence (Probabilities, EPC & Statutes)</summary>
+        <summary>Technical &amp; Legal Evidence (Probabilities, EPC &amp; Statutes)</summary>
         <div class="expandable-body">
           <div style="margin-bottom:6px;color:var(--text-2);">
             We separate <strong>Address Match Probability</strong> (<code>p_identity</code>: how certain we are which building on the street the advert pin belongs to) from <strong>Breach Probability</strong> (<code>p_breach</code>: likelihood of a statutory breach at that building).
@@ -2266,7 +2503,7 @@ APP_JS = r"""
               <div class="prob-lbl">Combined Score (p_joint)</div>
             </div>
           </div>
-          <div style="font-weight:700;margin-top:6px;margin-bottom:4px;">Pipeline Audit Log & Matched Records:</div>
+          <div style="font-weight:700;margin-top:6px;margin-bottom:4px;">Pipeline Audit Log &amp; Matched Records:</div>
           <ul class="evidence-list">${evItems}</ul>
           <div style="margin-top:6px;font-size:0.69rem;color:var(--text-2);">
             Coordinates: ${p.lat}, ${p.lng} · Cluster ID: <code>${p.cluster_id}</code> · Raw flags: <code>${p.reasons_raw}</code>
@@ -2615,6 +2852,16 @@ APP_JS = r"""
     e.currentTarget.classList.toggle("active", state.showPortfolioArcs);
     renderMapAndList();
   });
+  const btnFitBounds = document.getElementById("btn-fit-bounds");
+  if (btnFitBounds) {
+    btnFitBounds.addEventListener("click", () => {
+      const props = filteredProperties();
+      if (props.length > 0) {
+        const bounds = L.latLngBounds(props.map(p => [p.lat, p.lng]));
+        map.flyToBounds(bounds.pad(0.18), { duration: 0.7, maxZoom: 16 });
+      }
+    });
+  }
 
   const btnMap = document.getElementById("btn-view-map");
   const btnGraph = document.getElementById("btn-view-graph");
@@ -2648,6 +2895,11 @@ APP_JS = r"""
     document.getElementById("select-council").value = councilName;
     document.getElementById("modal-foi").classList.remove("open");
     refreshAll();
+    const props = filteredProperties();
+    if (props.length > 0 && state.viewMode === "map") {
+      const bounds = L.latLngBounds(props.map(p => [p.lat, p.lng]));
+      map.flyToBounds(bounds.pad(0.2), { duration: 0.65, maxZoom: 15 });
+    }
   };
 
   function openGlossaryModal(focusKey) {
@@ -2675,6 +2927,45 @@ APP_JS = r"""
   document.getElementById("btn-close-foi").addEventListener("click", () => {
     document.getElementById("modal-foi").classList.remove("open");
   });
+    const btnCloseReport = document.getElementById("btn-close-report");
+  if (btnCloseReport) {
+    btnCloseReport.addEventListener("click", () => {
+      document.getElementById("modal-report").classList.remove("open");
+    });
+  }
+  const btnCopyReport = document.getElementById("btn-copy-report");
+  if (btnCopyReport) {
+    btnCopyReport.addEventListener("click", () => {
+      const textareaEl = document.getElementById("report-modal-textarea");
+      if (textareaEl && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(textareaEl.value).then(() => {
+          const orig = btnCopyReport.textContent;
+          btnCopyReport.textContent = "Copied Report Text ✓";
+          setTimeout(() => { btnCopyReport.textContent = orig; }, 2000);
+        });
+      }
+    });
+  }
+
+  window.__openImageLightbox = function(src, title, caption) {
+    const modal = document.getElementById("modal-image-lightbox");
+    const imgEl = document.getElementById("lightbox-img");
+    const titleEl = document.getElementById("lightbox-modal-title");
+    const capEl = document.getElementById("lightbox-caption");
+    if (!modal || !imgEl) return;
+    imgEl.src = src;
+    if (titleEl) titleEl.textContent = title || "Image Preview";
+    if (capEl) capEl.textContent = caption || "";
+    modal.classList.add("open");
+  };
+
+  const btnCloseLightbox = document.getElementById("btn-close-lightbox");
+  if (btnCloseLightbox) {
+    btnCloseLightbox.addEventListener("click", () => {
+      const modal = document.getElementById("modal-image-lightbox");
+      if (modal) modal.classList.remove("open");
+    });
+  }
 
   // Close modals when clicking outside the card
   document.querySelectorAll(".modal-backdrop").forEach(backdrop => {
@@ -2690,7 +2981,7 @@ APP_JS = r"""
 
   map.on("zoomend", () => renderMapAndList());
 
-  // Initial boot + URL Deep-Link Resolution (Improvement #3)
+  // Initial boot + URL Deep-Link Resolution
   renderRuleChips();
   buildGraph();
   refreshAll();
@@ -2889,7 +3180,7 @@ def render_dashboard_html(payload: dict[str, Any]) -> str:
                         Input(
                             type="text",
                             id="input-search",
-                            placeholder="Search street, postcode, landlord, or OpenRent ID...",
+                            placeholder="Search street, door number, postcode, landlord, or OpenRent ID...",
                             cls="input-ctrl",
                         ),
                         Div(
@@ -2903,6 +3194,8 @@ def render_dashboard_html(payload: dict[str, Any]) -> str:
                                 Option("All Flagged Homes", value="ALL"),
                                 Option("High Concern Only", value="strong"),
                                 Option("Street View Checked", value="sv"),
+                                Option("Street View Confirmed Match", value="sv_confirmed"),
+                                Option("Saved Shortlist (★)", value="saved"),
                                 id="select-severity",
                                 cls="select-ctrl",
                             ),
@@ -2924,13 +3217,13 @@ def render_dashboard_html(payload: dict[str, Any]) -> str:
                     Div(id="property-list", cls="scroll-list"),
                     cls="panel-left",
                 ),
-                # Center Stage: Geospatial Map + Landlord Network Graph
+                # Center Stage: Map + Landlord Network Graph
                 Section(
                     Div(
                         Div(
                             Button("Location Circles", id="btn-halos", cls="btn btn-sm active"),
                             Button("Landlord Links", id="btn-arcs", cls="btn btn-sm active"),
-                            Button("Switch Map Style", id="btn-basemap", cls="btn btn-sm"),
+                            Button("Fit Map to Results", id="btn-fit-bounds", cls="btn btn-sm", title="Zoom map to show all currently filtered properties"),
                             cls="map-ctrl-box",
                         ),
                         cls="map-overlay-top",
@@ -3051,10 +3344,10 @@ def render_dashboard_html(payload: dict[str, Any]) -> str:
                             cls="splash-step",
                         ),
                         Div(
-                            H3("3. Street View House Frontage Checks"),
+                            H3("3. Street View House Frontage & Door-Number Checks"),
                             P(
-                                "For high-priority properties, we check the Google Street View camera angle embedded in the advert "
-                                "and compare the house frontage against nearby buildings down the street to confirm which exact building is being advertised."
+                                "For high-priority properties, we check the Google Street View camera angle embedded in the advert, "
+                                "cross-check the exact door number against EPC and HMO registers, and compare the house frontage against nearby buildings down the street."
                             ),
                             cls="splash-step",
                         ),
@@ -3140,6 +3433,52 @@ def render_dashboard_html(payload: dict[str, Any]) -> str:
                     cls="modal-card",
                 ),
                 id="modal-foi",
+                cls="modal-backdrop",
+            ),
+            # 4. Council Enforcement & Renter Inquiry Report Generator Modal
+            Div(
+                Div(
+                    Div(
+                        H2("Draft Council Private Sector Housing Report", id="report-modal-title", style="font-size:1.04rem;font-weight:800;"),
+                        Button("Close", id="btn-close-report", cls="btn btn-sm"),
+                        style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;",
+                    ),
+                    P(
+                        "This ready-to-send summary includes the OpenRent advert URL, Street View door check, matched EPC/HMO register records, and relevant housing statutes. You can edit the text below before copying or opening it in your email app.",
+                        style="font-size:0.77rem;color:var(--text-1);margin-bottom:10px;line-height:1.45;",
+                    ),
+                    Textarea(
+                        id="report-modal-textarea",
+                        rows="15",
+                        style="width:100%;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:0.75rem;line-height:1.45;padding:10px;background:var(--bg-subtle);color:var(--text-0);border:1px solid var(--border-strong);border-radius:4px;resize:vertical;",
+                    ),
+                    Div(
+                        Button("Copy Report Text", id="btn-copy-report", type="button", cls="btn primary"),
+                        A("Open in Email App ↗", id="btn-report-mailto", href="mailto:", cls="btn"),
+                        style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;",
+                    ),
+                    cls="modal-card",
+                ),
+                id="modal-report",
+                cls="modal-backdrop",
+            ),
+            # 5. Fullscreen Image Lightbox Modal
+            Div(
+                Div(
+                    Div(
+                        H3("Image Preview", id="lightbox-modal-title", style="font-size:0.95rem;font-weight:700;"),
+                        Button("✕ Close", id="btn-close-lightbox", cls="btn btn-sm"),
+                        style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;",
+                    ),
+                    Div(
+                        Img(id="lightbox-img", src="", alt="Enlarged view", style="max-width:100%;max-height:75vh;object-fit:contain;border-radius:4px;display:block;margin:0 auto;box-shadow:var(--shadow-md);"),
+                        style="background:#0a0d14;padding:8px;border-radius:4px;display:flex;align-items:center;justify-content:center;min-height:200px;",
+                    ),
+                    P(id="lightbox-caption", style="font-size:0.75rem;color:var(--text-1);margin-top:8px;line-height:1.4;text-align:center;"),
+                    cls="modal-card",
+                    style="max-width:850px;width:95vw;",
+                ),
+                id="modal-image-lightbox",
                 cls="modal-backdrop",
             ),
             Script(NotStr(f"window.__LANDLORD_RADAR_DATA__ = {json.dumps(payload)};")),

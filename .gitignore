@@ -18,3 +18,6 @@ data/oprn/
 # Scratch prototype scraper (own pyproject.toml, backups, logs) - not part
 # of the landlord_radar package.
 openrent_hmo_scraper/
+.sesskey
+data/streetview_cache/
+data/output_latest/

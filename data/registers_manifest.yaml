@@ -2,22 +2,32 @@
 # date the export/register was taken. snapshot_date is required by
 # load_register() - see CLAUDE.md invariant 5 and linkage.absence_posterior -
 # it's the hard gate on how far past the export date absence of a licence
-# can still be asserted. Where a council didn't state one on the file
-# itself, this is left null and the loader falls back to the file's mtime
-# (a weaker proxy - see ingest.load_registers_from_manifest), noted per row.
+# can still be asserted. Updated via scripts/sync_wdtk_registers.py.
 registers:
-  - path: "HMO public register.xlsx"
-    council: "Stockport"
-    snapshot_date: null  # not stated on the file; falls back to file mtime
-  - path: "HMO Register 28.08.2025 redacted.xlsx"
-    council: "Manchester"
-    snapshot_date: "2025-08-28"
-  - path: "HMO List.pdf"
-    council: "Barking and Dagenham"
-    snapshot_date: null  # not stated on the file; falls back to file mtime
-  - path: "HMO Public register August 2026.pdf"
-    council: "Waltham Forest"
-    snapshot_date: "2026-08-05"  # "Last updated 05th August 2026" on the PDF itself
-  - path: "HMO Register IRN37500971.pdf"
-    council: "Lambeth"
-    snapshot_date: null  # not stated on the file; falls back to file mtime
+- path: stockport_hmo_register.xlsx
+  council: Stockport
+  snapshot_date: '2026-04-10'
+  wdtk_source: https://www.whatdotheyknow.com/request/registered_hmo_9#incoming-3375184
+- path: manchester_hmo_register.xlsx
+  council: Manchester
+  snapshot_date: '2026-08-11'
+  wdtk_source: https://www.whatdotheyknow.com/request/freedom_of_information_request_h_378#incoming-3585870
+- path: HMO List.pdf
+  council: Barking and Dagenham
+  snapshot_date: '2026-08-12'
+  wdtk_source: https://www.whatdotheyknow.com/request/hmo_licence_register_full_csvexc_4#incoming-3516690
+- path: HMO Public register August 2026.pdf
+  council: Waltham Forest
+  snapshot_date: '2026-08-05'
+- path: HMO Register IRN37500971.pdf
+  council: Lambeth
+  snapshot_date: '2026-07-29'
+  wdtk_source: https://www.whatdotheyknow.com/request/hmo_licence_register_full_csvexc_7#incoming-3500822
+- path: sheffield_hmo_register.xlsx
+  council: Sheffield
+  snapshot_date: '2026-09-03'
+  wdtk_source: https://www.whatdotheyknow.com/request/hmo_licensing_register_section_2_3#incoming-3590147
+- path: southwark_hmo_register.xlsx
+  council: Southwark
+  snapshot_date: '2026-04-29'
+  wdtk_source: https://www.whatdotheyknow.com/request/foi_request_full_hmo_licensing_r_9#incoming-3399734

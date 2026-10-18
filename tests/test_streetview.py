@@ -316,3 +316,61 @@ def test_raycast_uprn_candidates_and_store_roundtrip(tmp_path: Path) -> None:
         assert df_sv.iloc[0]["sv_reverse_address"] == "94 Norwood Rd"
     finally:
         conn.close()
+
+
+def test_is_valid_non_blank_image() -> None:
+    from landlord_radar.streetview import is_valid_non_blank_image
+
+    # 1. Realistic brick house image passes
+    img_house = _make_exterior_brick_house_image()
+    valid, reason = is_valid_non_blank_image(img_house)
+    assert valid is True
+    assert "Valid non-blank" in reason
+
+    # 2. Solid grey placeholder fails
+    blank_grey = Image.new("RGB", (384, 288), (128, 128, 128))
+    valid_g, reason_g = is_valid_non_blank_image(blank_grey)
+    assert valid_g is False
+    assert "Standard deviation too low" in reason_g
+
+    # 3. Solid black frame fails
+    blank_black = Image.new("RGB", (384, 288), (0, 0, 0))
+    valid_b, reason_b = is_valid_non_blank_image(blank_black)
+    assert valid_b is False
+    assert "Standard deviation too low" in reason_b
+
+    # 4. None and degenerate dimensions fail
+    valid_none, _ = is_valid_non_blank_image(None)
+    assert valid_none is False
+    tiny = Image.new("RGB", (32, 32), (100, 150, 200))
+    valid_tiny, _ = is_valid_non_blank_image(tiny)
+    assert valid_tiny is False
+
+
+def test_alwinton_avenue_vision_matching_contrast() -> None:
+    """Test vision model matching on 27 Alwinton Ave target against 26 Alwinton Ave
+    contrast (across street) and synthetic blank frames.
+    """
+    from landlord_radar.streetview import is_valid_non_blank_image
+
+    model = LocalFrontageVisionModel()
+
+    # Target 27 Alwinton Avenue: red/terracotta brick terrace with bay fenestration
+    img_27_target = _make_exterior_brick_house_image(brick_rgb=(168, 76, 58), window_cols=3)
+    # Comparison view of 27 Alwinton Ave (e.g. slight shift / angle variation)
+    img_27_source = _make_exterior_brick_house_image(brick_rgb=(165, 78, 55), window_cols=3, shift_x=4)
+    # 26 Alwinton Ave (across the street / contrasting render/pebbledash frontage)
+    img_26_across = _make_contrasting_render_house_image()
+    # Blank grey tile
+    img_blank = Image.new("RGB", (384, 288), (128, 128, 128))
+
+    sim_target = model.compare_frontages(img_27_source, img_27_target)
+    sim_across = model.compare_frontages(img_27_source, img_26_across)
+    sim_blank = model.compare_frontages(img_27_source, img_blank)
+
+    assert sim_target.total_similarity >= 0.85, f"Expected high target similarity, got {sim_target.total_similarity}"
+    assert sim_across.total_similarity < 0.65, f"Expected lower contrast similarity, got {sim_across.total_similarity}"
+    margin = sim_target.total_similarity - sim_across.total_similarity
+    assert margin >= 0.20, f"Expected >= 20% margin between 27 and 26 Alwinton Ave, got {margin:.3f}"
+    assert sim_blank.total_similarity == 0.0, "Blank frame must score 0.0"
+

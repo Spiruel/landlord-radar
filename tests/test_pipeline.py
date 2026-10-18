@@ -17,7 +17,7 @@ from landlord_radar.linkage import (
     staleness_discount,
 )
 from landlord_radar.normalise import expand_unit_ranges, normalise_address, parse_postcode
-from landlord_radar.schema import EpcRecord, FlagKind, Licence, Listing, SchemeType, Severity, Tenure
+from landlord_radar.schema import EpcRecord, Flag, FlagKind, Licence, Listing, SchemeType, Severity, Tenure
 from landlord_radar.text_rules import (
     check_deposit_cap,
     check_holding_deposit,
@@ -26,6 +26,7 @@ from landlord_radar.text_rules import (
 )
 from landlord_radar.triage import (
     TriageResult,
+    _annotate_mees_corroboration,
     _dedup_same_property,
     check_advertised_room_count_inconsistency,
     check_cheap_room_outlier,
@@ -327,6 +328,31 @@ def test_property_candidate_key_merges_same_spec_same_street():
     a = _listing(listing_id="A", bedrooms=6, property_type="House")
     b = _listing(listing_id="B", bedrooms=6, property_type="House")
     assert property_candidate_key(a) == property_candidate_key(b)
+
+
+def test_property_candidate_key_merges_on_phone_despite_a_different_agent_name():
+    """Real precision gap found and closed this session: agent_phone is a
+    far more reliable same-advertiser signal than the displayed name,
+    which the same source can render inconsistently for one real
+    landlord. Two listings sharing a phone number must merge even when
+    their agent NAME text doesn't match."""
+    a = _listing(listing_id="A", bedrooms=6, property_type="House", agent="Tom E.", agent_phone="07911111111")
+    b = _listing(listing_id="B", bedrooms=6, property_type="House", agent="T Edwards", agent_phone="07911111111")
+    assert property_candidate_key(a) == property_candidate_key(b)
+
+
+def test_property_candidate_key_splits_on_different_phones_despite_the_same_agent_name():
+    a = _listing(listing_id="A", bedrooms=6, property_type="House", agent="Tom E.", agent_phone="07911111111")
+    b = _listing(listing_id="B", bedrooms=6, property_type="House", agent="Tom E.", agent_phone="07922222222")
+    assert property_candidate_key(a) != property_candidate_key(b)
+
+
+def test_property_candidate_key_falls_back_to_agent_name_without_a_phone():
+    a = _listing(listing_id="A", bedrooms=6, property_type="House", agent="Tom E.")
+    b = _listing(listing_id="B", bedrooms=6, property_type="House", agent="Tom E.")
+    c = _listing(listing_id="C", bedrooms=6, property_type="House", agent="Sarah S.")
+    assert property_candidate_key(a) == property_candidate_key(b)
+    assert property_candidate_key(a) != property_candidate_key(c)
 
 
 def test_property_candidate_key_splits_different_streets():
@@ -788,6 +814,38 @@ def test_check_room_count_inflation_discounts_a_stale_epc():
     assert flags[0].p_breach < 0.70
 
 
+def test_check_room_count_inflation_fires_on_implausible_floor_area_alone():
+    """Real signal gap closed this session: epc.total_floor_area was
+    parsed and stored but never read anywhere. A tiny total floor area
+    across many advertised bedrooms is independent overcrowding evidence,
+    even when the habitable-rooms comparison alone looks fine."""
+    epc = _epc(habitable_rooms=6, total_floor_area=30.0)  # 6 bedrooms, 30sqm total = 5sqm/bedroom
+    flags = check_room_count_inflation(_listing_seen(6), epc)  # bedrooms == habitable_rooms: no room_gap
+    assert flags
+    assert flags[0].kind is FlagKind.ROOM_COUNT_INFLATION
+    assert any("floor area" in line for line in flags[0].evidence)
+    assert "2018" in flags[0].statute
+
+
+def test_check_room_count_inflation_abstains_on_plausible_floor_area():
+    epc = _epc(habitable_rooms=6, total_floor_area=90.0)  # 15sqm/bedroom - comfortably above the floor
+    assert check_room_count_inflation(_listing_seen(6), epc) == []
+
+
+def test_check_room_count_inflation_reports_both_signals_when_both_fire():
+    epc = _epc(habitable_rooms=4, total_floor_area=30.0)  # room gap AND implausible floor area
+    flags = check_room_count_inflation(_listing_seen(6), epc)
+    assert len(flags) == 1  # one flag, not two - same underlying claim
+    joined = " ".join(flags[0].evidence)
+    assert "habitable rooms" in joined
+    assert "floor area" in joined
+
+
+def test_check_room_count_inflation_ignores_a_zero_or_missing_floor_area():
+    assert check_room_count_inflation(_listing_seen(6), _epc(habitable_rooms=6, total_floor_area=0.0)) == []
+    assert check_room_count_inflation(_listing_seen(6), _epc(habitable_rooms=6, total_floor_area=None)) == []
+
+
 def test_check_room_count_inflation_handles_missing_lodgement_date():
     """Real-data crash found validating geo-matching against a real EPC
     bulk CSV: some genuine EPC rows have no lodgement date recorded, and
@@ -906,6 +964,38 @@ def test_check_room_count_inflation_no_caveat_when_no_blind_spot():
     assert not any("CAVEAT" in line for line in flags[0].evidence)
 
 
+def test_check_room_count_inflation_notes_agreement_with_the_adverts_own_epc_band():
+    """Real gap closed this session: OpenRent's own Features table
+    surfaces an EPC Rating a scraper fix now captures into Listing.
+    epc_band - this must corroborate (or cast doubt on) the identification
+    for ANY check that received a matched epc record, not just
+    check_mees_epc's own band comparison."""
+    epc = _epc(habitable_rooms=4, current_band="D")
+    listing = _listing_seen(6, epc_band="D")
+    flags = check_room_count_inflation(listing, epc)
+    assert any("agrees with the matched record" in line for line in flags[0].evidence)
+
+
+def test_check_room_count_inflation_flags_a_caveat_when_the_adverts_own_band_disagrees():
+    epc = _epc(habitable_rooms=4, current_band="D")
+    listing = _listing_seen(6, epc_band="B")
+    flags = check_room_count_inflation(listing, epc)
+    assert any("CAVEAT" in line and "does NOT match" in line for line in flags[0].evidence)
+
+
+def test_check_room_count_inflation_no_band_note_without_a_self_reported_band():
+    epc = _epc(habitable_rooms=4, current_band="D")
+    flags = check_room_count_inflation(_listing_seen(6), epc)
+    assert not any("agrees with the matched record" in line or "does NOT match" in line for line in flags[0].evidence)
+
+
+def test_check_room_count_inflation_ignores_non_band_self_reported_text():
+    epc = _epc(habitable_rooms=4, current_band="D")
+    listing = _listing_seen(6, epc_band="Not Required")
+    flags = check_room_count_inflation(listing, epc)
+    assert not any("agrees with the matched record" in line or "does NOT match" in line for line in flags[0].evidence)
+
+
 def test_check_mees_epc_adds_a_blind_spot_caveat_when_given():
     epc = _epc(current_band="F")
     flags = check_mees_epc(
@@ -913,6 +1003,34 @@ def test_check_mees_epc_adds_a_blind_spot_caveat_when_given():
     )
     assert flags[0].p_identity == pytest.approx(0.57)
     assert any("CAVEAT" in line for line in flags[0].evidence)
+
+
+def test_annotate_mees_corroboration_notes_agreement_across_two_routes():
+    """Real redundancy-vs-corroboration gap found this session: two
+    independently-sourced mees_breach flags (e.g. text_rules.check_mees
+    reading the advert's own band, and check_mees_epc reading a matched
+    EPC record) must be marked as agreeing, not left looking like
+    unexplained duplication."""
+    a = Flag(listing_id="X", kind=FlagKind.MEES_BREACH, p_identity=1.0, p_breach=0.65, severity=Severity.STRONG)
+    b = Flag(listing_id="X", kind=FlagKind.MEES_BREACH, p_identity=0.75, p_breach=0.65, severity=Severity.STRONG)
+    other = Flag(listing_id="X", kind=FlagKind.ROOM_COUNT_INFLATION, p_identity=0.9, p_breach=0.5, severity=Severity.REVIEW)
+    flags = [a, b, other]
+    _annotate_mees_corroboration(flags)
+    assert any("CORROBORATION" in line for line in a.evidence)
+    assert any("CORROBORATION" in line for line in b.evidence)
+    assert not any("CORROBORATION" in line for line in other.evidence)
+
+
+def test_annotate_mees_corroboration_does_nothing_for_a_single_flag():
+    a = Flag(listing_id="X", kind=FlagKind.MEES_BREACH, p_identity=1.0, p_breach=0.65, severity=Severity.STRONG)
+    _annotate_mees_corroboration([a])
+    assert not any("CORROBORATION" in line for line in a.evidence)
+
+
+def test_annotate_mees_corroboration_does_nothing_with_no_mees_flags():
+    other = Flag(listing_id="X", kind=FlagKind.ROOM_COUNT_INFLATION, p_identity=0.9, p_breach=0.5, severity=Severity.REVIEW)
+    _annotate_mees_corroboration([other])  # must not raise
+    assert other.evidence == []
 
 
 def test_check_room_count_inflation_street_level_geo_coverage_confidence_override():

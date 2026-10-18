@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "whatdotheyknow": {
+      "type": "http",
+      "url": "https://whatdotheyknow-mcp.fly.dev/mcp"
+    }
+  }
+}
