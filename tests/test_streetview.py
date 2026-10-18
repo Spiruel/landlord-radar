@@ -374,3 +374,27 @@ def test_alwinton_avenue_vision_matching_contrast() -> None:
     assert margin >= 0.20, f"Expected >= 20% margin between 27 and 26 Alwinton Ave, got {margin:.3f}"
     assert sim_blank.total_similarity == 0.0, "Blank frame must score 0.0"
 
+
+def test_huggingface_vision_models_cpu() -> None:
+    """Verify that Hugging Face DINOv2 and CLIP models run on CPU, produce
+    normalized embeddings, and zero-shot classify house exterior vs interior.
+    """
+    from landlord_radar.streetview import (
+        classify_exterior_photo_huggingface,
+        compute_huggingface_dinov2_embedding,
+    )
+
+    house_img = _make_exterior_brick_house_image()
+    emb = compute_huggingface_dinov2_embedding(house_img)
+    assert emb is not None, "DINOv2 embedding should succeed on CPU"
+    assert emb.shape == (384,), f"Expected shape (384,), got {emb.shape}"
+    norm = float(np.linalg.norm(emb))
+    assert 0.99 <= norm <= 1.01, f"Expected unit norm, got {norm}"
+
+    # Zero-shot classification with CLIP
+    hf_class = classify_exterior_photo_huggingface(house_img)
+    assert hf_class is not None, "CLIP classification should succeed on CPU"
+    ext_prob, reason = hf_class
+    assert ext_prob > 0.50, f"Exterior image should have > 50% probability, got {ext_prob:.3f}"
+    assert "HF CLIP zero-shot" in reason
+

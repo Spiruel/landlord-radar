@@ -1962,6 +1962,8 @@ APP_JS = r"""
       const isStrong = p.severity === "strong";
       const isSvConfirmed = p.sv_verification && p.sv_verification.status === "confirmed_match";
       const isSelected = p.listing_id === state.selectedListingId || (state.selectedAgent && p.agent_name === state.selectedAgent);
+      const concern = plainConcernLevel(p);
+      const addrConf = plainAddressConfidence(p);
 
       const pinColor = isSvConfirmed ? "#047857" : (isStrong ? "#b91c1c" : "#b45309");
 

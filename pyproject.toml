@@ -21,6 +21,8 @@ dependencies = [
     "requests>=2.34.2",
     "rich>=15.0.0",
     "scipy>=1.14",
+    "torch>=2.0.0",
+    "transformers>=4.40.0",
     "uk-address-matcher>=1.5.1",
 ]
 

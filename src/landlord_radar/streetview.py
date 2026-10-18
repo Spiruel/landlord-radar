@@ -782,44 +782,129 @@ def raycast_uprn_candidates(
 
 
 # ---------------------------------------------------------------------------
-# Step 5: Efficient Local Vision Model (`LocalFrontageVisionModel`)
-# ---------------------------------------------------------------------------
+_DINOV2_MODEL = None
+_DINOV2_PROCESSOR = None
+_CLIP_MODEL = None
+_CLIP_PROCESSOR = None
+
+
+def get_huggingface_dinov2_model(model_name: str = "facebook/dinov2-small"):
+    """Lazy-load and cache the Hugging Face DINOv2 vision transformer on CPU."""
+    global _DINOV2_MODEL, _DINOV2_PROCESSOR
+    if _DINOV2_MODEL is None:
+        try:
+            from transformers import AutoImageProcessor, AutoModel
+
+            _DINOV2_PROCESSOR = AutoImageProcessor.from_pretrained(model_name)
+            _DINOV2_MODEL = AutoModel.from_pretrained(model_name)
+            _DINOV2_MODEL.eval()
+        except Exception:
+            return None, None
+    return _DINOV2_MODEL, _DINOV2_PROCESSOR
+
+
+def compute_huggingface_dinov2_embedding(image: Image.Image) -> np.ndarray | None:
+    """Extract a 384-dimensional normalized CLS embedding from Hugging Face DINOv2."""
+    model, processor = get_huggingface_dinov2_model()
+    if model is None or processor is None:
+        return None
+    try:
+        import torch
+
+        inputs = processor(images=image.convert("RGB"), return_tensors="pt")
+        with torch.no_grad():
+            outputs = model(**inputs)
+            cls_token = outputs.last_hidden_state[:, 0, :]
+            norm = cls_token.norm(dim=-1, keepdim=True)
+            norm_token = cls_token / torch.clamp(norm, min=1e-8)
+            return norm_token.cpu().numpy().ravel()
+    except Exception:
+        return None
+
+
+def get_huggingface_clip_model(model_name: str = "openai/clip-vit-base-patch32"):
+    """Lazy-load and cache the Hugging Face CLIP multi-modal vision model on CPU."""
+    global _CLIP_MODEL, _CLIP_PROCESSOR
+    if _CLIP_MODEL is None:
+        try:
+            from transformers import CLIPModel, CLIPProcessor
+
+            _CLIP_PROCESSOR = CLIPProcessor.from_pretrained(model_name)
+            _CLIP_MODEL = CLIPModel.from_pretrained(model_name)
+            _CLIP_MODEL.eval()
+        except Exception:
+            return None, None
+    return _CLIP_MODEL, _CLIP_PROCESSOR
+
+
+def classify_exterior_photo_huggingface(
+    image: Image.Image,
+    *,
+    photo_url: str = "",
+    caption: str = "",
+) -> tuple[float, str] | None:
+    """Classify exterior vs interior using Hugging Face zero-shot vision-language model.
+
+    Returns `(exterior_probability, explanation_reason)` or None if model unavailable.
+    """
+    model, processor = get_huggingface_clip_model()
+    if model is None or processor is None:
+        return None
+    try:
+        import torch
+
+        prompts = [
+            "a street photo of the front exterior facade of a house or residential building",
+            "a photo of an indoor room inside a house such as a bedroom, kitchen, living room, or bathroom",
+        ]
+        inputs = processor(text=prompts, images=image.convert("RGB"), return_tensors="pt", padding=True)
+        with torch.no_grad():
+            outputs = model(**inputs)
+            probs = outputs.logits_per_image.softmax(dim=-1).cpu().numpy()[0]
+            ext_prob = float(probs[0])
+            reason = f"HF CLIP zero-shot: exterior={ext_prob:.1%}, interior={float(probs[1]):.1%}"
+            return ext_prob, reason
+    except Exception:
+        return None
 
 
 class LocalFrontageVisionModel:
     """Two-stage local computer vision model for OpenRent vs Street View
     building frontage verification.
 
-    Designed for fast, deterministic execution on local hardware without
-    requiring cloud APIs or multi-GB downloads:
+    Combines Hugging Face vision transformers on CPU with OpenCV spatial geometry:
     - **Stage 1 (`classify_exterior_photo`)**: Distinguishes genuine exterior
-      building frontages from interior bedroom/kitchen/bathroom photos using:
-      1. Upper-third sky/daylight luminance & blue-cyan/cloud chromaticity.
-      2. Middle-band CIE Lab brickwork/terracotta/render masonry distribution.
-      3. Rectilinear Sobel facade fenestration energy (vertical & horizontal
-         architectural grid alignment vs diagonal indoor clutter).
-      4. Lower-band pavement/tarmac/foliage outdoor ground cues.
-    - **Stage 2 (`compare_frontages`)**: Computes a calibrated structural +
-      chromatic + geometric frontage similarity in `[0, 1]` between two
+      building frontages from interior bedroom/kitchen/bathroom photos using
+      zero-shot Hugging Face CLIP (`openai/clip-vit-base-patch32`) blended with
+      spatial color and fenestration cues.
+    - **Stage 2 (`compare_frontages`)**: Computes calibrated structural,
+      chromatic, and geometric frontage similarity in `[0, 1]` between two
       building images by combining:
-      1. **Spatial-Pyramid CIE Lab Chromatic Descriptor (`4x4` facade grid)**:
+      1. **Hugging Face DINOv2 (`facebook/dinov2-small`) Self-Supervised Vision Transformer**:
+         extracts deep dense structural facade embeddings invariant to lighting.
+      2. **Spatial-Pyramid CIE Lab Chromatic Descriptor (`4x4` facade grid)**:
          captures brick/render colour palette across upper/lower storeys.
-      2. **Architectural Fenestration HOG Descriptor (`4x4` 8-bin Sobel
+      3. **Architectural Fenestration HOG Descriptor (`4x4` 8-bin Sobel
          orientation pyramid)**: captures window layout, bay window geometry,
          roof pitch, and porch structure invariant to weather/cloud lighting.
-      3. **OpenCV ORB Local Keypoint + RANSAC Homography Inliers**: verifies
+      4. **OpenCV ORB Local Keypoint + RANSAC Homography Inliers**: verifies
          geometric point-to-point correspondence on the facade.
-      4. **Optional Deep Vision Embedding Cosine Similarity** if a callable
-         `embedding_fn(pil_img) -> np.ndarray` is provided.
     """
 
     def __init__(
         self,
         *,
         embedding_fn: Callable[[Image.Image], np.ndarray] | None = None,
+        use_huggingface: bool = True,
         exterior_threshold: float = 0.52,
     ) -> None:
-        self.embedding_fn = embedding_fn
+        if embedding_fn is not None:
+            self.embedding_fn = embedding_fn
+        elif use_huggingface:
+            self.embedding_fn = compute_huggingface_dinov2_embedding
+        else:
+            self.embedding_fn = None
+        self.use_huggingface = use_huggingface
         self.exterior_threshold = exterior_threshold
         self._orb = cv2.ORB_create(nfeatures=600, scaleFactor=1.2, nlevels=8)
 
@@ -933,11 +1018,20 @@ class LocalFrontageVisionModel:
         if sky_score < 0.12 and ground_score < 0.25 and caption_boost <= 0.0:
             confidence = min(confidence, 0.42)
 
-        is_exterior = bool(confidence >= self.exterior_threshold)
         reason = (
             f"sky={sky_score:.2f}, masonry={masonry_score:.2f}, "
             f"grid={facade_grid_score:.2f}, ground={ground_score:.2f}"
         )
+
+        if getattr(self, "use_huggingface", True):
+            hf_res = classify_exterior_photo_huggingface(image, photo_url=photo_url, caption=caption)
+            if hf_res is not None:
+                hf_prob, hf_reason = hf_res
+                # Blend deep vision-language zero-shot score (60%) with spatial CV cues (40%)
+                confidence = float(np.clip(0.60 * hf_prob + 0.40 * confidence, 0.0, 1.0))
+                reason = f"{hf_reason}; cv=({reason})"
+
+        is_exterior = bool(confidence >= self.exterior_threshold)
         return ExteriorPhotoScore(
             photo_url=photo_url,
             is_exterior=is_exterior,
@@ -1126,7 +1220,7 @@ class LocalFrontageVisionModel:
                 deep_sim = float(np.clip(np.dot(vec_a / na, vec_b / nb), 0.0, 1.0))
 
         if deep_sim is not None:
-            total = 0.35 * deep_sim + 0.30 * lab_sim + 0.20 * hog_sim + 0.15 * orb_sim
+            total = 0.50 * deep_sim + 0.22 * lab_sim + 0.16 * hog_sim + 0.12 * orb_sim
         else:
             total = 0.44 * lab_sim + 0.34 * hog_sim + 0.22 * orb_sim
 
