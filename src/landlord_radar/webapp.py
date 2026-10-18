@@ -366,6 +366,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                max_by(lat, seen) AS lat,
                max_by(lng, seen) AS lng,
                max_by(postcode_outward, seen) AS postcode_outward,
+               max_by(postcode_inward, seen) AS postcode_inward,
                max_by(street_key, seen) AS street_key,
                max_by(property_type, seen) AS property_type
         FROM listings
@@ -433,7 +434,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             SELECT l.listing_id,
                    max_by(e.lmk_key, e.lodgement_date) AS lmk_key,
                    max_by(e.current_band, e.lodgement_date) AS current_band,
-                   max_by(e.address_raw, e.lodgement_date) AS epc_address
+                   max_by(e.address_raw, e.lodgement_date) AS epc_address,
+                   max_by(NULLIF(trim(coalesce(e.postcode_outward, '') || ' ' || coalesce(e.postcode_inward, '')), ''), e.lodgement_date) AS epc_postcode
             FROM listings l
             JOIN epc_records e ON e.street_key = l.street_key AND e.postcode_outward = l.postcode_outward
             GROUP BY l.listing_id
@@ -517,10 +519,16 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         else:
             epc_link = "https://find-energy-certificate.service.gov.uk/find-a-certificate/type-of-property"
 
+        epc_postcode = str(epc_meta.get("epc_postcode") or "").strip() or None
+        listing_in = str(c_info.get("postcode_inward") or "").strip()
+        listing_pc = f"{p_out} {listing_in}".strip() if (p_out and listing_in) else (p_out if p_out else None)
+        target_postcode = epc_postcode or listing_pc or (p_out if p_out else None)
+
         properties_list.append({
             "listing_id": lid,
             "address": str(row.get("address_raw") or lid),
             "postcode_outward": p_out,
+            "target_postcode": target_postcode,
             "street_key": str(c_info.get("street_key") or ""),
             "council": str(row.get("council") or "Unresolved") if pd.notna(row.get("council")) else "Unresolved",
             "register_snapshot_date": snap_str,
@@ -2178,8 +2186,9 @@ APP_JS = r"""
       );
     }
     if (kinds.has("mees_breach")) {
+      const pc = p.target_postcode || p.postcode_outward || "";
       steps.push(
-        `<li><strong>Request the Energy Performance Certificate (EPC):</strong> Landlords must provide a valid EPC free of charge. If the property is rated Band F or G without a registered exemption on the GOV.UK PRS Exemptions Register, it cannot legally be let.</li>`
+        `<li><strong>Request the Energy Performance Certificate (EPC):</strong> Landlords must provide a valid EPC free of charge. If the property is rated Band F or G without a registered exemption on the <a href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline;font-weight:600;">GOV.UK PRS Exemptions Register ↗</a>${pc ? ` (search using estimated check postcode: <strong>${pc}</strong>)` : ""}, it cannot legally be let.</li>`
       );
     }
     if (kinds.has("room_count_inflation") || kinds.has("undersized_room_indicator")) {
@@ -2331,12 +2340,14 @@ APP_JS = r"""
         cls: "tag-method"
       };
       const g = GLOSSARY_BY_KEY[k] || {};
+      const checkPostcode = p.target_postcode || p.postcode_outward || "";
       const epcBadge = (k === "mees_breach")
         ? `
           <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:8px;">
             <a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;">View Official GOV.UK Energy Performance Certificate ↗</a>
-            <a class="direct-link" href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;color:var(--text-1);">Search Official GOV.UK PRS Exemptions Register ↗</a>
+            <a class="direct-link" href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;color:var(--text-1);">Search Official GOV.UK PRS Exemptions Register ↗ ${checkPostcode ? `<span style="font-size:0.69rem;opacity:0.9;font-weight:600;">(Postcode: ${checkPostcode})</span>` : ""}</a>
           </div>
+          ${checkPostcode ? `<div style="font-size:0.68rem;color:var(--text-2);margin-top:4px;">Estimated check postcode: <strong>${checkPostcode}</strong> (enter this postcode on the register search page).</div>` : ""}
         `
         : (k === "room_count_inflation")
         ? `<div style="margin-top:6px;"><a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;">View Official GOV.UK Energy Performance Certificate ↗</a></div>`
@@ -2423,7 +2434,8 @@ APP_JS = r"""
         linked = `${e} &nbsp;<a href="${p.epc_url}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline;font-weight:600;">[Official GOV.UK Certificate ↗]</a>`;
       }
       if (/exemption|mees/i.test(e)) {
-        linked = `${linked} &nbsp;<a href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline;font-weight:600;">[Search PRS Exemptions Register ↗]</a>`;
+        const pcStr = p.target_postcode || p.postcode_outward ? ` (Postcode: ${p.target_postcode || p.postcode_outward})` : "";
+        linked = `${linked} &nbsp;<a href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline;font-weight:600;">[Search PRS Exemptions Register${pcStr} ↗]</a>`;
       }
       return `<li>${linked}</li>`;
     }).join("");
@@ -2485,7 +2497,7 @@ APP_JS = r"""
           <a class="btn openrent-btn btn-sm" href="${url}" target="_blank" rel="noopener">View Live Advert on OpenRent ↗</a>
           <button class="btn primary btn-sm" type="button" onclick="window.__openReportModal('${p.listing_id}')">Draft Council Report</button>
           <a class="btn btn-sm" href="${p.epc_url}" target="_blank" rel="noopener">Official GOV.UK EPC ↗</a>
-          ${(p.flag_kinds || []).includes("mees_breach") ? `<a class="btn btn-sm" href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener">GOV.UK Exemptions Search ↗</a>` : ""}
+          ${(p.flag_kinds || []).includes("mees_breach") ? `<a class="btn btn-sm" href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener">GOV.UK Exemptions Search ↗ ${p.target_postcode || p.postcode_outward ? `(${p.target_postcode || p.postcode_outward})` : ""}</a>` : ""}
           <a class="btn btn-sm" href="${p.streetview_url}" target="_blank" rel="noopener">Google Street View ↗</a>
           <button class="btn btn-sm" type="button" onclick="window.__showOnMap('${p.listing_id}')">Locate on Map</button>
           <button class="btn btn-sm" type="button" onclick="window.__copyShareLink('${p.listing_id}', this)">Share Link</button>

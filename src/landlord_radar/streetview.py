@@ -1573,8 +1573,9 @@ def verify_listing_via_streetview(
                 contrast_address=None,
                 contrast_similarity=None,
                 contrast_margin=None,
+                p_identity_before=p_identity_before,
                 p_identity_after=p_identity_before,
-                summary="Street View visual check unavailable: advert contains interior photos only (no exterior photo to match against Street View).",
+                evidence_summary="Street View visual check unavailable: advert contains interior photos only (no exterior photo to match against Street View).",
             )
 
         # 6. Stage 2 Local Vision Model: walk down the street to find contrasting house(s)
