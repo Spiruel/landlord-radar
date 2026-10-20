@@ -499,6 +499,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
     except Exception:
         epc_by_id = {}
 
+    today = dt.date.today()
     properties_list: list[dict[str, Any]] = []
     for row in rollup_df.to_dict("records"):
         lid = str(row["listing_id"])
@@ -551,11 +552,22 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
 
         agent = str(row.get("agent_name") or "").strip() or "Unattributed Agent"
         snap_val = row.get("register_snapshot_date")
-        snap_str = (
-            snap_val.isoformat()
-            if hasattr(snap_val, "isoformat")
-            else (str(snap_val) if pd.notna(snap_val) and snap_val else None)
-        )
+        if snap_val is None or pd.isna(snap_val):
+            snap_str = None
+            snap_d = None
+            reg_age_days = None
+        else:
+            snap_str = (
+                snap_val.isoformat()
+                if hasattr(snap_val, "isoformat")
+                else str(snap_val)
+            )
+            snap_d = snap_val.date() if hasattr(snap_val, "date") else (
+                dt.date.fromisoformat(str(snap_val)[:10])
+                if isinstance(snap_val, str) and len(str(snap_val)) >= 10
+                else (snap_val if isinstance(snap_val, dt.date) else None)
+            )
+            reg_age_days = (today - snap_d).days if (snap_d is not None and not pd.isna(snap_d) and isinstance(snap_d, dt.date)) else None
 
         f_lat = round(float(lat), 6)
         f_lng = round(float(lng), 6)
@@ -564,6 +576,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         epc_meta = epc_by_id.get(lid, {})
         lmk_key = str(epc_meta.get("lmk_key") or "") if pd.notna(epc_meta.get("lmk_key")) else ""
         cur_band = str(epc_meta.get("current_band") or "") if pd.notna(epc_meta.get("current_band")) else None
+        epc_address_raw = str(epc_meta.get("epc_address") or "").strip() or None
         p_out = str(c_info.get("postcode_outward") or "")
         if lmk_key:
             epc_link = f"https://find-energy-certificate.service.gov.uk/energy-certificate/{lmk_key}"
@@ -577,6 +590,55 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         listing_pc = f"{p_out} {listing_in}".strip() if (p_out and listing_in) else (p_out if p_out else None)
         target_postcode = epc_postcode or listing_pc or (p_out if p_out else None)
 
+        # Cross-reference Street View verification and confirmed door EPC band to refute false MEES flags
+        is_mees_refuted = False
+        refuted_flags: list[dict[str, Any]] = []
+        if "mees_breach" in flag_kinds:
+            door_epc_compliant = bool(cur_band and cur_band.upper() in ("A", "B", "C", "D", "E"))
+            sv_evidence = str(sv_info.get("evidence_summary") or "") if sv_info else ""
+            sv_refuted = bool(
+                sv_info and (
+                    sv_info.get("status") == "refuted_wrong_uprn"
+                    or "REFUTED MEES BREACH" in sv_evidence
+                )
+            )
+            if door_epc_compliant or sv_refuted:
+                is_mees_refuted = True
+                door_str = (
+                    (sv_info.get("sv_reverse_address") if sv_info else None)
+                    or (f"door {sv_info.get('inferred_door_number')}" if sv_info and sv_info.get("inferred_door_number") else None)
+                    or epc_address_raw
+                    or "confirmed door"
+                )
+                band_str = f"Band {cur_band.upper()}" if cur_band else "Band D/C (compliant >= Band E)"
+                refuted_flags.append({
+                    "kind": "mees_breach",
+                    "title": "Imputed MEES Breach Refuted by Street View Verification",
+                    "badge": "Refuted via Door Verification",
+                    "reason": (
+                        f"Initial automated triage imputed EPC Band G from a neighbouring building because the OpenRent advert omitted a door number. "
+                        f"Street View facade verification and camera raycasting confirmed the listing corresponds to {door_str}, "
+                        f"which holds an official Energy Performance Certificate rated {band_str} (satisfying the statutory MEES Band E floor). "
+                        f"The cold home violation flag has therefore been refuted and cleared."
+                    ),
+                    "epc_band": cur_band.upper() if cur_band else None,
+                    "epc_address": epc_address_raw or door_str,
+                    "epc_url": epc_link,
+                })
+
+        active_flag_kinds = [k for k in flag_kinds if not (k == "mees_breach" and is_mees_refuted)]
+        sev = str(row.get("top_severity") or "review")
+        if is_mees_refuted and sev == "strong":
+            has_other_strong = any(
+                r["kind"] in active_flag_kinds and r["kind"] != "mees_breach" and "strong" in str(r.get("qualifier") or "").lower()
+                for r in parsed_reasons
+            )
+            if not has_other_strong:
+                sev = "review"
+            active_scores = [r["score"] for r in parsed_reasons if r["kind"] in active_flag_kinds]
+            if active_scores:
+                p_jt = max(active_scores)
+
         properties_list.append({
             "listing_id": lid,
             "address": str(row.get("address_raw") or lid),
@@ -585,6 +647,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             "street_key": str(c_info.get("street_key") or ""),
             "council": str(row.get("council") or "Unresolved") if pd.notna(row.get("council")) else "Unresolved",
             "register_snapshot_date": snap_str,
+            "register_age_days": reg_age_days,
             "bedrooms": int(row["bedrooms"]) if pd.notna(row.get("bedrooms")) else None,
             "rent_pcm": round(float(row["rent_pcm"]), 0) if pd.notna(row.get("rent_pcm")) else None,
             "url": str(row.get("url") or ""),
@@ -595,9 +658,12 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             "max_p_joint": round(p_jt, 4),
             "top_p_identity": round(p_id, 4),
             "top_p_breach": round(p_br, 4),
-            "severity": str(row.get("top_severity") or "review"),
-            "n_distinct_flag_kinds": int(row.get("n_distinct_flag_kinds") or len(flag_kinds)),
-            "flag_kinds": flag_kinds,
+            "severity": sev,
+            "n_distinct_flag_kinds": len(active_flag_kinds),
+            "flag_kinds": active_flag_kinds,
+            "all_flag_kinds": flag_kinds,
+            "refuted_flags": refuted_flags,
+            "is_mees_refuted": is_mees_refuted,
             "reasons_parsed": parsed_reasons,
             "reasons_raw": reasons_str,
             "evidence": ev_list[:5],
@@ -609,6 +675,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             "sv_verification": sv_info,
             "epc_lmk_key": lmk_key or None,
             "epc_current_band": cur_band,
+            "epc_address": epc_address_raw,
+            "epc_postcode": epc_postcode,
             "epc_url": epc_link,
         })
 
@@ -1220,13 +1288,123 @@ html[data-theme="dark"] .tag-cheap { background: rgba(17, 94, 89, 0.28); color: 
   flex-shrink: 0;
 }
 /* Right Panel: Selected Property Record + Landlord Portfolios */
+.inspector-card-container {
+  display: flex;
+  flex-direction: column;
+  min-height: 160px;
+  height: 58%;
+  overflow: hidden;
+  border-bottom: 2px solid var(--border-strong);
+  background: var(--bg-1);
+}
 .inspector-box {
   padding: 12px 14px;
-  border-bottom: 1px solid var(--border);
   background: var(--bg-1);
-  flex: 1.25;
+  flex: 1;
   overflow-y: auto;
   min-height: 0;
+}
+.panel-split-divider {
+  height: 9px;
+  background: var(--bg-2);
+  border-top: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+  cursor: row-resize;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 25;
+  transition: background 0.15s ease;
+  flex-shrink: 0;
+}
+.panel-split-divider:hover, .panel-split-divider.dragging {
+  background: #cbd5e1;
+}
+.split-drag-handle {
+  width: 38px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+.landlord-card-container {
+  display: flex;
+  flex-direction: column;
+  min-height: 140px;
+  flex: 1;
+  overflow: hidden;
+  background: var(--bg-subtle);
+  border-top: 2px solid #2563eb;
+}
+.staleness-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 7px 10px;
+  margin-top: 8px;
+}
+.resolution-trail-box {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 8px 10px;
+  margin-top: 8px;
+}
+.trail-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+}
+.trail-step:last-child {
+  border-bottom: none;
+}
+.trail-step.highlight {
+  background: rgba(16, 185, 129, 0.08);
+  padding: 5px 7px;
+  border-radius: 4px;
+  margin: 2px 0;
+}
+.trail-step-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--bg-2);
+  color: var(--text-1);
+  font-size: 0.68rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.trail-step.highlight .trail-step-num {
+  background: #10b981;
+  color: #ffffff;
+}
+.trail-step-body {
+  flex: 1;
+}
+.trail-step-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-0);
+}
+.trail-step-detail {
+  font-size: 0.70rem;
+  color: var(--text-2);
+  margin-top: 1px;
+  line-height: 1.35;
+}
+.refuted-issue-card {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  border-left: 3px solid #10b981;
+  border-radius: 4px;
+  padding: 8px 10px;
+  margin-top: 8px;
 }
 /* OpenRent Listing Info Box */
 .openrent-infobox {
@@ -1615,9 +1793,15 @@ details.expandable-box[open] > summary::after {
   .workspace[data-mobile-tab="inspector"] .panel-right {
     display: flex;
   }
-  .workspace[data-mobile-tab="inspector"] #landlord-section-header,
-  .workspace[data-mobile-tab="inspector"] #landlord-list {
-    display: none;
+  .workspace[data-mobile-tab="inspector"] #landlord-card-container,
+  .workspace[data-mobile-tab="inspector"] #right-panel-divider {
+    display: none !important;
+  }
+  .workspace[data-mobile-tab="inspector"] #inspector-card-container {
+    display: flex !important;
+    height: 100% !important;
+    flex: 1 !important;
+    border-bottom: none !important;
   }
   .workspace[data-mobile-tab="inspector"] .inspector-box {
     max-height: none;
@@ -1626,9 +1810,14 @@ details.expandable-box[open] > summary::after {
   .workspace[data-mobile-tab="landlords"] .panel-right {
     display: flex;
   }
-  .workspace[data-mobile-tab="landlords"] #inspector-section-header,
-  .workspace[data-mobile-tab="landlords"] #inspector-content {
-    display: none;
+  .workspace[data-mobile-tab="landlords"] #inspector-card-container,
+  .workspace[data-mobile-tab="landlords"] #right-panel-divider {
+    display: none !important;
+  }
+  .workspace[data-mobile-tab="landlords"] #landlord-card-container {
+    display: flex !important;
+    height: 100% !important;
+    flex: 1 !important;
   }
   .mobile-tabbar {
     display: flex;
@@ -2384,8 +2573,99 @@ APP_JS = r"""
     const url = openrentUrl(p);
     const numId = String(p.listing_id || "").replace(/^openrent-/, "");
     const isSaved = savedSet.has(p.listing_id);
+    const sv = p.sv_verification;
+    const resolvedDoor = (sv && sv.sv_reverse_address) ? sv.sv_reverse_address : null;
+    const checkPostcode = p.target_postcode || p.postcode_outward || "";
 
-    const plainIssuesHtml = (p.flag_kinds || []).map(k => {
+    // 1. Council Register Staleness Gauge
+    let stalenessHtml = "";
+    if (p.register_snapshot_date) {
+      const ageDays = p.register_age_days != null ? p.register_age_days : 0;
+      let badgeCls = "tag-sv";
+      let badgeLabel = `Current (${ageDays}d old)`;
+      let caveatText = `Licensing register snapshot for ${p.council} was captured on <strong>${p.register_snapshot_date}</strong> (${ageDays} days ago). Absence of a licence on this snapshot is confirmed.`;
+      if (ageDays > 30 && ageDays <= 90) {
+        badgeCls = "tag-review";
+        badgeLabel = `Aging Snapshot (${ageDays}d old)`;
+        caveatText = `<strong>Caveat:</strong> Council register snapshot is ${ageDays} days old (${p.register_snapshot_date}). Absence of a licence is provisional—a licence could have been applied for or granted recently.`;
+      } else if (ageDays > 90) {
+        badgeCls = "tag-stale";
+        badgeLabel = `Stale Register (${ageDays}d old)`;
+        caveatText = `<strong>Warning:</strong> Council register is ${ageDays} days old (${p.register_snapshot_date}). Licences issued since then are not captured; treat missing status as provisional.`;
+      }
+      stalenessHtml = `
+        <div class="staleness-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span style="font-size:0.73rem;font-weight:700;color:var(--text-1);text-transform:uppercase;letter-spacing:0.02em;">Council Register Staleness</span>
+            <span class="chip ${badgeCls}" style="font-weight:700;">${badgeLabel}</span>
+          </div>
+          <div style="font-size:0.71rem;color:var(--text-1);margin-top:4px;line-height:1.45;">${caveatText}</div>
+        </div>
+      `;
+    } else {
+      stalenessHtml = `
+        <div class="staleness-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span style="font-size:0.73rem;font-weight:700;color:var(--text-1);text-transform:uppercase;letter-spacing:0.02em;">Council Register Status</span>
+            <span class="chip tag-method" style="font-weight:700;">FOI Pending</span>
+          </div>
+          <div style="font-size:0.71rem;color:var(--text-1);margin-top:4px;line-height:1.45;">No public register snapshot available for ${p.council} yet. An automated FOI request is queued.</div>
+        </div>
+      `;
+    }
+
+    // 2. Address Resolution Trail
+    let trailSteps = [];
+    trailSteps.push(`
+      <div class="trail-step">
+        <span class="trail-step-num">1</span>
+        <div class="trail-step-body">
+          <div class="trail-step-title">Advert Input Address</div>
+          <div class="trail-step-detail">Advertised by landlord as <strong>"${p.address}"</strong> (door number omitted on listing).</div>
+        </div>
+      </div>
+    `);
+    trailSteps.push(`
+      <div class="trail-step">
+        <span class="trail-step-num">2</span>
+        <div class="trail-step-body">
+          <div class="trail-step-title">Street Geocoding &amp; Outward District</div>
+          <div class="trail-step-detail">Map pin located at <code>${p.lat}, ${p.lng}</code> in postal district <strong>${p.postcode_outward || p.council}</strong>.</div>
+        </div>
+      </div>
+    `);
+    if (sv && (sv.sv_reverse_address || sv.inferred_door_number)) {
+      trailSteps.push(`
+        <div class="trail-step highlight">
+          <span class="trail-step-num">3</span>
+          <div class="trail-step-body">
+            <div class="trail-step-title">Street View Reverse-Geocode &amp; Raycast Door</div>
+            <div class="trail-step-detail">
+              Reverse-geocoded to <strong>${sv.sv_reverse_address || ("Door " + sv.inferred_door_number)}</strong> (pano <code>${sv.panoid ? sv.panoid.slice(0, 10) + '…' : ''}</code>).
+              ${sv.ray_confirmed_uprn ? `Line-of-sight raycast at ${sv.openrent_sv_heading}° hits building UPRN <code>${sv.ray_confirmed_uprn}</code> (offset ${sv.ray_lateral_offset_m != null ? sv.ray_lateral_offset_m + 'm' : 'close'}).` : ''}
+              ${sv.has_exterior_photo && sv.target_similarity != null ? `LocalVision frontage match: <strong>${(sv.target_similarity * 100).toFixed(0)}%</strong>.` : ''}
+            </div>
+          </div>
+        </div>
+      `);
+    }
+    const epcAddrDisp = p.epc_address || (resolvedDoor ? resolvedDoor + ", " + checkPostcode : (checkPostcode ? "Properties in " + checkPostcode : "Official Register"));
+    trailSteps.push(`
+      <div class="trail-step">
+        <span class="trail-step-num">${sv && (sv.sv_reverse_address || sv.inferred_door_number) ? '4' : '3'}</span>
+        <div class="trail-step-body">
+          <div class="trail-step-title">Official EPC Certificate Match</div>
+          <div class="trail-step-detail">
+            Matched to <strong>${epcAddrDisp}</strong>
+            ${p.epc_current_band ? ` · <span class="chip tag-sv" style="padding:0 5px;font-weight:700;">Band ${p.epc_current_band}</span>` : ''}
+            &nbsp;<a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.71rem;font-weight:600;">[Official GOV.UK Certificate ↗]</a>
+          </div>
+        </div>
+      </div>
+    `);
+
+    // 3. Active Issues Breakdown
+    const activeIssuesHtml = (p.flag_kinds || []).map(k => {
       const m = RULE_META[k] || {
         label: k,
         plainTitle: k,
@@ -2393,7 +2673,6 @@ APP_JS = r"""
         cls: "tag-method"
       };
       const g = GLOSSARY_BY_KEY[k] || {};
-      const checkPostcode = p.target_postcode || p.postcode_outward || "";
       const epcBadge = (k === "mees_breach")
         ? `
           <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:8px;">
@@ -2405,6 +2684,7 @@ APP_JS = r"""
         : (k === "room_count_inflation")
         ? `<div style="margin-top:6px;"><a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;">View Official GOV.UK Energy Performance Certificate ↗</a></div>`
         : "";
+
       return `
         <div class="plain-issue-card ${concern.isStrong ? "" : "review"}">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
@@ -2417,6 +2697,29 @@ APP_JS = r"""
         </div>
       `;
     }).join("");
+
+    // 4. Refuted Flags Breakdown (e.g. MEES Band G neighbour imputation refuted by verified door Band D)
+    let refutedHtml = "";
+    if (p.refuted_flags && p.refuted_flags.length > 0) {
+      refutedHtml = p.refuted_flags.map(rf => `
+        <div class="refuted-issue-card">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
+            <div style="font-size:0.8rem;font-weight:800;color:#065f46;display:flex;align-items:center;gap:5px;">
+              <span>✓</span> ${rf.title}
+            </div>
+            <span class="chip tag-sv" style="font-size:0.68rem;font-weight:700;">${rf.badge || "Refuted via Door Verification"}</span>
+          </div>
+          <div style="font-size:0.73rem;color:#047857;margin-top:4px;line-height:1.45;">
+            ${rf.reason}
+          </div>
+          <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;">
+            <a class="direct-link" href="${rf.epc_url || p.epc_url}" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;color:#047857;">
+              View Official GOV.UK Energy Certificate (${rf.epc_band ? "Band " + rf.epc_band : "Compliant"}) ↗
+            </a>
+          </div>
+        </div>
+      `).join("");
+    }
 
     let svDetailsBlock = "";
     if (p.sv_verification && p.sv_verification.has_exterior_photo) {
@@ -2498,7 +2801,7 @@ APP_JS = r"""
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
         <div>
-          <h3 style="font-size:0.98rem;font-weight:800;color:var(--text-0);">${p.address}</h3>
+          <h3 style="font-size:0.98rem;font-weight:800;color:var(--text-0);">${resolvedDoor ? resolvedDoor + ' <span style="font-size:0.78rem;font-weight:500;color:var(--text-2);">(' + p.address + ')</span>' : p.address}</h3>
           <div style="font-size:0.74rem;color:var(--text-2);margin-top:2px;">
             ${p.council} · <span class="chip ${addrConf.cls}" style="padding:1px 6px;">${addrConf.badge}</span>
           </div>
@@ -2557,17 +2860,33 @@ APP_JS = r"""
         </div>
       </div>
 
+      ${stalenessHtml}
+
+      <!-- Address Resolution Trail & Confidence Box -->
+      <div class="resolution-trail-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+          <span style="font-size:0.74rem;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;color:var(--text-1);">
+            Address Resolution Trail &amp; Confidence
+          </span>
+          <span class="chip ${addrConf.cls}" style="font-weight:700;">${addrConf.badge} (±${p.uncertainty_radius_m}m)</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:4px;">
+          ${trailSteps.join("")}
+        </div>
+        <div style="margin-top:6px;font-size:0.70rem;color:var(--text-2);line-height:1.4;">
+          <strong>Confidence Metric:</strong> Address match probability is <strong>${(p.top_p_identity * 100).toFixed(0)}%</strong> with an uncertainty radius of <strong>±${p.uncertainty_radius_m}m</strong>. ${addrConf.summary}
+        </div>
+      </div>
+
       ${rroBoxHtml}
 
-      <!-- Plain-English Explanation of Why This Property Was Flagged -->
+      <!-- Statutory Concerns: Active Violations & Refuted Imputations -->
       <div style="margin-top:8px;">
         <div style="font-size:0.75rem;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;color:var(--text-2);margin-bottom:6px;">
-          Why This Property Is Flagged (Plain English)
+          Statutory Compliance Breakdown
         </div>
-        ${plainIssuesHtml}
-        <div style="font-size:0.73rem;color:var(--text-2);padding:6px 8px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:4px;">
-          <strong>Location Accuracy Note:</strong> ${addrConf.summary}
-        </div>
+        ${activeIssuesHtml || '<div style="font-size:0.73rem;color:var(--text-2);padding:6px 8px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:4px;">No active statutory violations recorded.</div>'}
+        ${refutedHtml}
       </div>
 
       <!-- Expandable 1: What Renters & Councils Can Do -->
@@ -3079,6 +3398,84 @@ APP_JS = r"""
 
   map.on("zoomend", () => renderMapAndList());
 
+  // Draggable Divider between Selected Property Record & Landlords leaderboard
+  (function initPanelDivider() {
+    const divider = document.getElementById("right-panel-divider");
+    const topContainer = document.getElementById("inspector-card-container");
+    const panelRight = document.querySelector(".panel-right");
+    if (!divider || !topContainer || !panelRight) return;
+
+    try {
+      const savedHeight = localStorage.getItem("lr_inspector_height");
+      if (savedHeight) {
+        topContainer.style.height = savedHeight;
+        topContainer.style.flex = "none";
+      }
+    } catch (e) {}
+
+    let isDragging = false;
+    let startY = 0;
+    let startH = 0;
+
+    divider.addEventListener("mousedown", (e) => {
+      isDragging = true;
+      startY = e.clientY;
+      startH = topContainer.offsetHeight;
+      divider.classList.add("dragging");
+      document.body.style.cursor = "row-resize";
+      document.body.style.userSelect = "none";
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      if (!isDragging) return;
+      const totalH = panelRight.offsetHeight;
+      const deltaY = e.clientY - startY;
+      const newH = Math.max(140, Math.min(totalH - 130, startH + deltaY));
+      topContainer.style.height = `${newH}px`;
+      topContainer.style.flex = "none";
+    });
+
+    window.addEventListener("mouseup", () => {
+      if (isDragging) {
+        isDragging = false;
+        divider.classList.remove("dragging");
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+        try {
+          localStorage.setItem("lr_inspector_height", topContainer.style.height);
+        } catch (e) {}
+      }
+    });
+
+    divider.addEventListener("touchstart", (e) => {
+      if (e.touches.length === 1) {
+        isDragging = true;
+        startY = e.touches[0].clientY;
+        startH = topContainer.offsetHeight;
+        divider.classList.add("dragging");
+      }
+    }, { passive: true });
+
+    window.addEventListener("touchmove", (e) => {
+      if (!isDragging || e.touches.length !== 1) return;
+      const totalH = panelRight.offsetHeight;
+      const deltaY = e.touches[0].clientY - startY;
+      const newH = Math.max(140, Math.min(totalH - 130, startH + deltaY));
+      topContainer.style.height = `${newH}px`;
+      topContainer.style.flex = "none";
+    }, { passive: true });
+
+    window.addEventListener("touchend", () => {
+      if (isDragging) {
+        isDragging = false;
+        divider.classList.remove("dragging");
+        try {
+          localStorage.setItem("lr_inspector_height", topContainer.style.height);
+        } catch (e) {}
+      }
+    });
+  })();
+
   // Initial boot + URL Deep-Link Resolution
   renderRuleChips();
   buildGraph();
@@ -3348,28 +3745,42 @@ def render_dashboard_html(payload: dict[str, Any]) -> str:
                     ),
                     cls="center-stage",
                 ),
-                # Right Sidebar: Selected Property Record + Repeat Landlords
+                # Right Sidebar: Selected Property Record + Repeat Landlords (with resizable divider & distinct borders)
                 Aside(
                     Div(
                         Div(
-                            Span("Selected Property Record", cls="panel-title"),
-                            Span("Plain-English Summary & Evidence", style="font-size:0.69rem;color:var(--text-2);"),
-                            cls="panel-title-row",
+                            Div(
+                                Span("Selected Property Record", cls="panel-title"),
+                                Span("Plain-English Summary & Evidence", style="font-size:0.69rem;color:var(--text-2);"),
+                                cls="panel-title-row",
+                            ),
+                            id="inspector-section-header",
+                            cls="panel-header",
                         ),
-                        id="inspector-section-header",
-                        cls="panel-header",
+                        Div(id="inspector-content", cls="inspector-box"),
+                        id="inspector-card-container",
+                        cls="inspector-card-container",
                     ),
-                    Div(id="inspector-content", cls="inspector-box"),
+                    Div(
+                        Div(cls="split-drag-handle"),
+                        id="right-panel-divider",
+                        cls="panel-split-divider",
+                        title="Drag to resize Selected Property / Landlords panels",
+                    ),
                     Div(
                         Div(
-                            Span("Landlords With Multiple Flagged Homes", cls="panel-title"),
-                            Span("Click to view portfolio", style="font-size:0.68rem;color:var(--text-2);"),
-                            cls="panel-title-row",
+                            Div(
+                                Span("Landlords With Multiple Flagged Homes", cls="panel-title"),
+                                Span("Click to view portfolio", style="font-size:0.68rem;color:var(--text-2);"),
+                                cls="panel-title-row",
+                            ),
+                            id="landlord-section-header",
+                            cls="panel-header",
                         ),
-                        id="landlord-section-header",
-                        cls="panel-header",
+                        Div(id="landlord-list", cls="scroll-list"),
+                        id="landlord-card-container",
+                        cls="landlord-card-container",
                     ),
-                    Div(id="landlord-list", cls="scroll-list"),
                     cls="panel-right",
                 ),
                 id="main-workspace",

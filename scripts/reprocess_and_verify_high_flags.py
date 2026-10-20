@@ -42,15 +42,13 @@ def gather_target_listings(conn: duckdb.DuckDBPyConnection, *, max_total: int = 
     2. All strong-severity flagged properties that need Street View confirmation.
     3. Top review-severity properties with high p_joint that need Street View confirmation.
     """
-    # 1. Existing rows needing sightline reprocessing
-    today_prefix = dt.date.today().isoformat()
+    # 1. Existing rows in streetview_verifications to reprocess with perpendicular headings
     existing_df = conn.execute(
         "SELECT listing_id, verified_at FROM streetview_verifications"
     ).fetchdf()
     reprocess_lids = [
         str(r["listing_id"])
         for r in existing_df.to_dict("records")
-        if not str(r.get("verified_at") or "").startswith(today_prefix)
     ]
 
     # 2. Strong and high review properties from the latest pipeline run
@@ -173,6 +171,7 @@ def main() -> int:
                         cache_root=cache_root,
                         vision_model=vision_model,
                         client=client,
+                        force_refresh=True,
                     )
                     upsert_streetview_verifications(conn, [res.to_store_row()])
                     results.append(res)

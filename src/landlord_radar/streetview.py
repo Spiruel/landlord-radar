@@ -638,11 +638,12 @@ def fetch_streetview_perspective(
     height: int = 768,
     save_path: Path | None = None,
     client: requests.Session | None = None,
+    force_refresh: bool = False,
 ) -> Image.Image | None:
     """Fetch a perspective-projected JPEG of `panoid` at `(heading_deg, pitch_deg)`
     and verify it is a valid non-blank image.
     """
-    if save_path is not None and save_path.exists() and save_path.stat().st_size > 1024:
+    if not force_refresh and save_path is not None and save_path.exists() and save_path.stat().st_size > 1024:
         try:
             cached_img = Image.open(save_path).convert("RGB")
             valid, _ = is_valid_non_blank_image(cached_img)
@@ -815,6 +816,8 @@ def select_facade_heading(
     pin_lat: float,
     pin_lng: float,
     profile_sv_heading: float | None = None,
+    profile_sv_lat: float | None = None,
+    profile_sv_lng: float | None = None,
 ) -> tuple[float, RaycastUprnCandidate | None, list[RaycastUprnCandidate]]:
     """Determine the optimal camera heading facing the target house.
 
@@ -822,6 +825,9 @@ def select_facade_heading(
     computes the road perpendiculars looking away from the road (Side A and Side B)
     and checks both sides of the street to find which side faces the target house.
     """
+    cam_lat = profile_sv_lat if profile_sv_lat is not None else pano_graph.lat
+    cam_lng = profile_sv_lng if profile_sv_lng is not None else pano_graph.lng
+
     side_a, side_b = find_road_perpendicular_headings(pano_graph)
 
     candidates = [side_a, side_b]
@@ -831,8 +837,8 @@ def select_facade_heading(
     def _evaluate(h: float) -> tuple[float, RaycastUprnCandidate | None, list[RaycastUprnCandidate]]:
         cands = raycast_uprn_candidates(
             conn,
-            sv_lat=pano_graph.lat,
-            sv_lng=pano_graph.lng,
+            sv_lat=cam_lat,
+            sv_lng=cam_lng,
             sv_heading_deg=h,
             pin_lat=pin_lat,
             pin_lng=pin_lng,
@@ -842,20 +848,20 @@ def select_facade_heading(
         top = cands[0]
         in_cone = (1.5 <= top.forward_dist_m <= 40.0 and top.angle_diff_deg <= 48.0)
         cone_penalty = 0.0 if in_cone else 1000.0
-        pin_penalty = top.dist_from_pin_m * 1.5
-        lat_penalty = top.lateral_offset_m * 1.2
+        pin_penalty = top.dist_from_pin_m * 2.0
+        lat_penalty = top.lateral_offset_m * 1.5
         setback_penalty = max(0.0, top.forward_dist_m - 12.0) * 0.3
-        door_bonus = 0.0
+        pref_bonus = 0.0
+        if profile_sv_heading is not None and abs((h - profile_sv_heading + 180.0) % 360.0 - 180.0) <= 15.0:
+            pref_bonus -= 15.0
         if pano_graph.inferred_door_number is not None and top.epc_primary_number is not None:
             if top.epc_primary_number == pano_graph.inferred_door_number:
-                door_bonus -= 100.0
+                pref_bonus -= 5.0
             elif (top.epc_primary_number % 2) == (pano_graph.inferred_door_number % 2):
-                door_bonus -= 30.0
-            else:
-                door_bonus += 40.0
+                pref_bonus -= 3.0
         elif top.has_epc:
-            door_bonus -= 10.0
-        score = cone_penalty + pin_penalty + lat_penalty + setback_penalty + door_bonus
+            pref_bonus -= 2.0
+        score = cone_penalty + pin_penalty + lat_penalty + setback_penalty + pref_bonus
         return score, top, cands
 
     scored = []
@@ -1428,6 +1434,7 @@ def verify_listing_via_streetview(
     vision_model: LocalFrontageVisionModel | None = None,
     max_gallery_photos: int = 8,
     client: requests.Session | None = None,
+    force_refresh: bool = False,
 ) -> StreetViewVerificationResult:
     """Execute the full on-demand Street View + OpenRent frontage verification
     for a single `listing_id`.
@@ -1444,6 +1451,7 @@ def verify_listing_via_streetview(
                max_by(lat, seen) AS lat,
                max_by(lng, seen) AS lng,
                max_by(address_raw, seen) AS address_raw,
+               max_by(street_key, seen) AS street_key,
                max_by(postcode_outward, seen) AS postcode_outward,
                max_by(bedrooms, seen) AS bedrooms
         FROM listings
@@ -1456,6 +1464,7 @@ def verify_listing_via_streetview(
     stored_url = str(row_df.iloc[0]["url"]) if not row_df.empty and pd.notna(row_df.iloc[0]["url"]) else None
     stored_lat = float(row_df.iloc[0]["lat"]) if not row_df.empty and pd.notna(row_df.iloc[0]["lat"]) else None
     stored_lng = float(row_df.iloc[0]["lng"]) if not row_df.empty and pd.notna(row_df.iloc[0]["lng"]) else None
+    stored_street = str(row_df.iloc[0]["street_key"]) if not row_df.empty and pd.notna(row_df.iloc[0]["street_key"]) else ""
     stored_outward = str(row_df.iloc[0]["postcode_outward"]) if not row_df.empty and pd.notna(row_df.iloc[0]["postcode_outward"]) else ""
     stored_bedrooms = int(row_df.iloc[0]["bedrooms"]) if not row_df.empty and pd.notna(row_df.iloc[0]["bedrooms"]) else None
 
@@ -1556,6 +1565,8 @@ def verify_listing_via_streetview(
             pin_lat=pin_lat,
             pin_lng=pin_lng,
             profile_sv_heading=profile.sv_heading,
+            profile_sv_lat=profile.sv_lat,
+            profile_sv_lng=profile.sv_lng,
         )
         pitch = profile.sv_pitch if profile.sv_pitch is not None else 0.0
 
@@ -1583,6 +1594,7 @@ def verify_listing_via_streetview(
             pitch_deg=pitch,
             save_path=target_sv_path,
             client=http,
+            force_refresh=force_refresh,
         )
 
         # 5. Stage 1 Local Vision Model: scan OpenRent gallery photos for exterior frontage
@@ -1615,92 +1627,79 @@ def verify_listing_via_streetview(
 
         has_exterior = bool(best_ext_score is not None and best_ext_score.is_exterior and best_ext_img is not None)
 
-        if not has_exterior or best_ext_img is None:
-            # Cannot perform a Street View visual check without an exterior frontage photo on the advert
-            return StreetViewVerificationResult(
-                listing_id=listing_id,
-                status="no_exterior_photo",
-                openrent_sv_lat=round(pano_graph.lat, 6),
-                openrent_sv_lng=round(pano_graph.lng, 6),
-                openrent_sv_heading=round(heading, 2),
-                openrent_sv_pitch=round(pitch, 2),
-                panoid=pano_graph.panoid,
-                sv_reverse_address=pano_graph.reverse_address,
-                inferred_door_number=pano_graph.inferred_door_number,
-                ray_confirmed_uprn=top_ray.uprn if top_ray else None,
-                ray_lateral_offset_m=top_ray.lateral_offset_m if top_ray else None,
-                ray_forward_dist_m=top_ray.forward_dist_m if top_ray else None,
-                has_exterior_photo=False,
-                exterior_photo_url=None,
-                exterior_confidence=best_ext_score.confidence if best_ext_score else None,
-                target_similarity=None,
-                contrast_panoid=None,
-                contrast_address=None,
-                contrast_similarity=None,
-                contrast_margin=None,
-                p_identity_before=p_identity_before,
-                p_identity_after=p_identity_before,
-                evidence_summary="Street View visual check unavailable: advert contains interior photos only (no exterior photo to match against Street View).",
-            )
-
         # 6. Stage 2 Local Vision Model: walk down the street to find contrasting house(s)
         target_sim: float | None = None
         contrast_evals: list[ContrastHouseEvaluation] = []
-        if target_sv_img is not None:
-            if has_exterior and best_ext_img is not None:
-                target_sim = model.compare_frontages(best_ext_img, target_sv_img).total_similarity
+        contrast_panoid: str | None = None
+        contrast_address: str | None = None
+        contrast_sim: float | None = None
+        contrast_margin: float | None = None
+
+        if has_exterior and best_ext_img is not None and target_sv_img is not None:
+            target_sim = model.compare_frontages(best_ext_img, target_sv_img).total_similarity
             contrast_evals = find_contrasting_street_houses(
                 pano_graph,
                 target_heading_deg=heading,
                 target_pitch_deg=pitch,
                 target_sv_image=target_sv_img,
-                openrent_exterior_image=best_ext_img if has_exterior else None,
+                openrent_exterior_image=best_ext_img,
                 vision_model=model,
                 cache_dir=listing_cache,
                 client=http,
                 max_candidates=2,
             )
-
-        best_contrast = contrast_evals[0] if contrast_evals else None
-        contrast_panoid = best_contrast.panoid if best_contrast else None
-        contrast_address = best_contrast.reverse_address if best_contrast else None
-        contrast_sim: float | None = None
-        contrast_margin: float | None = None
-
-        if best_contrast is not None:
-            if best_contrast.image_path:
-                # Copy primary contrast image to canonical `contrast_sv.jpg` for static bundle export
-                try:
-                    c_src = Path(best_contrast.image_path)
-                    c_dst = listing_cache / "contrast_sv.jpg"
-                    if c_src.exists() and c_src != c_dst:
-                        c_dst.write_bytes(c_src.read_bytes())
-                except Exception:
-                    pass
-            if has_exterior and target_sim is not None and best_contrast.similarity_to_openrent is not None:
-                contrast_sim = best_contrast.similarity_to_openrent
-                contrast_margin = round(target_sim - contrast_sim, 4)
-            else:
-                # Structural self-contrast between target house SV and down-street house SV
-                contrast_sim = best_contrast.similarity_to_target_sv
+            best_contrast = contrast_evals[0] if contrast_evals else None
+            if best_contrast is not None:
+                contrast_panoid = best_contrast.panoid
+                contrast_address = best_contrast.reverse_address
+                if best_contrast.image_path:
+                    try:
+                        c_src = Path(best_contrast.image_path)
+                        c_dst = listing_cache / "contrast_sv.jpg"
+                        if c_src.exists() and c_src != c_dst:
+                            c_dst.write_bytes(c_src.read_bytes())
+                    except Exception:
+                        pass
+                if best_contrast.similarity_to_openrent is not None:
+                    contrast_sim = best_contrast.similarity_to_openrent
+                    contrast_margin = round(target_sim - contrast_sim, 4)
 
         # 7. Fuse Geometric Ray + Reverse-Geocode Door Lookup + Local Vision Contrastive Signals
         p_after = p_identity_before
-        status = "ray_confirmed_no_exterior_photo"
+        status = "confirmed_match" if has_exterior else "no_exterior_photo"
         ev_parts: list[str] = []
 
-        if pano_graph.reverse_address:
+        # Determine the resolved door number and address from camera raycast or Street View
+        resolved_door: int | None = None
+        resolved_address: str | None = None
+        if top_ray is not None and top_ray.epc_primary_number is not None:
+            resolved_door = int(top_ray.epc_primary_number)
+            resolved_address = top_ray.epc_address
+        elif pano_graph.inferred_door_number is not None:
+            resolved_door = int(pano_graph.inferred_door_number)
+            resolved_address = pano_graph.reverse_address
+
+        target_display_address = (
+            resolved_address
+            or (f"{resolved_door} {stored_street.title()}" if (resolved_door and stored_street) else None)
+            or pano_graph.reverse_address
+            or "Target Building"
+        )
+        if resolved_door is not None and target_display_address:
+            ev_parts.append(f"Target building door: '{target_display_address}' (door {resolved_door})")
+        elif pano_graph.reverse_address:
             ev_parts.append(f"Street View reverse-geocode: '{pano_graph.reverse_address}' (pano {pano_graph.panoid[:10]}…)")
 
-        # Cross-check Street View reverse-geocoded door number directly against epc_records and licences
+        # Cross-check resolved door number directly against epc_records and licences
         sv_door_epc_bands: list[str] = []
         sv_door_has_fg_epc = False
         sv_door_has_licence = False
         sv_door_licence_holder: str | None = None
-        if pano_graph.reverse_address and stored_outward:
+        if resolved_door is not None and stored_outward:
             try:
-                norm_sv = normalise_address(f"{pano_graph.reverse_address}, {stored_outward}")
-                if norm_sv.primary_number and norm_sv.street_key:
+                norm_sv = normalise_address(f"{target_display_address}, {stored_outward}")
+                s_key = stored_street or norm_sv.street_key
+                if s_key:
                     epc_door_df = conn.execute(
                         """
                         SELECT address_raw, current_band, habitable_rooms, total_floor_area
@@ -1708,7 +1707,7 @@ def verify_listing_via_streetview(
                         WHERE postcode_outward = ? AND street_key = ? AND primary_number = ?
                         ORDER BY lodgement_date DESC NULLS LAST
                         """,
-                        [stored_outward, norm_sv.street_key, int(norm_sv.primary_number)],
+                        [stored_outward, s_key, resolved_door],
                     ).fetchdf()
                     if not epc_door_df.empty:
                         sv_door_epc_bands = [
@@ -1719,7 +1718,7 @@ def verify_listing_via_streetview(
                         sv_door_has_fg_epc = any(b in ("F", "G") for b in sv_door_epc_bands)
                         top_epc_row = epc_door_df.iloc[0]
                         ev_parts.append(
-                            f"Exact SV Door EPC Lookup ({norm_sv.primary_number} {norm_sv.street_key.title()}, {stored_outward}): "
+                            f"Exact SV Door EPC Lookup ({resolved_door} {s_key.title()}, {stored_outward}): "
                             f"Band {'/'.join(dict.fromkeys(sv_door_epc_bands))} "
                             f"(rooms={top_epc_row.get('habitable_rooms')}, area={top_epc_row.get('total_floor_area')}m²)"
                         )
@@ -1729,7 +1728,7 @@ def verify_listing_via_streetview(
                         FROM licences
                         WHERE postcode_outward = ? AND street_key = ? AND primary_number = ?
                         """,
-                        [stored_outward, norm_sv.street_key, int(norm_sv.primary_number)],
+                        [stored_outward, s_key, resolved_door],
                     ).fetchdf()
                     if not lic_door_df.empty:
                         sv_door_has_licence = True
@@ -1792,8 +1791,8 @@ def verify_listing_via_streetview(
             status = "confirmed_match"
             p_after = round(min(0.96, max(p_identity_before, 0.91)), 4)
             ev_parts.append(
-                f"CONFIRMED EXACT DOOR & MEES BREACH: Street View reverse-geocoded door "
-                f"'{pano_graph.reverse_address}' matches an EPC rated Band {'/'.join(dict.fromkeys(sv_door_epc_bands))}."
+                f"CONFIRMED EXACT DOOR & MEES BREACH: Target building door "
+                f"'{target_display_address}' matches an EPC rated Band {'/'.join(dict.fromkeys(sv_door_epc_bands))}."
             )
         elif has_exterior and target_sim is not None and (contrast_margin is None or contrast_margin >= 0.03) and target_sim >= 0.54:
             status = "confirmed_match"
@@ -1807,12 +1806,12 @@ def verify_listing_via_streetview(
             p_after = round(max(0.15, p_identity_before * 0.40), 4)
             if sv_door_has_licence:
                 ev_parts.append(
-                    f"REFUTED NEIGHBOUR IMPUTATION (COMPLIANT & LICENSED): Exact SV door '{pano_graph.reverse_address}' "
+                    f"REFUTED NEIGHBOUR IMPUTATION (COMPLIANT & LICENSED): Exact SV door '{target_display_address}' "
                     f"is EPC Band {'/'.join(dict.fromkeys(sv_door_epc_bands))} and holds a council HMO licence ({sv_door_licence_holder})."
                 )
             else:
                 ev_parts.append(
-                    f"REFUTED MEES BREACH: Exact SV door '{pano_graph.reverse_address}' "
+                    f"REFUTED MEES BREACH: Exact SV door '{target_display_address}' "
                     f"is EPC Band {'/'.join(dict.fromkeys(sv_door_epc_bands))} (compliant with MEES minimum Band E floor)."
                 )
         elif top_ray is not None and top_ray.has_epc and top_ray.epc_rating and top_ray.epc_rating.upper() not in ("F", "G") and "mees_breach" in flag_ev_str:
@@ -1857,8 +1856,8 @@ def verify_listing_via_streetview(
             openrent_sv_heading=round(heading, 2),
             openrent_sv_pitch=round(pitch, 2),
             panoid=pano_graph.panoid,
-            sv_reverse_address=pano_graph.reverse_address,
-            inferred_door_number=pano_graph.inferred_door_number,
+            sv_reverse_address=target_display_address,
+            inferred_door_number=resolved_door,
             ray_confirmed_uprn=top_ray.uprn if top_ray else None,
             ray_lateral_offset_m=top_ray.lateral_offset_m if top_ray else None,
             ray_forward_dist_m=top_ray.forward_dist_m if top_ray else None,

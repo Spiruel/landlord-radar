@@ -14,11 +14,13 @@ from landlord_radar.store import (
 )
 from landlord_radar.streetview import (
     LocalFrontageVisionModel,
+    StreetViewPanoGraph,
     needs_streetview_confirmation,
     parse_openrent_visual_profile_html,
     parse_single_image_search_response,
     raycast_uprn_candidates,
     select_down_street_candidates,
+    select_facade_heading,
 )
 from landlord_radar.uprn import wgs84_to_osgb36
 import numpy as np
@@ -481,6 +483,71 @@ def test_norwood_road_regression_perpendicular_heading_and_epc_refutation(tmp_pa
         assert top_ray.epc_primary_number == 69
         assert top_ray.epc_rating == "C"
         assert top_ray.dist_from_pin_m < 5.0
+    finally:
+        conn.close()
+
+
+def test_scotland_green_road_regression_terrace_door_93_resolution(tmp_path: Path) -> None:
+    """Regression test for Scotland Green Road EN3:
+    Ground truth address is 93 Scotland Green Road (EPC Band F).
+    1. Google Street View car stopped at 51.645358 (outside #97, reverse-geocode '97 Scotland Green Rd').
+    2. OpenRent listing has pin at 51.645287, -0.0389635, with Street View camera at 51.645267, -0.039142, heading 80.76 deg.
+    3. Raycasting from camera at 80.76 deg must hit 93 Scotland Green Road (UPRN 207123102, Band F) with lateral offset < 1.0m,
+       NOT falsely anchoring on the vehicle stop position #97.
+    """
+    pano = StreetViewPanoGraph(
+        panoid="GixNRM3GQBGEZSICYru0jQ",
+        lat=51.645358,
+        lng=-0.039128,
+        default_heading_deg=355.0,
+        reverse_address="97 Scotland Green Rd",
+        inferred_door_number=97,
+        reverse_locality="Enfield",
+    )
+
+    conn = connect(tmp_path / "test_scotland_green.duckdb")
+    try:
+        # Populate terrace houses: 91, 93, 95, 97
+        conn.execute(
+            """
+            INSERT INTO uprn_points (uprn, easting, northing, lat, lng, loaded_at) VALUES
+                ('207123103', 535781.0, 195869.0, 51.645235, -0.038958, CURRENT_TIMESTAMP),
+                ('207123102', 535778.0, 195873.0, 51.645272, -0.039000, CURRENT_TIMESTAMP),
+                ('207123101', 535780.0, 195877.0, 51.645307, -0.038969, CURRENT_TIMESTAMP),
+                ('207123100', 535781.0, 195881.0, 51.645343, -0.038953, CURRENT_TIMESTAMP)
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO epc_records (
+                lmk_key, uprn, address_raw, street_key, primary_number,
+                postcode_outward, postcode_inward, current_band, lodgement_date
+            ) VALUES
+                ('epc-91', '207123103', '91 Scotland Green Road', 'scotland green rd', 91, 'EN3', '4RB', 'E', '2023-01-01'),
+                ('epc-93', '207123102', '93 Scotland Green Road', 'scotland green rd', 93, 'EN3', '4RB', 'F', '2022-01-01'),
+                ('epc-95', '207123101', '95 Scotland Green Road', 'scotland green rd', 95, 'EN3', '4RB', 'G', '2021-01-01'),
+                ('epc-97', '207123100', '97 Scotland Green Road', 'scotland green rd', 97, 'EN3', '4RB', 'D', '2020-01-01')
+            """
+        )
+
+        pin_lat, pin_lng = 51.645287, -0.0389635
+        cam_lat, cam_lng, cam_heading = 51.645267, -0.039142, 80.75886
+
+        best_heading, top_ray, _ = select_facade_heading(
+            conn,
+            pano,
+            pin_lat=pin_lat,
+            pin_lng=pin_lng,
+            profile_sv_heading=cam_heading,
+            profile_sv_lat=cam_lat,
+            profile_sv_lng=cam_lng,
+        )
+
+        assert top_ray is not None
+        assert top_ray.uprn == "207123102", f"Expected hit on 93 Scotland Green Rd (207123102), got {top_ray.uprn}"
+        assert top_ray.epc_primary_number == 93, f"Expected door 93, got {top_ray.epc_primary_number}"
+        assert top_ray.epc_rating == "F", f"Expected Band F, got {top_ray.epc_rating}"
+        assert top_ray.lateral_offset_m < 1.0, f"Expected tight lateral offset < 1.0m, got {top_ray.lateral_offset_m}"
     finally:
         conn.close()
 

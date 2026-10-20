@@ -146,6 +146,12 @@ def test_fasthtml_app_routes_and_static_export(tmp_path):
     assert "cartodb" not in res_html.text.lower()
     assert "tile.openstreetmap.org" in res_html.text
 
+    # Divider & section borders
+    assert 'id="right-panel-divider"' in res_html.text
+    assert 'inspector-card-container' in res_html.text
+    assert 'landlord-card-container' in res_html.text
+    assert 'initPanelDivider' in res_html.text
+
     res_json = client.get("/api/data")
     assert res_json.status_code == 200
     data = res_json.json()
@@ -162,3 +168,115 @@ def test_fasthtml_app_routes_and_static_export(tmp_path):
     assert (out_dir / "data.json").exists()
     exported_data = json.loads((out_dir / "data.json").read_text())
     assert len(exported_data["properties"]) == 2
+
+
+def test_mees_refutation_and_register_staleness_in_frontend_payload(tmp_path):
+    from landlord_radar.store import insert_flags, upsert_listings, upsert_streetview_verifications
+
+    db_path = tmp_path / "test_refute.duckdb"
+    conn = connect(db_path)
+    seen = dt.date(2026, 10, 18)
+    listing = Listing(
+        listing_id="openrent-2964726",
+        source="openrent",
+        address=normalise_address("Norwood Road, S5"),
+        bedrooms=5,
+        rent_pcm=1200.0,
+        tenure=Tenure.ROOM_ONLY,
+        seen=seen,
+        url="https://www.openrent.co.uk/2964726",
+        agent="Test Agent",
+        lat=53.406367,
+        lng=-1.461878,
+    )
+    upsert_listings(conn, [listing])
+
+    # Insert initial triage flags: mees_breach (imputed from neighbour 67 Band G) and no_licence_mandatory
+    triage_res = TriageResult(
+        listing=listing,
+        best_match=None,
+        absence=None,
+        flags=[
+            Flag(
+                listing_id="openrent-2964726",
+                kind=FlagKind.MEES_BREACH,
+                severity=Severity.STRONG,
+                p_identity=0.65,
+                p_breach=0.65,
+                statute="MEES Regs 2015 reg 23",
+                evidence=["Matched EPC record's current band is G; MEES floor is band E."],
+            ),
+            Flag(
+                listing_id="openrent-2964726",
+                kind=FlagKind.NO_LICENCE_MANDATORY,
+                severity=Severity.REVIEW,
+                p_identity=0.25,
+                p_breach=0.92,
+                statute="Housing Act 2004 s.55",
+                evidence=["PROVISIONAL: register snapshot is 45 day(s) older than this listing."],
+            ),
+        ],
+    )
+    insert_flags(conn, "run-20261018T191731Z", [triage_res])
+
+    # Insert streetview verification refuting the MEES breach (door 69 verified Band D)
+    sv_row = {
+        "listing_id": "openrent-2964726",
+        "status": "refuted_wrong_uprn",
+        "openrent_sv_lat": 53.406367,
+        "openrent_sv_lng": -1.461878,
+        "openrent_sv_heading": 280.84,
+        "openrent_sv_pitch": -0.16,
+        "panoid": "pano_123",
+        "sv_reverse_address": "69 Norwood Rd",
+        "inferred_door_number": 69,
+        "ray_confirmed_uprn": "100051043392",
+        "ray_lateral_offset_m": 2.35,
+        "ray_forward_dist_m": 16.83,
+        "has_exterior_photo": True,
+        "exterior_photo_url": "https://example.com/ext.jpg",
+        "exterior_confidence": 0.82,
+        "target_similarity": 0.61,
+        "contrast_panoid": "pano_ctrl",
+        "contrast_address": "96 Norwood Rd",
+        "contrast_similarity": 0.68,
+        "contrast_margin": -0.07,
+        "p_identity_before": 0.25,
+        "p_identity_after": 0.15,
+        "evidence_summary": "REFUTED MEES BREACH: Exact SV door '69 Norwood Rd' is EPC Band D (compliant with MEES minimum Band E floor).",
+        "verified_at": dt.datetime.now(dt.timezone.utc),
+    }
+    upsert_streetview_verifications(conn, [sv_row])
+
+    # Insert EPC record for door 69 with Band D
+    conn.execute(
+        """
+        INSERT INTO epc_records (
+            lmk_key, uprn, address_raw, postcode_outward, postcode_inward,
+            street_key, primary_number, current_band, lodgement_date,
+            total_floor_area, habitable_rooms
+        ) VALUES (
+            'lmk_69a', '100051043392', '69a Norwood Road', 'S5', '7BP',
+            'norwood road', 69, 'D', DATE '2024-01-01', 50.0, 5
+        )
+        """
+    )
+
+    payload = build_frontend_payload(conn)
+    conn.close()
+
+    props = [p for p in payload["properties"] if p["listing_id"] == "openrent-2964726"]
+    assert len(props) == 1
+    p = props[0]
+
+    # Verify that MEES is refuted
+    assert p["is_mees_refuted"] is True
+    assert "mees_breach" not in p["flag_kinds"]
+    assert "no_licence_mandatory" in p["flag_kinds"]
+    assert len(p["refuted_flags"]) == 1
+    assert p["refuted_flags"][0]["kind"] == "mees_breach"
+    assert "Refuted via Door Verification" in p["refuted_flags"][0]["badge"]
+    # Severity downgraded from strong to review because mees_breach was refuted
+    assert p["severity"] == "review"
+    assert p["epc_current_band"] == "D"
+    assert p["epc_address"] == "69a Norwood Road"
