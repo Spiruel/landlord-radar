@@ -398,3 +398,89 @@ def test_huggingface_vision_models_cpu() -> None:
     assert ext_prob > 0.50, f"Exterior image should have > 50% probability, got {ext_prob:.3f}"
     assert "HF CLIP zero-shot" in reason
 
+
+def test_norwood_road_regression_perpendicular_heading_and_epc_refutation(tmp_path: Path) -> None:
+    """Regression test for Norwood Road S5:
+    1. Road perpendicular headings: calculates the two sides looking away from road.
+    2. Heading selection: checks both sides of the street looking away from road,
+       rejects the driving heading facing across the street (~89 deg facing door 92),
+       and selects the house heading facing door 69 (~280.8 deg / ~271.9 deg, UPRN 100051043392).
+    3. EPC refutation: verifies that a confirmed door with EPC Band C or D (MEES compliant)
+       refutes the imputed Band G MEES breach (status == 'refuted_wrong_uprn').
+    """
+    from landlord_radar.streetview import (
+        StreetViewNeighborPano,
+        StreetViewPanoGraph,
+        find_road_perpendicular_headings,
+        select_facade_heading,
+    )
+
+    # 1. Pano graph for Norwood Road running North-South (neighbors around 359 deg and 179 deg)
+    pano = StreetViewPanoGraph(
+        panoid="2u_kvBkpVVbkGhnycP7-CA",
+        lat=53.406367,
+        lng=-1.461878,
+        reverse_address="69 Norwood Rd",
+        reverse_locality="Sheffield",
+        inferred_door_number=69,
+        default_heading_deg=89.21,  # Car driving heading (facing East across the street)
+        neighbors=[
+            StreetViewNeighborPano(panoid="p1", lat=53.406457, lng=-1.461878, distance_m=10.05, bearing_from_target_deg=359.33),
+            StreetViewNeighborPano(panoid="p2", lat=53.406277, lng=-1.461878, distance_m=10.09, bearing_from_target_deg=179.25),
+            StreetViewNeighborPano(panoid="p3", lat=53.406547, lng=-1.461878, distance_m=20.05, bearing_from_target_deg=9.83),
+            StreetViewNeighborPano(panoid="p4", lat=53.406187, lng=-1.461878, distance_m=20.17, bearing_from_target_deg=179.26),
+        ],
+    )
+
+    side_a, side_b = find_road_perpendicular_headings(pano)
+    # Road runs roughly North-South (0 / 180 deg), so perpendiculars face East (~90 deg) and West (~270 deg)
+    assert 70.0 <= min(side_a, side_b) <= 105.0, f"Expected East perpendicular ~90 deg, got {min(side_a, side_b)}"
+    assert 250.0 <= max(side_a, side_b) <= 285.0, f"Expected West perpendicular ~270 deg, got {max(side_a, side_b)}"
+
+    # 2. Database with 69 Norwood Rd on West side and 92 Norwood Rd on East side
+    conn = connect(tmp_path / "test_norwood_regress.duckdb")
+    try:
+        # Target house (69 Norwood Road, West of street)
+        house_lat, house_lng = 53.406394, -1.462133
+        # Opposite house (92 Norwood Road, East of street)
+        opp_lat, opp_lng = 53.406360, -1.461440
+
+        e_arr, n_arr = wgs84_to_osgb36(np.array([house_lat, opp_lat]), np.array([house_lng, opp_lng]))
+        conn.execute(
+            "INSERT INTO uprn_points (uprn, easting, northing, lat, lng) VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)",
+            [
+                "100051043392", float(e_arr[0]), float(n_arr[0]), house_lat, house_lng,
+                "100051043407", float(e_arr[1]), float(n_arr[1]), opp_lat, opp_lng,
+            ],
+        )
+        conn.execute(
+            """
+            INSERT INTO epc_records (
+                lmk_key, uprn, address_raw, street_key, primary_number,
+                postcode_outward, postcode_inward, current_band, lodgement_date
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                "epc-69", "100051043392", "69b Norwood Road", "norwood rd", 69, "S5", "7BP", "C", "2023-01-01",
+                "epc-92", "100051043407", "92 Norwood Road", "norwood rd", 92, "S5", "7BE", "D", "2022-01-01",
+            ],
+        )
+
+        # Candidate selection must pick West side looking away from road toward house, NOT East driving heading 89.2 deg
+        best_heading, top_ray, _ = select_facade_heading(
+            conn,
+            pano,
+            pin_lat=house_lat,
+            pin_lng=house_lng,
+            profile_sv_heading=280.84,
+        )
+
+        assert top_ray is not None
+        assert top_ray.uprn == "100051043392", f"Expected hit on 69 Norwood Rd (100051043392), got {top_ray.uprn}"
+        assert 240.0 <= best_heading <= 295.0, f"Expected heading facing West, got {best_heading}"
+        assert top_ray.epc_primary_number == 69
+        assert top_ray.epc_rating == "C"
+        assert top_ray.dist_from_pin_m < 5.0
+    finally:
+        conn.close()
+

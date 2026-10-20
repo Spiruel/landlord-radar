@@ -429,18 +429,71 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
     # Map listing_id -> matched EPC record for direct official certificate links
     epc_by_id: dict[str, dict[str, Any]] = {}
     try:
-        epc_df = conn.execute(
-            """
+        epc_query = """
+        WITH target_doors AS (
             SELECT l.listing_id,
-                   max_by(e.lmk_key, e.lodgement_date) AS lmk_key,
-                   max_by(e.current_band, e.lodgement_date) AS current_band,
-                   max_by(e.address_raw, e.lodgement_date) AS epc_address,
-                   max_by(NULLIF(trim(coalesce(e.postcode_outward, '') || ' ' || coalesce(e.postcode_inward, '')), ''), e.lodgement_date) AS epc_postcode
-            FROM listings l
-            JOIN epc_records e ON e.street_key = l.street_key AND e.postcode_outward = l.postcode_outward
-            GROUP BY l.listing_id
-            """
-        ).fetchdf()
+                   l.street_key,
+                   l.postcode_outward,
+                   coalesce(sv.inferred_door_number, l.primary_number) AS door_num,
+                   sv.ray_confirmed_uprn
+            FROM (SELECT DISTINCT listing_id, street_key, postcode_outward, primary_number FROM listings) l
+            LEFT JOIN streetview_verifications sv ON sv.listing_id = l.listing_id
+        ),
+        uprn_matches AS (
+            SELECT t.listing_id,
+                   e.lmk_key,
+                   e.current_band,
+                   e.address_raw AS epc_address,
+                   NULLIF(trim(coalesce(e.postcode_outward, '') || ' ' || coalesce(e.postcode_inward, '')), '') AS epc_postcode,
+                   coalesce(e.lodgement_date, DATE '1970-01-01') AS lodgement_date,
+                   3 AS match_rank
+            FROM target_doors t
+            JOIN epc_records e ON e.uprn = t.ray_confirmed_uprn
+            WHERE t.ray_confirmed_uprn IS NOT NULL
+        ),
+        door_matches AS (
+            SELECT t.listing_id,
+                   e.lmk_key,
+                   e.current_band,
+                   e.address_raw AS epc_address,
+                   NULLIF(trim(coalesce(e.postcode_outward, '') || ' ' || coalesce(e.postcode_inward, '')), '') AS epc_postcode,
+                   coalesce(e.lodgement_date, DATE '1970-01-01') AS lodgement_date,
+                   2 AS match_rank
+            FROM target_doors t
+            JOIN epc_records e ON e.street_key = t.street_key 
+                              AND e.postcode_outward = t.postcode_outward 
+                              AND e.primary_number = t.door_num
+            WHERE t.door_num IS NOT NULL
+        ),
+        street_matches AS (
+            SELECT t.listing_id,
+                   e.lmk_key,
+                   e.current_band,
+                   e.address_raw AS epc_address,
+                   NULLIF(trim(coalesce(e.postcode_outward, '') || ' ' || coalesce(e.postcode_inward, '')), '') AS epc_postcode,
+                   coalesce(e.lodgement_date, DATE '1970-01-01') AS lodgement_date,
+                   1 AS match_rank
+            FROM target_doors t
+            JOIN epc_records e ON e.street_key = t.street_key 
+                              AND e.postcode_outward = t.postcode_outward
+            WHERE t.door_num IS NULL AND t.ray_confirmed_uprn IS NULL
+        ),
+        all_matches AS (
+            SELECT * FROM uprn_matches
+            UNION ALL
+            SELECT * FROM door_matches
+            UNION ALL
+            SELECT * FROM street_matches
+        )
+        SELECT listing_id,
+               max_by(lmk_key, (match_rank, lodgement_date)) AS lmk_key,
+               max_by(current_band, (match_rank, lodgement_date)) AS current_band,
+               max_by(epc_address, (match_rank, lodgement_date)) AS epc_address,
+               max_by(epc_postcode, (match_rank, lodgement_date)) AS epc_postcode
+        FROM all_matches
+        GROUP BY listing_id
+        """
+        epc_df = conn.execute(epc_query).fetchdf()
         for r in epc_df.to_dict("records"):
             epc_by_id[str(r["listing_id"])] = r
     except Exception:

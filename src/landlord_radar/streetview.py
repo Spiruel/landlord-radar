@@ -512,6 +512,34 @@ def parse_single_image_search_response(
     )
 
 
+def find_road_perpendicular_headings(
+    pano_graph: StreetViewPanoGraph,
+) -> tuple[float, float]:
+    """Calculate the two perpendicular compass headings looking away from the road
+    (Side A and Side B, +/- 90 deg from road axis), derived from neighboring
+    panoramas along the street.
+    """
+    valid_neighbors = [
+        (n.distance_m, n.bearing_from_target_deg)
+        for n in pano_graph.neighbors
+        if 4.0 <= n.distance_m <= 55.0
+    ]
+    if valid_neighbors:
+        # Circular mean of doubled angles to find the undirected street line axis
+        X = sum(math.cos(math.radians(2.0 * b)) / max(1.0, d) for d, b in valid_neighbors)
+        Y = sum(math.sin(math.radians(2.0 * b)) / max(1.0, d) for d, b in valid_neighbors)
+        phi = (math.degrees(math.atan2(Y, X)) + 360.0) % 360.0
+        road_axis = (phi / 2.0) % 180.0
+    elif pano_graph.default_heading_deg is not None:
+        road_axis = pano_graph.default_heading_deg % 180.0
+    else:
+        road_axis = 0.0
+
+    side_a = (road_axis - 90.0) % 360.0
+    side_b = (road_axis + 90.0) % 360.0
+    return side_a, side_b
+
+
 def fetch_streetview_pano_graph(
     lat: float,
     lng: float,
@@ -707,9 +735,9 @@ def raycast_uprn_candidates(
         ),
         latest_epc AS (
             SELECT e.uprn,
-                   max_by(e.address_raw, e.lodgement_date) AS epc_address,
-                   max_by(e.primary_number, e.lodgement_date) AS epc_primary_number,
-                   max_by(e.current_band, e.lodgement_date) AS epc_rating
+                   max_by(e.address_raw, coalesce(e.lodgement_date, DATE '1970-01-01')) AS epc_address,
+                   max_by(e.primary_number, coalesce(e.lodgement_date, DATE '1970-01-01')) AS epc_primary_number,
+                   max_by(e.current_band, coalesce(e.lodgement_date, DATE '1970-01-01')) AS epc_rating
             FROM epc_records e
             INNER JOIN nearby_uprns n ON e.uprn = n.uprn
             GROUP BY e.uprn
@@ -779,6 +807,64 @@ def raycast_uprn_candidates(
 
     candidates.sort(key=_rank_key)
     return candidates
+
+
+def select_facade_heading(
+    conn: duckdb.DuckDBPyConnection,
+    pano_graph: StreetViewPanoGraph,
+    pin_lat: float,
+    pin_lng: float,
+    profile_sv_heading: float | None = None,
+) -> tuple[float, RaycastUprnCandidate | None, list[RaycastUprnCandidate]]:
+    """Determine the optimal camera heading facing the target house.
+
+    Instead of assuming camera heading from vehicle driving direction or coarse pin,
+    computes the road perpendiculars looking away from the road (Side A and Side B)
+    and checks both sides of the street to find which side faces the target house.
+    """
+    side_a, side_b = find_road_perpendicular_headings(pano_graph)
+
+    candidates = [side_a, side_b]
+    if profile_sv_heading is not None:
+        candidates.append((profile_sv_heading + 360.0) % 360.0)
+
+    def _evaluate(h: float) -> tuple[float, RaycastUprnCandidate | None, list[RaycastUprnCandidate]]:
+        cands = raycast_uprn_candidates(
+            conn,
+            sv_lat=pano_graph.lat,
+            sv_lng=pano_graph.lng,
+            sv_heading_deg=h,
+            pin_lat=pin_lat,
+            pin_lng=pin_lng,
+        )
+        if not cands:
+            return 9999.0, None, []
+        top = cands[0]
+        in_cone = (1.5 <= top.forward_dist_m <= 40.0 and top.angle_diff_deg <= 48.0)
+        cone_penalty = 0.0 if in_cone else 1000.0
+        pin_penalty = top.dist_from_pin_m * 1.5
+        lat_penalty = top.lateral_offset_m * 1.2
+        setback_penalty = max(0.0, top.forward_dist_m - 12.0) * 0.3
+        door_bonus = 0.0
+        if pano_graph.inferred_door_number is not None and top.epc_primary_number is not None:
+            if top.epc_primary_number == pano_graph.inferred_door_number:
+                door_bonus -= 100.0
+            elif (top.epc_primary_number % 2) == (pano_graph.inferred_door_number % 2):
+                door_bonus -= 30.0
+            else:
+                door_bonus += 40.0
+        elif top.has_epc:
+            door_bonus -= 10.0
+        score = cone_penalty + pin_penalty + lat_penalty + setback_penalty + door_bonus
+        return score, top, cands
+
+    scored = []
+    for h in candidates:
+        sc, top, cands = _evaluate(h)
+        scored.append((sc, h, top, cands))
+    scored.sort(key=lambda x: x[0])
+    best_score, best_h, best_top, best_cands = scored[0]
+    return best_h, best_top, best_cands
 
 
 # ---------------------------------------------------------------------------
@@ -1463,36 +1549,15 @@ def verify_listing_via_streetview(
                 evidence_summary="No Street View panorama within 50m of OpenRent pin.",
             )
 
-        bearing_to_pin = (
-            _compass_bearing_deg(pano_graph.lat, pano_graph.lng, pin_lat, pin_lng)
-            if _haversine_m(pano_graph.lat, pano_graph.lng, pin_lat, pin_lng) > 0.5
-            else (pano_graph.default_heading_deg or 0.0)
-        )
-        default_pin_heading = (
-            pano_graph.default_heading_deg
-            if pano_graph.default_heading_deg is not None
-            else bearing_to_pin
-        )
-        if profile.sv_heading is not None:
-            norm_sv_heading = (profile.sv_heading + 360.0) % 360.0
-            if _angular_diff_deg(norm_sv_heading, default_pin_heading) <= 38.0:
-                heading = norm_sv_heading
-            else:
-                heading = (default_pin_heading + 360.0) % 360.0
-        else:
-            heading = (default_pin_heading + 360.0) % 360.0
-        pitch = profile.sv_pitch if profile.sv_pitch is not None else 0.0
-
-        # 3. Ray-cast camera sightline against all nearby UPRNs
-        ray_candidates = raycast_uprn_candidates(
+        # 2b. Select camera heading facing the house by checking perpendicular directions looking away from road
+        heading, top_ray, ray_candidates = select_facade_heading(
             conn,
-            sv_lat=pano_graph.lat,
-            sv_lng=pano_graph.lng,
-            sv_heading_deg=heading,
+            pano_graph,
             pin_lat=pin_lat,
             pin_lng=pin_lng,
+            profile_sv_heading=profile.sv_heading,
         )
-        top_ray = ray_candidates[0] if ray_candidates else None
+        pitch = profile.sv_pitch if profile.sv_pitch is not None else 0.0
 
         # Also check building-level p_identity and evidence from flags
         flag_df = conn.execute(
@@ -1737,12 +1802,25 @@ def verify_listing_via_streetview(
                 "CONFIRMED TARGET FRONTAGE: OpenRent exterior photo matches Street View "
                 "target frontage with positive discriminative margin over down-street contrast house."
             )
-        elif sv_door_epc_bands and not sv_door_has_fg_epc and sv_door_has_licence:
+        elif sv_door_epc_bands and not sv_door_has_fg_epc:
+            status = "refuted_wrong_uprn"
+            p_after = round(max(0.15, p_identity_before * 0.40), 4)
+            if sv_door_has_licence:
+                ev_parts.append(
+                    f"REFUTED NEIGHBOUR IMPUTATION (COMPLIANT & LICENSED): Exact SV door '{pano_graph.reverse_address}' "
+                    f"is EPC Band {'/'.join(dict.fromkeys(sv_door_epc_bands))} and holds a council HMO licence ({sv_door_licence_holder})."
+                )
+            else:
+                ev_parts.append(
+                    f"REFUTED MEES BREACH: Exact SV door '{pano_graph.reverse_address}' "
+                    f"is EPC Band {'/'.join(dict.fromkeys(sv_door_epc_bands))} (compliant with MEES minimum Band E floor)."
+                )
+        elif top_ray is not None and top_ray.has_epc and top_ray.epc_rating and top_ray.epc_rating.upper() not in ("F", "G") and "mees_breach" in flag_ev_str:
             status = "refuted_wrong_uprn"
             p_after = round(max(0.15, p_identity_before * 0.40), 4)
             ev_parts.append(
-                f"REFUTED NEIGHBOUR IMPUTATION (COMPLIANT & LICENSED): Exact SV door '{pano_graph.reverse_address}' "
-                f"is EPC Band {'/'.join(dict.fromkeys(sv_door_epc_bands))} and holds a council HMO licence ({sv_door_licence_holder})."
+                f"REFUTED MEES BREACH: Ray-confirmed building UPRN {top_ray.uprn} "
+                f"({top_ray.epc_address or 'door'}) is EPC Band {top_ray.epc_rating} (compliant with MEES minimum Band E floor)."
             )
         elif refuted_epc_jump:
             status = "refuted_wrong_uprn"
