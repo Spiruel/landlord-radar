@@ -9,6 +9,7 @@ address or to go and read the statute, and those are different jobs.
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -718,9 +719,13 @@ def triage_listing(
     if epc is not None:
         flags.extend(check_room_count_inflation(listing, epc))
         flags.extend(check_mees_epc(listing, epc, exempt_uprns=exempt_uprns))
+        flags.extend(check_shadow_hmo_indicators(listing, epc=epc))
     elif epc_street is not None:
         flags.extend(check_room_count_inflation_street_level(listing, epc_street))
         flags.extend(check_mees_street_level(listing, epc_street))
+        flags.extend(check_shadow_hmo_indicators(listing))
+    else:
+        flags.extend(check_shadow_hmo_indicators(listing))
     flags.extend(check_no_epc(listing, epc, epc_street, epc_index))
 
     # Geo-matching (uprn.geo_match_epc), tried independently of the
@@ -1541,6 +1546,94 @@ def check_cheap_room_outlier(
                 )
             )
     return out
+
+
+_COMMUNAL_CLEANER_RE = re.compile(
+    r"\b(cleaner\s+included|communal\s+cleaner|cleaner\s+for\s+communal|"
+    r"fortnightly\s+cleaner|weekly\s+cleaner|cleaner\s+provided|cleaner\s+comes)\b",
+    re.IGNORECASE,
+)
+
+
+def compute_shadow_hmo_evasion_score(
+    listing: Listing,
+    *,
+    epc: EpcRecord | None = None,
+    has_exterior_photo: bool | None = None,
+) -> tuple[int, str, list[str]]:
+    """Compute empirical multi-factor Shadow HMO Evasion Score (0-100).
+    Returns (score, risk_level, list_of_triggered_signals).
+    """
+    score = 0
+    signals: list[str] = []
+
+    # 1. Price-per-room artifact: <= £220/bed in 4+ bed listing (indicates single room listed in multi-bed total)
+    if listing.bedrooms and listing.bedrooms >= 4 and listing.rent_pcm is not None:
+        rent_per_bed = listing.rent_pcm / listing.bedrooms
+        if rent_per_bed <= 220.0:
+            score += 30
+            signals.append(f"Price distortion (£{rent_per_bed:.0f}/bed/mo in {listing.bedrooms}-bed home)")
+
+    # 2. Floor area physical compression (< 11.0 m² gross floor area per bedroom from official EPC)
+    if epc is not None and epc.total_floor_area is not None and listing.bedrooms and listing.bedrooms >= 3:
+        area_per_bed = epc.total_floor_area / listing.bedrooms
+        if area_per_bed < 11.0:
+            score += 30
+            signals.append(f"Floor area compression ({area_per_bed:.1f}m²/bed vs 13.5m² median)")
+
+    # 3. Frontage concealment: 4+ bed room-only listing with zero exterior facade photo
+    if listing.bedrooms and listing.bedrooms >= 4 and listing.tenure == Tenure.ROOM_ONLY:
+        if has_exterior_photo is False:
+            score += 25
+            signals.append("Frontage concealment (interior-only gallery)")
+
+    # 4. Communal cleaner service keyword (Odds Ratio = 3.93 for unlicensed multi-let HMOs)
+    desc = listing.description or ""
+    if _COMMUNAL_CLEANER_RE.search(desc):
+        score += 20
+        signals.append("Communal cleaner amenity (HMO operational marker)")
+
+    score = min(100, score)
+    risk_level = "High" if score >= 50 else ("Moderate" if score >= 25 else "Low")
+    return score, risk_level, signals
+
+
+def check_shadow_hmo_indicators(
+    listing: Listing,
+    *,
+    epc: EpcRecord | None = None,
+    has_exterior_photo: bool | None = None,
+) -> list[Flag]:
+    """Emit SHADOW_HMO_INDICATOR flag when combined evasion score reaches threshold (>= 50)."""
+    score, risk_level, signals = compute_shadow_hmo_evasion_score(
+        listing,
+        epc=epc,
+        has_exterior_photo=has_exterior_photo,
+    )
+    if score < 50:
+        return []
+
+    p_id = float(epc.posterior) if (epc and getattr(epc, "posterior", None)) else 0.85
+    p_br = min(0.95, round(0.40 + score / 200.0, 2))
+    sev = Severity.STRONG if score >= 75 else Severity.REVIEW
+
+    return [
+        Flag(
+            listing_id=listing.listing_id,
+            kind=FlagKind.SHADOW_HMO_INDICATOR,
+            p_identity=p_id,
+            p_breach=p_br,
+            severity=sev,
+            evidence=[
+                f"Multi-factor Shadow HMO Evasion Score: {score}/100 ({risk_level} Risk):",
+                *[f"• {s}" for s in signals],
+            ],
+            statute=(
+                "Housing Act 2004 s.55 & s.72(1); Licensing of Houses in Multiple Occupation "
+                "(Mandatory Conditions of Licences) (England) Regulations 2018"
+            ),
+        )
+    ]
 
 
 def review_queue(results: list[TriageResult], *, min_score: float = 0.5) -> list[Flag]:

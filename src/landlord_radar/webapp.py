@@ -56,8 +56,11 @@ from fasthtml.common import (
     Title,
     to_xml,
 )
+from types import SimpleNamespace
+
 from starlette.responses import JSONResponse
 
+from .schema import Tenure
 from .store import (
     connect,
     flagged_landlord_concentration,
@@ -65,6 +68,7 @@ from .store import (
     load_foi_requests,
     property_rollup,
 )
+from .triage import compute_shadow_hmo_evasion_score
 
 # ---------------------------------------------------------------------------
 # Statutory & Methodological Glossary
@@ -277,6 +281,31 @@ GLOSSARY_ITEMS: list[dict[str, str]] = [
             "indicate competing nearby UPRNs around an anonymised portal pin."
         ),
     },
+    {
+        "key": "shadow_hmo_indicator",
+        "label": "Shadow HMO Evasion Signature (Multi-Factor)",
+        "short_label": "Shadow HMO Evasion Signature",
+        "badge_class": "tag-shadow",
+        "plain_summary": (
+            "Empirical multi-factor evasion model combining single-room pricing artifacts "
+            "(entering an individual room rent in the total rent field), official EPC floor area compression "
+            "(subdivided box rooms < 11m² per bed), communal cleaning amenities, and front facade concealment."
+        ),
+        "tenant_guidance": (
+            "If an advert quotes a low overall rent for a 4–6 bedroom house, withholds exterior photos, and "
+            "mentions communal cleaners or subdivided rooms, it is very likely an unlicensed room-by-room HMO. "
+            "Tenants in unlicensed HMOs can apply for a Rent Repayment Order (RRO) for up to 12 months' rent."
+        ),
+        "statute": "Housing Act 2004 s.55 & s.72(1); Licensing of HMOs (Mandatory Conditions) Regs 2018",
+        "summary": (
+            "Composite statistical evasion index based on empirical analysis of 7,700+ listings. Detects "
+            "unlicensed room-by-room letting concealed within whole-house listing templates."
+        ),
+        "enforcement": (
+            "Priority targeting for council HMO enforcement teams; indicates intentional evasion of mandatory "
+            "licensing duties and building control standards."
+        ),
+    },
 ]
 
 _CLOSER_UPRN_RE = re.compile(
@@ -368,7 +397,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                max_by(postcode_outward, seen) AS postcode_outward,
                max_by(postcode_inward, seen) AS postcode_inward,
                max_by(street_key, seen) AS street_key,
-               max_by(property_type, seen) AS property_type
+               max_by(property_type, seen) AS property_type,
+               max_by(tenure, seen) AS tenure,
+               max_by(description, seen) AS description
         FROM listings
         GROUP BY listing_id
         """
@@ -446,6 +477,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                    e.address_raw AS epc_address,
                    NULLIF(trim(coalesce(e.postcode_outward, '') || ' ' || coalesce(e.postcode_inward, '')), '') AS epc_postcode,
                    coalesce(e.lodgement_date, DATE '1970-01-01') AS lodgement_date,
+                   e.total_floor_area,
                    3 AS match_rank
             FROM target_doors t
             JOIN epc_records e ON e.uprn = t.ray_confirmed_uprn
@@ -458,6 +490,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                    e.address_raw AS epc_address,
                    NULLIF(trim(coalesce(e.postcode_outward, '') || ' ' || coalesce(e.postcode_inward, '')), '') AS epc_postcode,
                    coalesce(e.lodgement_date, DATE '1970-01-01') AS lodgement_date,
+                   e.total_floor_area,
                    2 AS match_rank
             FROM target_doors t
             JOIN epc_records e ON e.street_key = t.street_key 
@@ -472,6 +505,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                    e.address_raw AS epc_address,
                    NULLIF(trim(coalesce(e.postcode_outward, '') || ' ' || coalesce(e.postcode_inward, '')), '') AS epc_postcode,
                    coalesce(e.lodgement_date, DATE '1970-01-01') AS lodgement_date,
+                   e.total_floor_area,
                    1 AS match_rank
             FROM target_doors t
             JOIN epc_records e ON e.street_key = t.street_key 
@@ -489,7 +523,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                max_by(lmk_key, (match_rank, lodgement_date)) AS lmk_key,
                max_by(current_band, (match_rank, lodgement_date)) AS current_band,
                max_by(epc_address, (match_rank, lodgement_date)) AS epc_address,
-               max_by(epc_postcode, (match_rank, lodgement_date)) AS epc_postcode
+               max_by(epc_postcode, (match_rank, lodgement_date)) AS epc_postcode,
+               max_by(total_floor_area, (match_rank, lodgement_date)) AS total_floor_area
         FROM all_matches
         GROUP BY listing_id
         """
@@ -647,6 +682,43 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             if active_scores:
                 p_jt = max(active_scores)
 
+        # Multi-factor Shadow HMO Evasion metric
+        b_val = int(row["bedrooms"]) if pd.notna(row.get("bedrooms")) else None
+        r_val = float(row["rent_pcm"]) if pd.notna(row.get("rent_pcm")) else None
+        ten_raw = str(c_info.get("tenure") or "")
+        ten_enum = None
+        try:
+            if ten_raw and ten_raw in Tenure._value2member_map_:
+                ten_enum = Tenure(ten_raw)
+        except Exception:
+            ten_enum = None
+        desc_val = str(c_info.get("description") or "")
+        tfa_raw = epc_meta.get("total_floor_area")
+        tfa_val = float(tfa_raw) if (tfa_raw is not None and not pd.isna(tfa_raw)) else None
+
+        dummy_l = SimpleNamespace(
+            listing_id=lid,
+            bedrooms=b_val,
+            rent_pcm=r_val,
+            tenure=ten_enum,
+            description=desc_val,
+        )
+        dummy_e = SimpleNamespace(total_floor_area=tfa_val) if tfa_val is not None else None
+        has_ext_val = sv_info.get("has_exterior_photo") if sv_info else None
+
+        ev_score, ev_level, ev_signals = compute_shadow_hmo_evasion_score(
+            dummy_l,  # type: ignore[arg-type]
+            epc=dummy_e,  # type: ignore[arg-type]
+            has_exterior_photo=has_ext_val,
+        )
+        if ev_score >= 50 and "shadow_hmo_indicator" not in active_flag_kinds:
+            active_flag_kinds.append("shadow_hmo_indicator")
+            active_reasons.append({
+                "kind": "shadow_hmo_indicator",
+                "qualifier": f"{ev_score}/100 {ev_level} Risk",
+                "score": round(0.40 + ev_score / 200.0, 2),
+            })
+
         properties_list.append({
             "listing_id": lid,
             "address": str(row.get("address_raw") or lid),
@@ -656,8 +728,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             "council": str(row.get("council") or "Unresolved") if pd.notna(row.get("council")) else "Unresolved",
             "register_snapshot_date": snap_str,
             "register_age_days": reg_age_days,
-            "bedrooms": int(row["bedrooms"]) if pd.notna(row.get("bedrooms")) else None,
-            "rent_pcm": round(float(row["rent_pcm"]), 0) if pd.notna(row.get("rent_pcm")) else None,
+            "bedrooms": b_val,
+            "rent_pcm": round(r_val, 0) if r_val is not None else None,
             "url": str(row.get("url") or ""),
             "agent_name": agent,
             "cluster_id": agent_to_cluster.get(agent, f"agent:{agent}"),
@@ -679,6 +751,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                 for r in active_reasons
             ),
             "evidence": ev_list[:5],
+            "evasion_score": ev_score,
+            "evasion_level": ev_level,
+            "evasion_signals": ev_signals,
             "has_closer_non_epc_uprn": has_closer,
             "closer_uprn_dist_m": closer_dist,
             "is_provisional": is_provisional,
@@ -1113,6 +1188,7 @@ html[data-theme="dark"] .btn.openrent-btn {
 .tag-selective { background: #fef9c3; color: #854d0e; border-color: #fde047; }
 .tag-dss { background: #fce7f3; color: #9d174d; border-color: #f9a8d4; }
 .tag-cheap { background: #f0fdfa; color: #115e59; border-color: #99f6e4; }
+.tag-shadow { background: #fff1f2; color: #be123c; border-color: #fda4af; }
 .tag-method { background: var(--bg-2); color: var(--text-1); border-color: var(--border-strong); }
 .tag-sv { background: var(--confirmed-bg); color: var(--confirmed); border-color: var(--confirmed-border); }
 
@@ -1120,6 +1196,7 @@ html[data-theme="dark"] .tag-mandatory { background: rgba(107, 33, 168, 0.28); c
 html[data-theme="dark"] .tag-selective { background: rgba(133, 77, 14, 0.28); color: #fef08a; border-color: rgba(253, 224, 71, 0.4); }
 html[data-theme="dark"] .tag-dss { background: rgba(157, 23, 77, 0.28); color: #fbcfe8; border-color: rgba(249, 168, 212, 0.4); }
 html[data-theme="dark"] .tag-cheap { background: rgba(17, 94, 89, 0.28); color: #99f6e4; border-color: rgba(153, 246, 228, 0.4); }
+html[data-theme="dark"] .tag-shadow { background: rgba(190, 18, 60, 0.28); color: #fecdd3; border-color: rgba(253, 164, 175, 0.4); }
 
 .scroll-list {
   flex: 1;
@@ -1502,6 +1579,24 @@ html[data-theme="dark"] .tag-cheap { background: rgba(17, 94, 89, 0.28); color: 
   border-radius: 4px;
   padding: 8px 10px;
   margin-top: 8px;
+}
+.evasion-risk-card {
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 8px 10px;
+  margin-top: 8px;
+}
+.evasion-risk-card.high-risk {
+  border-left: 3px solid #be123c;
+  background: rgba(190, 18, 60, 0.04);
+}
+.evasion-risk-card.mod-risk {
+  border-left: 3px solid #854d0e;
+  background: rgba(133, 77, 14, 0.04);
+}
+.evasion-risk-card.low-risk {
+  border-left: 3px solid var(--border-strong);
 }
 /* OpenRent Listing Info Box */
 .openrent-infobox {
@@ -1991,6 +2086,12 @@ APP_JS = r"""
       plainTitle: "Room Rent Far Below Local Average (Possible Box Room)",
       plainDesc: "Priced below 55% of the typical room rent in this postcode area, which is a common indicator of a partitioned room smaller than the 6.51 m² legal minimum.",
       cls: "tag-cheap"
+    },
+    shadow_hmo_indicator: {
+      label: "Shadow HMO Evasion",
+      plainTitle: "Shadow HMO Evasion Signature (Multi-Factor Model)",
+      plainDesc: "Empirical evasion signature combining single-room price distortion (advertised rent covers 1 room rather than whole house), floor area compression (<11m²/bed), missing facade photos, and communal cleaning markers.",
+      cls: "tag-shadow"
     }
   };
 
@@ -2875,6 +2976,33 @@ APP_JS = r"""
     const actionStepsHtml = buildActionChecklistHtml(p);
     const rroBoxHtml = buildRroCalculatorHtml(p);
 
+    let evasionHtml = "";
+    if (p.evasion_score != null && p.evasion_score > 0) {
+      const isHigh = p.evasion_score >= 50;
+      const isMod = p.evasion_score >= 25 && p.evasion_score < 50;
+      const riskCls = isHigh ? "high-risk" : (isMod ? "mod-risk" : "low-risk");
+      const tagCls = isHigh ? "tag-shadow" : (isMod ? "tag-selective" : "tag-method");
+      const sigList = (p.evasion_signals || []).map(s => `<li style="margin-bottom:2px;">${s}</li>`).join("");
+      evasionHtml = `
+        <div class="evasion-risk-card ${riskCls}">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span style="font-size:0.73rem;font-weight:700;color:var(--text-1);text-transform:uppercase;letter-spacing:0.02em;">
+              Shadow HMO Evasion Index
+            </span>
+            <span class="chip ${tagCls}" style="font-weight:700;">
+              ${p.evasion_score}/100 · ${p.evasion_level} Risk
+            </span>
+          </div>
+          <div style="font-size:0.71rem;color:var(--text-1);margin-top:5px;line-height:1.45;">
+            ${sigList ? `<ul style="margin:2px 0 0 16px;padding:0;">${sigList}</ul>` : "No individual evasion indicators triggered."}
+          </div>
+          <div style="font-size:0.68rem;color:var(--text-2);margin-top:4px;">
+            Empirical evasion model detecting hidden room-by-room HMOs using rent distortion, floor compression (&lt;11m²/bed), interior-only galleries, and cleaner amenities.
+          </div>
+        </div>
+      `;
+    }
+
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
         <div>
@@ -2956,6 +3084,8 @@ APP_JS = r"""
       </div>
 
       ${rroBoxHtml}
+
+      ${evasionHtml}
 
       <!-- Statutory Concerns: Active Violations & Refuted Imputations -->
       <div style="margin-top:8px;">

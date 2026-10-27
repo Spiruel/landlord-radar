@@ -280,3 +280,99 @@ def test_mees_refutation_and_register_staleness_in_frontend_payload(tmp_path):
     assert p["severity"] == "review"
     assert p["epc_current_band"] == "D"
     assert p["epc_address"] == "69a Norwood Road"
+
+
+def test_shadow_hmo_evasion_score_and_flag():
+    from types import SimpleNamespace
+    from landlord_radar.schema import Tenure, FlagKind
+    from landlord_radar.triage import compute_shadow_hmo_evasion_score, check_shadow_hmo_indicators
+
+    # High risk listing with all 4 signals
+    listing = SimpleNamespace(
+        listing_id="test-shadow-1",
+        bedrooms=5,
+        rent_pcm=850.0,  # 850 / 5 = 170 <= 220 -> +30
+        tenure=Tenure.ROOM_ONLY,  # room_only with no exterior -> +25
+        description="Fortnightly communal cleaner included in rent. All bills covered.",  # +20
+    )
+    epc = SimpleNamespace(total_floor_area=45.0)  # 45 / 5 = 9.0 < 11.0 -> +30
+
+    score, risk, signals = compute_shadow_hmo_evasion_score(
+        listing,  # type: ignore[arg-type]
+        epc=epc,  # type: ignore[arg-type]
+        has_exterior_photo=False,
+    )
+    assert score == 100  # Capped at 100 (30 + 30 + 25 + 20 = 105 -> 100)
+    assert risk == "High"
+    assert len(signals) == 4
+
+    flags = check_shadow_hmo_indicators(
+        listing,  # type: ignore[arg-type]
+        epc=epc,  # type: ignore[arg-type]
+        has_exterior_photo=False,
+    )
+    assert len(flags) == 1
+    assert flags[0].kind == FlagKind.SHADOW_HMO_INDICATOR
+    assert flags[0].severity == Severity.STRONG
+    assert "Multi-factor Shadow HMO Evasion Score: 100/100 (High Risk)" in flags[0].evidence[0]
+
+
+def test_shadow_hmo_evasion_in_frontend_payload(tmp_path):
+    from types import SimpleNamespace
+    store_path = tmp_path / "test_shadow.duckdb"
+    conn = connect(store_path)
+    seen = dt.date(2026, 10, 17)
+    listing = Listing(
+        listing_id="openrent-shadow-1",
+        source="openrent",
+        address=normalise_address("10 Radford Road, Nottingham NG7 5FS"),
+        bedrooms=5,
+        rent_pcm=750.0,  # 150/bed
+        tenure=Tenure.ROOM_ONLY,
+        seen=seen,
+        url="https://www.openrent.co.uk/property-to-rent/nottingham/10-radford-road/shadow-1",
+        agent="Direct Landlord",
+        lat=52.965,
+        lng=-1.168,
+        description="Fortnightly communal cleaner provided for shared kitchen and bathroom.",
+    )
+    upsert_listings(conn, [listing])
+    flag = Flag(
+        listing_id="openrent-shadow-1",
+        kind=FlagKind.NO_LICENCE_MANDATORY,
+        severity=Severity.STRONG,
+        p_identity=0.95,
+        p_breach=0.90,
+        evidence=["No licence on Nottingham register."],
+    )
+    insert_flags(
+        conn,
+        "run-20261017T120000Z",
+        [TriageResult(listing=listing, best_match=None, absence=None, flags=[flag])],
+    )
+    # Insert matching EPC with floor area 48m² (48/5 = 9.6m²/bed)
+    conn.execute(
+        """
+        INSERT INTO epc_records (
+            lmk_key, uprn, address_raw, postcode_outward, postcode_inward,
+            street_key, primary_number, current_band, lodgement_date,
+            total_floor_area, habitable_rooms
+        ) VALUES (
+            'lmk_radford', '100012345678', '10 Radford Road', 'NG7', '5FS',
+            'radford rd', 10, 'D', DATE '2023-01-01', 48.0, 5
+        )
+        """
+    )
+
+    payload = build_frontend_payload(conn)
+    conn.close()
+
+    props = [p for p in payload["properties"] if p["listing_id"] == "openrent-shadow-1"]
+    assert len(props) == 1
+    p = props[0]
+    assert p["evasion_score"] >= 50
+    assert p["evasion_level"] == "High"
+    assert "shadow_hmo_indicator" in p["flag_kinds"]
+    assert any("Price distortion" in s for s in p["evasion_signals"])
+    assert any("Floor area compression" in s for s in p["evasion_signals"])
+    assert any("Communal cleaner" in s for s in p["evasion_signals"])

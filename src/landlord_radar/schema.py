@@ -165,6 +165,7 @@ class FlagKind(StrEnum):
     DISCRIMINATORY_TERMS = "discriminatory_terms"
     ROOM_COUNT_INFLATION = "room_count_inflation"
     UNDERSIZED_ROOM_INDICATOR = "undersized_room_indicator"
+    SHADOW_HMO_INDICATOR = "shadow_hmo_indicator"
 
 
 class Flag(BaseModel):
