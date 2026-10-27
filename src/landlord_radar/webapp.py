@@ -627,6 +627,14 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                 })
 
         active_flag_kinds = [k for k in flag_kinds if not (k == "mees_breach" and is_mees_refuted)]
+        if not active_flag_kinds:
+            # Drop properties where all issues have been refuted; only surface ones needing action
+            continue
+
+        active_reasons = [r for r in parsed_reasons if r["kind"] in active_flag_kinds]
+        if not active_reasons:
+            continue
+
         sev = str(row.get("top_severity") or "review")
         if is_mees_refuted and sev == "strong":
             has_other_strong = any(
@@ -635,7 +643,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             )
             if not has_other_strong:
                 sev = "review"
-            active_scores = [r["score"] for r in parsed_reasons if r["kind"] in active_flag_kinds]
+            active_scores = [r["score"] for r in active_reasons]
             if active_scores:
                 p_jt = max(active_scores)
 
@@ -661,11 +669,15 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             "severity": sev,
             "n_distinct_flag_kinds": len(active_flag_kinds),
             "flag_kinds": active_flag_kinds,
-            "all_flag_kinds": flag_kinds,
+            "all_flag_kinds": active_flag_kinds,
             "refuted_flags": refuted_flags,
             "is_mees_refuted": is_mees_refuted,
-            "reasons_parsed": parsed_reasons,
-            "reasons_raw": reasons_str,
+            "reasons_parsed": active_reasons,
+            "reasons_raw": "; ".join(
+                (f"{r['kind']} [{r['qualifier']}]" if r.get("qualifier") else str(r["kind"]))
+                + f" ({r['score']:.2f})"
+                for r in active_reasons
+            ),
             "evidence": ev_list[:5],
             "has_closer_non_epc_uprn": has_closer,
             "closer_uprn_dist_m": closer_dist,
@@ -697,6 +709,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         streets = sorted({p["street_key"] for p in props if p["street_key"]})
         strong_cnt = sum(1 for p in props if p["severity"] == "strong")
         max_p = max(p["max_p_joint"] for p in props)
+        rent_vals = [p["rent_pcm"] for p in props if p.get("rent_pcm") is not None]
+        total_rent = round(sum(rent_vals), 0) if rent_vals else 0
+        avg_rent = round(total_rent / len(rent_vals), 0) if rent_vals else 0
         landlords_list.append({
             "agent_name": agent,
             "cluster_id": props[0]["cluster_id"],
@@ -709,6 +724,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             "max_p_joint": round(max_p, 4),
             "centroid_lat": round(sum(lats) / len(lats), 6),
             "centroid_lng": round(sum(lngs) / len(lngs), 6),
+            "total_rent_pcm": total_rent,
+            "avg_rent_pcm": avg_rent,
             "listing_ids": [p["listing_id"] for p in props],
         })
 
@@ -1217,6 +1234,13 @@ html[data-theme="dark"] .tag-cheap { background: rgba(17, 94, 89, 0.28); color: 
 #graph-container.visible {
   display: flex;
 }
+#graph-container.fullscreen-expanded {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 9999 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+}
 #network-canvas {
   flex: 1;
   width: 100%;
@@ -1225,6 +1249,79 @@ html[data-theme="dark"] .tag-cheap { background: rgba(17, 94, 89, 0.28); color: 
   touch-action: none;
 }
 #network-canvas:active { cursor: grabbing; }
+
+.graph-top-bar {
+  padding: 8px 12px;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  z-index: 20;
+}
+.graph-trend-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.graph-floating-controls {
+  position: absolute;
+  top: 52px;
+  right: 12px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: var(--bg-glass);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 4px;
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(8px);
+}
+.graph-ctrl-btn {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  color: var(--text-0);
+  transition: all 0.15s ease;
+}
+.graph-ctrl-btn:hover, .graph-ctrl-btn:active {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+.graph-trend-drawer {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  max-width: 440px;
+  width: calc(100% - 24px);
+  max-height: 300px;
+  overflow-y: auto;
+  background: var(--bg-glass);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 12px 14px;
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(14px);
+  z-index: 40;
+  display: none;
+}
+.graph-trend-drawer.open {
+  display: block;
+}
 /* Map Floating Controls & Legend */
 .map-overlay-top {
   position: absolute;
@@ -2698,28 +2795,8 @@ APP_JS = r"""
       `;
     }).join("");
 
-    // 4. Refuted Flags Breakdown (e.g. MEES Band G neighbour imputation refuted by verified door Band D)
+    // Refuted flags are suppressed from action view: only show issues needing action
     let refutedHtml = "";
-    if (p.refuted_flags && p.refuted_flags.length > 0) {
-      refutedHtml = p.refuted_flags.map(rf => `
-        <div class="refuted-issue-card">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
-            <div style="font-size:0.8rem;font-weight:800;color:#065f46;display:flex;align-items:center;gap:5px;">
-              <span>✓</span> ${rf.title}
-            </div>
-            <span class="chip tag-sv" style="font-size:0.68rem;font-weight:700;">${rf.badge || "Refuted via Door Verification"}</span>
-          </div>
-          <div style="font-size:0.73rem;color:#047857;margin-top:4px;line-height:1.45;">
-            ${rf.reason}
-          </div>
-          <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;">
-            <a class="direct-link" href="${rf.epc_url || p.epc_url}" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;color:#047857;">
-              View Official GOV.UK Energy Certificate (${rf.epc_band ? "Band " + rf.epc_band : "Compliant"}) ↗
-            </a>
-          </div>
-        </div>
-      `).join("");
-    }
 
     let svDetailsBlock = "";
     if (p.sv_verification && p.sv_verification.has_exterior_photo) {
@@ -3000,13 +3077,113 @@ APP_JS = r"""
   let hoveredNode = null;
   let draggedNode = null;
   let cam = { x: 0, y: 0, k: 1.0 };
+  let graphTrendMode = "all"; // "all" | "multi" | "strong" | "top"
+  let isPanning = false;
+  let panStart = { x: 0, y: 0 };
+  let initialPinchDist = null;
+
+  function closeTrendDrawer() {
+    const drawer = document.getElementById("graph-trend-drawer");
+    if (drawer) {
+      drawer.classList.remove("open");
+      drawer.innerHTML = "";
+    }
+  }
+
+  function showLandlordTrendDrawer(l) {
+    const drawer = document.getElementById("graph-trend-drawer");
+    if (!drawer || !l) return;
+
+    const propsByAgent = {};
+    (DATA.properties || []).forEach(p => {
+      propsByAgent[p.agent_name] = propsByAgent[p.agent_name] || [];
+      propsByAgent[p.agent_name].push(p);
+    });
+    const agentProps = propsByAgent[l.agent_name] || [];
+
+    const flagsBadges = (l.flag_kinds || []).map(k => {
+      const g = (DATA.glossary || {})[k] || { label: k };
+      return `<span class="chip chip-amber" style="font-size:0.68rem;">${g.label}</span>`;
+    }).join(" ");
+
+    const councilBadges = (l.councils || []).map(c => `
+      <span class="chip" style="font-size:0.68rem;background:var(--bg-2);border:1px solid var(--border);">${c}</span>
+    `).join(" ");
+
+    const propRows = agentProps.map(p => `
+      <div style="padding:6px 8px;background:var(--bg-0);border:1px solid var(--border);border-radius:4px;display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <div style="min-width:0;flex:1;">
+          <div style="font-weight:700;font-size:0.75rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.address}</div>
+          <div style="font-size:0.68rem;color:var(--text-2);">${p.target_postcode || p.postcode_outward || ""} · ${p.council}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+          ${p.rent_pcm ? `<span style="font-size:0.7rem;font-weight:700;color:var(--accent);">£${p.rent_pcm.toLocaleString()}/mo</span>` : ""}
+          <button type="button" class="btn btn-xs" onclick="selectProperty('${p.listing_id}', false, true); if(window.innerWidth<=900){setMobileTab('record');}">Record</button>
+        </div>
+      </div>
+    `).join("");
+
+    drawer.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px;">
+        <div>
+          <div style="font-weight:800;font-size:0.88rem;color:var(--text-0);">${l.agent_name}</div>
+          <div style="font-size:0.72rem;color:var(--text-2);margin-top:2px;">
+            ${l.is_multi_council ? "Cross-Council Landlord Network" : "Single Authority Portfolio"}
+          </div>
+        </div>
+        <button type="button" class="btn btn-xs" onclick="closeTrendDrawer()" style="padding:2px 7px;">✕</button>
+      </div>
+
+      <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px;">
+        <span class="chip chip-blue" style="font-size:0.68rem;font-weight:700;">${l.n_properties} Active Homes</span>
+        ${l.is_multi_council ? `<span class="chip" style="font-size:0.68rem;font-weight:700;background:#4f46e5;color:#fff;">Bridges ${l.councils.length} Councils</span>` : ""}
+        ${l.n_strong > 0 ? `<span class="chip chip-red" style="font-size:0.68rem;font-weight:700;">${l.n_strong} High Severity</span>` : ""}
+        ${l.total_rent_pcm ? `<span class="chip chip-green" style="font-size:0.68rem;font-weight:700;">Est. £${l.total_rent_pcm.toLocaleString()}/mo</span>` : ""}
+      </div>
+
+      <div style="font-size:0.72rem;color:var(--text-1);margin-bottom:6px;">
+        <strong>Operating across:</strong> ${councilBadges || "Unresolved"}
+      </div>
+
+      <div style="font-size:0.72rem;color:var(--text-1);margin-bottom:8px;">
+        <strong>Violations Needing Action:</strong> ${flagsBadges || "None"}
+      </div>
+
+      <div style="font-size:0.72rem;font-weight:700;color:var(--text-0);margin-bottom:6px;">
+        Flagged Homes in Portfolio (${agentProps.length}):
+      </div>
+      <div style="display:flex;flex-direction:column;gap:5px;max-height:130px;overflow-y:auto;padding-right:2px;">
+        ${propRows}
+      </div>
+
+      <div style="margin-top:10px;display:flex;gap:6px;">
+        <button type="button" class="btn btn-sm btn-primary" style="flex:1;" onclick="selectLandlord('${l.agent_name}', true); state.viewMode='map'; document.getElementById('btn-view-map').click();">
+          View on Map
+        </button>
+        <button type="button" class="btn btn-sm" style="flex:1;" onclick="document.getElementById('input-search').value='${l.agent_name}'; state.search='${l.agent_name}'; renderMapAndList();">
+          Filter Listings
+        </button>
+      </div>
+    `;
+    drawer.classList.add("open");
+  }
 
   function buildGraph() {
     graphNodes = [];
     graphEdges = [];
     const nodeById = {};
 
-    const topLandlords = (DATA.landlords || []).slice(0, 28);
+    let targetLandlords = (DATA.landlords || []);
+    if (graphTrendMode === "multi") {
+      targetLandlords = targetLandlords.filter(l => l.is_multi_council);
+    } else if (graphTrendMode === "strong") {
+      targetLandlords = targetLandlords.filter(l => l.n_strong > 0 || l.n_properties >= 3);
+    } else if (graphTrendMode === "top") {
+      targetLandlords = [...targetLandlords].sort((a, b) => b.n_properties - a.n_properties).slice(0, 24);
+    } else {
+      targetLandlords = targetLandlords.slice(0, 36);
+    }
+
     const propsByAgent = {};
     (DATA.properties || []).forEach(p => {
       propsByAgent[p.agent_name] = propsByAgent[p.agent_name] || [];
@@ -3014,8 +3191,9 @@ APP_JS = r"""
     });
 
     const councilSet = new Set();
-    topLandlords.forEach(l => (l.councils || []).forEach(c => councilSet.add(c)));
+    targetLandlords.forEach(l => (l.councils || []).forEach(c => councilSet.add(c)));
     const councilArr = Array.from(councilSet);
+
     councilArr.forEach((cName, idx) => {
       const angle = (2 * Math.PI * idx) / Math.max(1, councilArr.length);
       const id = `council:${cName}`;
@@ -3023,10 +3201,10 @@ APP_JS = r"""
         id,
         label: cName,
         type: "council",
-        r: 15,
+        r: 16,
         color: "#4f46e5",
-        x: Math.cos(angle) * 250,
-        y: Math.sin(angle) * 250,
+        x: Math.cos(angle) * 260,
+        y: Math.sin(angle) * 260,
         vx: 0,
         vy: 0
       };
@@ -3034,18 +3212,18 @@ APP_JS = r"""
       graphNodes.push(n);
     });
 
-    topLandlords.forEach((l, idx) => {
-      const angle = (2 * Math.PI * idx) / Math.max(1, topLandlords.length);
+    targetLandlords.forEach((l, idx) => {
+      const angle = (2 * Math.PI * idx) / Math.max(1, targetLandlords.length);
       const lid = `landlord:${l.agent_name}`;
       const lNode = {
         id: lid,
         label: `${l.agent_name} (${l.n_properties})`,
         agent_name: l.agent_name,
         type: "landlord",
-        r: Math.min(21, 8 + Math.sqrt(l.n_properties) * 2.3),
-        color: l.n_strong > 0 ? "#b91c1c" : "#1d4ed8",
-        x: Math.cos(angle) * 135,
-        y: Math.sin(angle) * 135,
+        r: Math.min(22, 9 + Math.sqrt(l.n_properties) * 2.4),
+        color: l.n_strong > 0 ? "#b91c1c" : (l.is_multi_council ? "#7c3aed" : "#1d4ed8"),
+        x: Math.cos(angle) * 140,
+        y: Math.sin(angle) * 140,
         vx: 0,
         vy: 0,
         meta: l
@@ -3060,20 +3238,20 @@ APP_JS = r"""
         }
       });
 
-      const lProps = (propsByAgent[l.agent_name] || []).slice(0, 14);
+      const lProps = (propsByAgent[l.agent_name] || []).slice(0, 10);
       lProps.forEach((p, pIdx) => {
         const pid = p.listing_id;
-        const pAngle = angle + (pIdx - lProps.length / 2) * 0.15;
+        const pAngle = angle + (pIdx - lProps.length / 2) * 0.18;
         const pNode = {
           id: pid,
           label: p.address,
           listing_id: p.listing_id,
           agent_name: p.agent_name,
           type: "property",
-          r: p.severity === "strong" ? 6.2 : 4.8,
+          r: p.severity === "strong" ? 6.5 : 5.0,
           color: p.severity === "strong" ? "#b91c1c" : "#b45309",
-          x: lNode.x + Math.cos(pAngle) * 44,
-          y: lNode.y + Math.sin(pAngle) * 44,
+          x: lNode.x + Math.cos(pAngle) * 46,
+          y: lNode.y + Math.sin(pAngle) * 46,
           vx: 0,
           vy: 0,
           meta: p
@@ -3084,9 +3262,11 @@ APP_JS = r"""
       });
     });
 
-    const bridgeCount = topLandlords.filter(l => (l.councils || []).length >= 2).length;
+    const multiCount = targetLandlords.filter(l => (l.councils || []).length >= 2).length;
+    const totalRentSum = targetLandlords.reduce((acc, l) => acc + (l.total_rent_pcm || 0), 0);
+    const rentK = totalRentSum > 0 ? ` · £${Math.round(totalRentSum / 1000)}k/mo portfolio rent` : "";
     document.getElementById("graph-stats").textContent =
-      `${graphNodes.length} nodes · ${graphEdges.length} links · ${bridgeCount} multi-council landlords`;
+      `${graphNodes.length} nodes · ${graphEdges.length} links · ${multiCount} multi-council landlords${rentK}`;
   }
 
   function stepGraphPhysics() {
@@ -3156,17 +3336,17 @@ APP_JS = r"""
       ctx.strokeStyle = isHi
         ? "#1d4ed8"
         : (isDark ? "rgba(148, 163, 184, 0.24)" : "rgba(100, 116, 139, 0.28)");
-      ctx.lineWidth = isHi ? 2.0 : 1.0;
+      ctx.lineWidth = isHi ? 2.2 : 1.0;
       ctx.stroke();
     });
 
     graphNodes.forEach(n => {
       const isHi = (state.selectedAgent && n.agent_name === state.selectedAgent) || (state.selectedListingId && n.listing_id === state.selectedListingId);
       ctx.beginPath();
-      ctx.arc(n.x, n.y, isHi ? n.r * 1.22 : n.r, 0, Math.PI * 2);
+      ctx.arc(n.x, n.y, isHi ? n.r * 1.25 : n.r, 0, Math.PI * 2);
       ctx.fillStyle = n.color;
       ctx.fill();
-      ctx.lineWidth = isHi ? 2.4 : 1.2;
+      ctx.lineWidth = isHi ? 2.6 : 1.2;
       ctx.strokeStyle = isDark ? "#0f141c" : "#ffffff";
       ctx.stroke();
 
@@ -3192,51 +3372,145 @@ APP_JS = r"""
     };
   }
 
-  function handleGraphPointerDown(clientX, clientY) {
+  function handleGraphPointerDown(clientX, clientY, isTouch) {
     const { mx, my } = pointerToGraphCoords(clientX, clientY);
-    const hit = graphNodes.find(n => Math.hypot(n.x - mx, n.y - my) <= n.r + 6);
+    const hitRadiusPadding = isTouch ? 14 : 7;
+    const hit = graphNodes.find(n => Math.hypot(n.x - mx, n.y - my) <= n.r + hitRadiusPadding);
     if (hit) {
       draggedNode = hit;
-      if (hit.type === "landlord") selectLandlord(hit.agent_name, false);
-      if (hit.type === "property") selectProperty(hit.listing_id, false, false);
+      if (hit.type === "landlord") {
+        selectLandlord(hit.agent_name, false);
+        showLandlordTrendDrawer(hit.meta);
+      }
+      if (hit.type === "property") {
+        selectProperty(hit.listing_id, false, false);
+      }
       if (hit.type === "council") {
         state.council = hit.label;
         document.getElementById("select-council").value = hit.label;
         refreshAll();
       }
+    } else {
+      isPanning = true;
+      panStart = { x: clientX, y: clientY };
     }
   }
 
-  canvas.addEventListener("mousedown", e => handleGraphPointerDown(e.clientX, e.clientY));
-  window.addEventListener("mouseup", () => { draggedNode = null; });
+  canvas.addEventListener("mousedown", e => handleGraphPointerDown(e.clientX, e.clientY, false));
+  window.addEventListener("mouseup", () => {
+    draggedNode = null;
+    isPanning = false;
+  });
   canvas.addEventListener("mousemove", e => {
-    const { mx, my } = pointerToGraphCoords(e.clientX, e.clientY);
     if (draggedNode) {
+      const { mx, my } = pointerToGraphCoords(e.clientX, e.clientY);
       draggedNode.x = mx;
       draggedNode.y = my;
+    } else if (isPanning) {
+      const dx = e.clientX - panStart.x;
+      const dy = e.clientY - panStart.y;
+      cam.x += dx;
+      cam.y += dy;
+      panStart = { x: e.clientX, y: e.clientY };
+      drawGraph();
     } else {
-      hoveredNode = graphNodes.find(n => Math.hypot(n.x - mx, n.y - my) <= n.r + 4) || null;
+      const { mx, my } = pointerToGraphCoords(e.clientX, e.clientY);
+      hoveredNode = graphNodes.find(n => Math.hypot(n.x - mx, n.y - my) <= n.r + 5) || null;
     }
   });
-  // Touch support for mobile phones
+
+  // Touch gestures for mobile phones (Pan, Drag, Pinch-to-Zoom)
   canvas.addEventListener("touchstart", e => {
     if (e.touches.length === 1) {
-      handleGraphPointerDown(e.touches[0].clientX, e.touches[0].clientY);
+      handleGraphPointerDown(e.touches[0].clientX, e.touches[0].clientY, true);
+    } else if (e.touches.length === 2) {
+      draggedNode = null;
+      isPanning = false;
+      initialPinchDist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
     }
   }, { passive: true });
+
   canvas.addEventListener("touchmove", e => {
-    if (draggedNode && e.touches.length === 1) {
+    if (e.touches.length === 1) {
+      if (draggedNode) {
+        e.preventDefault();
+        const { mx, my } = pointerToGraphCoords(e.touches[0].clientX, e.touches[0].clientY);
+        draggedNode.x = mx;
+        draggedNode.y = my;
+      } else if (isPanning) {
+        e.preventDefault();
+        const dx = e.touches[0].clientX - panStart.x;
+        const dy = e.touches[0].clientY - panStart.y;
+        cam.x += dx;
+        cam.y += dy;
+        panStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        drawGraph();
+      }
+    } else if (e.touches.length === 2 && initialPinchDist) {
       e.preventDefault();
-      const { mx, my } = pointerToGraphCoords(e.touches[0].clientX, e.touches[0].clientY);
-      draggedNode.x = mx;
-      draggedNode.y = my;
+      const currentDist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      if (initialPinchDist > 0 && currentDist > 0) {
+        const scale = currentDist / initialPinchDist;
+        cam.k = Math.min(3.8, Math.max(0.3, cam.k * (scale > 1 ? 1.025 : 0.975)));
+        initialPinchDist = currentDist;
+        drawGraph();
+      }
     }
   }, { passive: false });
-  canvas.addEventListener("touchend", () => { draggedNode = null; });
+
+  canvas.addEventListener("touchend", () => {
+    draggedNode = null;
+    isPanning = false;
+    initialPinchDist = null;
+  });
 
   canvas.addEventListener("wheel", e => {
     e.preventDefault();
-    cam.k = Math.min(2.8, Math.max(0.4, cam.k * (e.deltaY < 0 ? 1.1 : 0.9)));
+    cam.k = Math.min(3.8, Math.max(0.3, cam.k * (e.deltaY < 0 ? 1.12 : 0.88)));
+    drawGraph();
+  }, { passive: false });
+
+  // Floating zoom & expand controls
+  document.getElementById("btn-graph-zoom-in")?.addEventListener("click", () => {
+    cam.k = Math.min(3.8, cam.k * 1.25);
+    drawGraph();
+  });
+  document.getElementById("btn-graph-zoom-out")?.addEventListener("click", () => {
+    cam.k = Math.max(0.25, cam.k * 0.8);
+    drawGraph();
+  });
+  document.getElementById("btn-graph-reset")?.addEventListener("click", () => {
+    cam.x = 0;
+    cam.y = 0;
+    cam.k = 1.0;
+    drawGraph();
+  });
+  document.getElementById("btn-graph-expand")?.addEventListener("click", () => {
+    const gc = document.getElementById("graph-container");
+    const isExp = gc.classList.toggle("fullscreen-expanded");
+    const btn = document.getElementById("btn-graph-expand");
+    if (btn) btn.textContent = isExp ? "✕" : "⤢";
+    setTimeout(() => drawGraph(), 100);
+  });
+
+  // Trend filter buttons
+  ["all", "multi", "strong", "top"].forEach(mode => {
+    document.getElementById(`btn-trend-${mode}`)?.addEventListener("click", e => {
+      graphTrendMode = mode;
+      document.querySelectorAll(".graph-trend-pills button").forEach(b => b.classList.remove("active"));
+      e.currentTarget.classList.add("active");
+      buildGraph();
+      cam.x = 0;
+      cam.y = 0;
+      cam.k = 1.0;
+      drawGraph();
+    });
   });
 
   // --- 3. UI Controls & Modals ---
@@ -3728,12 +4002,28 @@ def render_dashboard_html(payload: dict[str, Any]) -> str:
                         Div(
                             Div(
                                 Span("Landlord & Council Connection Network", style="font-weight:700;font-size:0.84rem;color:var(--text-0);"),
-                                Span("Drag or tap any landlord, property, or council to highlight their connected homes.", style="font-size:0.73rem;color:var(--text-2);margin-left:8px;"),
+                                Span("Reveal portfolio trends, multi-council expansion & repeat violators.", style="font-size:0.73rem;color:var(--text-2);margin-left:8px;"),
+                                cls="graph-title-group",
+                            ),
+                            Div(
+                                Button("All Portfolios", id="btn-trend-all", cls="btn btn-xs active"),
+                                Button("Multi-Council Bridges", id="btn-trend-multi", cls="btn btn-xs", title="Landlords operating across 2+ local authority borders"),
+                                Button("Repeat High Concern", id="btn-trend-strong", cls="btn btn-xs", title="Portfolios containing multiple high-concern violations"),
+                                Button("Top Portfolios", id="btn-trend-top", cls="btn btn-xs", title="Ranked by total flagged properties"),
+                                cls="graph-trend-pills",
                             ),
                             Span(id="graph-stats", style="font-size:0.73rem;color:var(--text-1);font-weight:600;"),
-                            style="padding:9px 14px;background:var(--bg-1);border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;",
+                            cls="graph-top-bar",
+                        ),
+                        Div(
+                            Button("+", id="btn-graph-zoom-in", cls="graph-ctrl-btn", title="Zoom In (or pinch / scroll)"),
+                            Button("−", id="btn-graph-zoom-out", cls="graph-ctrl-btn", title="Zoom Out (or pinch / scroll)"),
+                            Button("↺", id="btn-graph-reset", cls="graph-ctrl-btn", title="Reset View & Center"),
+                            Button("⤢", id="btn-graph-expand", cls="graph-ctrl-btn", title="Expand to Fullscreen View"),
+                            cls="graph-floating-controls",
                         ),
                         NotStr('<canvas id="network-canvas"></canvas>'),
+                        Div(id="graph-trend-drawer", cls="graph-trend-drawer"),
                         id="graph-container",
                     ),
                     Div(
