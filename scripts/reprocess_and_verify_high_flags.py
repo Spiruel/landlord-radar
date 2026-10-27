@@ -6,9 +6,12 @@ high-priority flagged properties that need extra building identity confirmation.
 
 from __future__ import annotations
 
+import argparse
 import datetime as dt
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
 
 import duckdb
@@ -136,21 +139,90 @@ def gather_target_listings(conn: duckdb.DuckDBPyConnection, *, max_total: int = 
     return targets[:max_total]
 
 
+def push_to_github_pages(docs_dir: Path, repo_dir: Path = Path("/tmp/spiruel.github.io")) -> bool:
+    """Sync static dashboard assets to spiruel.github.io repository and push to GitHub."""
+    target_dir = repo_dir / "landlord-radar"
+    if not repo_dir.exists():
+        print(f"Cloning Spiruel/spiruel.github.io into {repo_dir}...")
+        res = subprocess.run(["gh", "repo", "clone", "Spiruel/spiruel.github.io", str(repo_dir)], check=False)
+        if res.returncode != 0:
+            print("Failed to clone spiruel.github.io repo", file=sys.stderr)
+            return False
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Copying {docs_dir} -> {target_dir}...")
+    for item in docs_dir.iterdir():
+        dest = target_dir / item.name
+        if item.is_dir():
+            shutil.copytree(item, dest, dirs_exist_ok=True)
+        else:
+            shutil.copy2(item, dest)
+
+    print("Staging and committing to spiruel.github.io...")
+    subprocess.run(["git", "-C", str(repo_dir), "config", "user.name", "Spiruel"], check=False)
+    subprocess.run(["git", "-C", str(repo_dir), "config", "user.email", "3259632+Spiruel@users.noreply.github.com"], check=False)
+    subprocess.run(["git", "-C", str(repo_dir), "add", "-A", "landlord-radar"], check=True)
+    status_proc = subprocess.run(
+        ["git", "-C", str(repo_dir), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    if not status_proc.stdout.strip():
+        print("No changes in spiruel.github.io to commit.")
+        return True
+
+    now_iso = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
+    commit_msg = f"chore(data): update landlord-radar Street View verifications & static payload ({now_iso})"
+    subprocess.run(["git", "-C", str(repo_dir), "commit", "-m", commit_msg], check=True)
+    print("Pushing to origin master...")
+    push_res = subprocess.run(["git", "-C", str(repo_dir), "push", "origin", "master"], check=False)
+    if push_res.returncode == 0:
+        print("Successfully pushed latest data to spiruel.github.io/landlord-radar!")
+        return True
+    else:
+        print("Failed to push to GitHub Pages.", file=sys.stderr)
+        return False
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--max-total",
+        type=int,
+        default=500,
+        help="Maximum number of listings to verify (default: 500, covers all required properties)",
+    )
+    parser.add_argument(
+        "--push",
+        action="store_true",
+        default=True,
+        help="Push static site payload to spiruel.github.io after completion (default: True)",
+    )
+    parser.add_argument(
+        "--no-push",
+        dest="push",
+        action="store_false",
+        help="Skip pushing to spiruel.github.io",
+    )
+    args = parser.parse_args()
+
     db_path = Path("data/landlord_radar.duckdb")
     cache_root = Path("data/streetview_cache")
     docs_dir = Path("docs")
 
     conn = connect(db_path)
     try:
-        targets = gather_target_listings(conn, max_total=35)
-        print(f"Selected {len(targets)} high-priority listing(s) for Street View + LocalVision verification:")
+        targets = gather_target_listings(conn, max_total=args.max_total)
+        print(f"Selected {len(targets)} required property listing(s) for Street View + LocalVision verification:")
         for i, lid in enumerate(targets, 1):
             print(f"  {i:2d}. {lid}")
         print()
+        sys.stdout.flush()
 
         print("Initializing LocalFrontageVisionModel (CPU)...")
         vision_model = LocalFrontageVisionModel()
+        sys.stdout.flush()
 
         headers = {
             "User-Agent": (
@@ -164,6 +236,7 @@ def main() -> int:
             client.headers.update(headers)
             for idx, lid in enumerate(targets, 1):
                 print(f"[{idx}/{len(targets)}] Verifying {lid}...")
+                sys.stdout.flush()
                 try:
                     res = verify_listing_via_streetview(
                         conn,
@@ -185,16 +258,41 @@ def main() -> int:
                         print(f"      ev: {res.evidence_summary[:160]}")
                 except Exception as exc:
                     print(f"   -> ERROR verifying {lid}: {exc}", file=sys.stderr)
+                sys.stdout.flush()
 
-        print(f"\nCompleted verification for {len(results)} properties.")
-        # Summary
+        print(f"\n=======================================================")
+        print(f"Completed Street View verification for {len(results)} properties.")
+        print(f"=======================================================")
         statuses = pd.Series([r.status for r in results]).value_counts().to_dict()
-        print(f"Status breakdown: {statuses}")
+        print(f"\nStatus breakdown:")
+        for st, count in statuses.items():
+            print(f"  - {st}: {count}")
+
+        # Compute empirical verification impact
+        confirmed_count = sum(1 for r in results if r.status in ("confirmed_match", "ray_confirmed_no_exterior_photo"))
+        refuted_count = sum(1 for r in results if r.status == "refuted_wrong_uprn")
+        ambiguous_count = sum(1 for r in results if r.status == "ambiguous_terrace")
+        no_sv_count = sum(1 for r in results if r.status == "no_streetview_coverage")
+        p_id_boosted = sum(1 for r in results if r.p_identity_after > r.p_identity_before)
+        p_id_suppressed = sum(1 for r in results if r.p_identity_after < r.p_identity_before)
+
+        print(f"\nVerification Impact Summary:")
+        print(f"  • Confirmed specific door/UPRN: {confirmed_count} (boosted address confidence)")
+        print(f"  • Refuted wrong UPRN / false door: {refuted_count} (cleared false positive matches)")
+        print(f"  • Ambiguous terrace/corridor: {ambiguous_count}")
+        print(f"  • No Street View coverage: {no_sv_count}")
+        print(f"  • Identity confidence boosted (p_identity increased): {p_id_boosted}")
+        print(f"  • Identity confidence suppressed (p_identity reduced): {p_id_suppressed}")
 
         # Re-export static bundle
         print(f"\nRe-exporting static site bundle to {docs_dir}...")
         export_static_site(db_path, docs_dir, streetview_cache_dir=cache_root)
         print("Static site re-exported successfully.")
+        sys.stdout.flush()
+
+        if args.push:
+            print("\nPushing updated dataset and dashboard to GitHub Pages...")
+            push_to_github_pages(docs_dir)
 
     finally:
         conn.close()

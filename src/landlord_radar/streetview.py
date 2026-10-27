@@ -935,9 +935,9 @@ def classify_exterior_photo_huggingface(
     photo_url: str = "",
     caption: str = "",
 ) -> tuple[float, str] | None:
-    """Classify exterior vs interior using Hugging Face zero-shot vision-language model.
+    """Classify front streetview frontage vs back garden/rear vs interior using Hugging Face CLIP.
 
-    Returns `(exterior_probability, explanation_reason)` or None if model unavailable.
+    Returns `(exterior_frontage_probability, explanation_reason)` or None if model unavailable.
     """
     model, processor = get_huggingface_clip_model()
     if model is None or processor is None:
@@ -946,16 +946,40 @@ def classify_exterior_photo_huggingface(
         import torch
 
         prompts = [
-            "a street photo of the front exterior facade of a house or residential building",
+            "a photo of the front exterior facade of a house or building",
+            "a photo of a back garden or backyard behind a house",
+            "a photo of a side alleyway or passage beside a house",
             "a photo of an indoor room inside a house such as a bedroom, kitchen, living room, or bathroom",
+            "a floorplan diagram or map",
         ]
         inputs = processor(text=prompts, images=image.convert("RGB"), return_tensors="pt", padding=True)
         with torch.no_grad():
             outputs = model(**inputs)
             probs = outputs.logits_per_image.softmax(dim=-1).cpu().numpy()[0]
-            ext_prob = float(probs[0])
-            reason = f"HF CLIP zero-shot: exterior={ext_prob:.1%}, interior={float(probs[1]):.1%}"
-            return ext_prob, reason
+            front_prob = float(probs[0])
+            garden_prob = float(probs[1])
+            alley_prob = float(probs[2])
+            interior_prob = float(probs[3])
+            doc_prob = float(probs[4])
+
+            rear_or_garden_prob = garden_prob + alley_prob
+            if rear_or_garden_prob > front_prob:
+                reason = (
+                    f"HF CLIP zero-shot: rejected back garden/rear photo "
+                    f"(garden={rear_or_garden_prob:.1%}, front={front_prob:.1%}, interior={interior_prob:.1%})"
+                )
+                # Suppress front_prob so rear garden/alleyway photos are never selected as street frontage
+                front_prob = min(front_prob, 0.15)
+            elif interior_prob > front_prob:
+                reason = (
+                    f"HF CLIP zero-shot: interior={interior_prob:.1%}, front={front_prob:.1%}"
+                )
+            else:
+                reason = (
+                    f"HF CLIP zero-shot: front_frontage={front_prob:.1%}, "
+                    f"garden={rear_or_garden_prob:.1%}, interior={interior_prob:.1%}"
+                )
+            return front_prob, reason
     except Exception:
         return None
 
@@ -1082,13 +1106,23 @@ class LocalFrontageVisionModel:
         h_bot, s_bot, v_bot = bot_band_hsv[:, :, 0], bot_band_hsv[:, :, 1], bot_band_hsv[:, :, 2]
         foliage_mask = (h_bot >= 32.0) & (h_bot <= 92.0) & (s_bot >= 45.0) & (v_bot >= 35.0)
         tarmac_mask = (s_bot <= 38.0) & (v_bot >= 40.0) & (v_bot <= 145.0)
-        ground_score = float(np.clip(np.mean(foliage_mask) * 1.6 + np.mean(tarmac_mask) * 0.65, 0.0, 1.0))
+        foliage_fraction = float(np.mean(foliage_mask))
+        tarmac_fraction = float(np.mean(tarmac_mask))
+        if foliage_fraction > 0.40 and tarmac_fraction < 0.12:
+            ground_score = 0.12  # Penalize expansive grass lawns indicating a back garden rather than street frontage
+        else:
+            ground_score = float(np.clip(foliage_fraction * 0.7 + tarmac_fraction * 1.1, 0.0, 1.0))
 
         # 5. Caption keyword boost/penalty if OpenRent caption includes explicit hints
         cap_lower = caption.lower()
         caption_boost = 0.0
-        if any(w in cap_lower for w in ("front", "exterior", "outside", "street", "building", "house")):
+        if any(w in cap_lower for w in ("front", "street", "facade", "frontage", "exterior front")):
             caption_boost = 0.22
+        elif any(
+            w in cap_lower
+            for w in ("garden", "back garden", "rear", "patio", "yard", "back yard", "lawn", "shed", "decking")
+        ):
+            caption_boost = -0.35
         elif any(
             w in cap_lower
             for w in ("bedroom", "room ", "kitchen", "bathroom", "shower", "toilet", "en-suite", "ensuite", "lounge")
@@ -1452,6 +1486,7 @@ def verify_listing_via_streetview(
                max_by(lng, seen) AS lng,
                max_by(address_raw, seen) AS address_raw,
                max_by(street_key, seen) AS street_key,
+               max_by(primary_number, seen) AS primary_number,
                max_by(postcode_outward, seen) AS postcode_outward,
                max_by(bedrooms, seen) AS bedrooms
         FROM listings
@@ -1465,6 +1500,7 @@ def verify_listing_via_streetview(
     stored_lat = float(row_df.iloc[0]["lat"]) if not row_df.empty and pd.notna(row_df.iloc[0]["lat"]) else None
     stored_lng = float(row_df.iloc[0]["lng"]) if not row_df.empty and pd.notna(row_df.iloc[0]["lng"]) else None
     stored_street = str(row_df.iloc[0]["street_key"]) if not row_df.empty and pd.notna(row_df.iloc[0]["street_key"]) else ""
+    stored_primary_number = int(row_df.iloc[0]["primary_number"]) if not row_df.empty and pd.notna(row_df.iloc[0]["primary_number"]) else None
     stored_outward = str(row_df.iloc[0]["postcode_outward"]) if not row_df.empty and pd.notna(row_df.iloc[0]["postcode_outward"]) else ""
     stored_bedrooms = int(row_df.iloc[0]["bedrooms"]) if not row_df.empty and pd.notna(row_df.iloc[0]["bedrooms"]) else None
 
@@ -1635,8 +1671,11 @@ def verify_listing_via_streetview(
         contrast_sim: float | None = None
         contrast_margin: float | None = None
 
+        is_confirmed_frontage = False
+        target_sim_breakdown: FrontageSimilarityBreakdown | None = None
         if has_exterior and best_ext_img is not None and target_sv_img is not None:
-            target_sim = model.compare_frontages(best_ext_img, target_sv_img).total_similarity
+            target_sim_breakdown = model.compare_frontages(best_ext_img, target_sv_img)
+            target_sim = target_sim_breakdown.total_similarity
             contrast_evals = find_contrasting_street_houses(
                 pano_graph,
                 target_heading_deg=heading,
@@ -1663,6 +1702,20 @@ def verify_listing_via_streetview(
                 if best_contrast.similarity_to_openrent is not None:
                     contrast_sim = best_contrast.similarity_to_openrent
                     contrast_margin = round(target_sim - contrast_sim, 4)
+
+            # Calibrated frontage matching criteria:
+            # 1. Structural + chromatic similarity >= 0.78 with positive margin >= 0.20
+            # 2. OR high similarity >= 0.72 with dense ORB keypoint inliers (>= 20)
+            inliers = target_sim_breakdown.orb_inliers
+            if (
+                target_sim >= 0.78
+                and (contrast_margin is None or contrast_margin >= 0.20)
+            ) or (
+                target_sim >= 0.72
+                and inliers >= 20
+                and (contrast_margin is None or contrast_margin >= 0.15)
+            ):
+                is_confirmed_frontage = True
 
         # 7. Fuse Geometric Ray + Reverse-Geocode Door Lookup + Local Vision Contrastive Signals
         p_after = p_identity_before
@@ -1787,21 +1840,39 @@ def verify_listing_via_streetview(
                 )
             )
 
-        if sv_door_has_fg_epc:
+        is_numbered_listing = bool(
+            stored_primary_number is not None
+            and resolved_door is not None
+            and stored_primary_number == resolved_door
+        )
+
+        is_frontage_mismatch = bool(
+            has_exterior
+            and target_sim is not None
+            and not is_confirmed_frontage
+            and ((contrast_margin is not None and contrast_margin < 0.18) or target_sim < 0.72)
+        )
+
+        if is_confirmed_frontage:
+            status = "confirmed_match"
+            p_after = round(min(0.96, max(p_identity_before, 0.92)), 4)
+            ev_parts.append(
+                "CONFIRMED TARGET FRONTAGE: OpenRent exterior photo matches Street View "
+                "target frontage with high structural fidelity and positive discriminative margin over down-street contrast house."
+            )
+            if sv_door_has_fg_epc:
+                ev_parts.append(
+                    f"CONFIRMED MEES BREACH: Matched target building '{target_display_address}' "
+                    f"holds an EPC rated Band {'/'.join(dict.fromkeys(sv_door_epc_bands))}."
+                )
+        elif is_numbered_listing and sv_door_has_fg_epc:
             status = "confirmed_match"
             p_after = round(min(0.96, max(p_identity_before, 0.91)), 4)
             ev_parts.append(
-                f"CONFIRMED EXACT DOOR & MEES BREACH: Target building door "
+                f"CONFIRMED EXACT DOOR & MEES BREACH: Listing-advertised door "
                 f"'{target_display_address}' matches an EPC rated Band {'/'.join(dict.fromkeys(sv_door_epc_bands))}."
             )
-        elif has_exterior and target_sim is not None and (contrast_margin is None or contrast_margin >= 0.03) and target_sim >= 0.54:
-            status = "confirmed_match"
-            p_after = round(min(0.96, max(p_identity_before, 0.89)), 4)
-            ev_parts.append(
-                "CONFIRMED TARGET FRONTAGE: OpenRent exterior photo matches Street View "
-                "target frontage with positive discriminative margin over down-street contrast house."
-            )
-        elif sv_door_epc_bands and not sv_door_has_fg_epc:
+        elif sv_door_epc_bands and not sv_door_has_fg_epc and (is_confirmed_frontage or is_numbered_listing or (top_ray is not None and top_ray.dist_from_pin_m <= 4.0)):
             status = "refuted_wrong_uprn"
             p_after = round(max(0.15, p_identity_before * 0.40), 4)
             if sv_door_has_licence:
@@ -1814,6 +1885,13 @@ def verify_listing_via_streetview(
                     f"REFUTED MEES BREACH: Exact SV door '{target_display_address}' "
                     f"is EPC Band {'/'.join(dict.fromkeys(sv_door_epc_bands))} (compliant with MEES minimum Band E floor)."
                 )
+        elif is_frontage_mismatch:
+            status = "refuted_wrong_uprn"
+            p_after = round(max(0.20, p_identity_before * 0.50), 4)
+            ev_parts.append(
+                f"FRONTAGE MISMATCH: OpenRent exterior photo does not match target Street View "
+                f"frontage (S={target_sim:.3f}, margin={contrast_margin:+.3f} < +0.200 threshold)."
+            )
         elif top_ray is not None and top_ray.has_epc and top_ray.epc_rating and top_ray.epc_rating.upper() not in ("F", "G") and "mees_breach" in flag_ev_str:
             status = "refuted_wrong_uprn"
             p_after = round(max(0.15, p_identity_before * 0.40), 4)
@@ -1829,15 +1907,8 @@ def verify_listing_via_streetview(
                 f"building {top_ray.uprn if top_ray else ''} ({pano_graph.reverse_address or 'unlinked door'}), "
                 "not the nearest Band F/G EPC neighbour."
             )
-        elif has_exterior and contrast_margin is not None and contrast_margin < -0.04:
-            status = "refuted_wrong_uprn"
-            p_after = round(max(0.20, p_identity_before * 0.55), 4)
-            ev_parts.append(
-                "FRONTAGE MISMATCH: OpenRent exterior photo is less similar to target Street View "
-                "than to contrasting street house."
-            )
         elif top_ray is not None and top_ray.lateral_offset_m <= 5.0 and top_ray.dist_from_pin_m <= 8.0:
-            status = "confirmed_match" if has_exterior else "ray_confirmed_no_exterior_photo"
+            status = "confirmed_match" if is_confirmed_frontage else "ray_confirmed_no_exterior_photo"
             p_after = round(min(0.86, max(p_identity_before, p_identity_before + 0.14)), 4)
             if not has_exterior:
                 ev_parts.append(
