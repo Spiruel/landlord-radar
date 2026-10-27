@@ -68,7 +68,7 @@ from .store import (
     load_foi_requests,
     property_rollup,
 )
-from .triage import compute_shadow_hmo_evasion_score
+from .triage import StreetAlternativeContext, compute_shadow_hmo_evasion_score
 
 # ---------------------------------------------------------------------------
 # Statutory & Methodological Glossary
@@ -534,6 +534,70 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
     except Exception:
         epc_by_id = {}
 
+    # Aggregate street-level licence and EPC context across target streets
+    street_alternatives_by_key: dict[tuple[str, str], StreetAlternativeContext] = {}
+    try:
+        street_alt_query = """
+        WITH target_streets AS (
+            SELECT DISTINCT street_key, postcode_outward
+            FROM listings
+            WHERE street_key IS NOT NULL AND street_key != ''
+        ),
+        street_licences AS (
+            SELECT l.street_key, l.postcode_outward,
+                   count(*) AS n_licences,
+                   count(*) FILTER (WHERE l.scheme ILIKE '%mandatory%') AS n_mandatory,
+                   count(*) FILTER (WHERE l.scheme ILIKE '%additional%') AS n_additional,
+                   count(*) FILTER (WHERE l.scheme ILIKE '%selective%') AS n_selective,
+                   max(coalesce(l.max_persons, l.licensed_rooms, 0)) AS max_licence_capacity
+            FROM licences l
+            JOIN target_streets t ON t.street_key = l.street_key AND (t.postcode_outward = l.postcode_outward OR t.postcode_outward IS NULL)
+            GROUP BY l.street_key, l.postcode_outward
+        ),
+        street_epcs AS (
+            SELECT e.street_key, e.postcode_outward,
+                   count(*) AS n_epcs,
+                   count(*) FILTER (WHERE e.current_band IN ('A', 'B', 'C', 'D', 'E')) AS n_compliant_epcs,
+                   count(*) FILTER (WHERE e.current_band IN ('F', 'G')) AS n_noncompliant_epcs,
+                   max(e.habitable_rooms) AS max_habitable_rooms
+            FROM epc_records e
+            JOIN target_streets t ON t.street_key = e.street_key AND (t.postcode_outward = e.postcode_outward OR t.postcode_outward IS NULL)
+            GROUP BY e.street_key, e.postcode_outward
+        )
+        SELECT t.street_key, t.postcode_outward,
+               coalesce(sl.n_licences, 0) AS n_licences,
+               coalesce(sl.n_mandatory, 0) AS n_mandatory,
+               coalesce(sl.n_additional, 0) AS n_additional,
+               coalesce(sl.n_selective, 0) AS n_selective,
+               coalesce(sl.max_licence_capacity, 0) AS max_licence_capacity,
+               coalesce(se.n_compliant_epcs, 0) AS n_compliant_epcs,
+               coalesce(se.n_noncompliant_epcs, 0) AS n_noncompliant_epcs,
+               se.max_habitable_rooms
+        FROM target_streets t
+        LEFT JOIN street_licences sl ON sl.street_key = t.street_key AND (sl.postcode_outward = t.postcode_outward OR (sl.postcode_outward IS NULL AND t.postcode_outward IS NULL))
+        LEFT JOIN street_epcs se ON se.street_key = t.street_key AND (se.postcode_outward = t.postcode_outward OR (se.postcode_outward IS NULL AND t.postcode_outward IS NULL))
+        """
+        alt_df = conn.execute(street_alt_query).fetchdf()
+        for r in alt_df.to_dict("records"):
+            sk = str(r["street_key"] or "").strip().lower()
+            pco = str(r["postcode_outward"] or "").strip().upper()
+            mhr = int(r["max_habitable_rooms"]) if pd.notna(r.get("max_habitable_rooms")) else None
+            ctx = StreetAlternativeContext(
+                n_licences=int(r["n_licences"] or 0),
+                n_mandatory=int(r["n_mandatory"] or 0),
+                n_additional=int(r["n_additional"] or 0),
+                n_selective=int(r["n_selective"] or 0),
+                max_licence_capacity=int(r["max_licence_capacity"] or 0),
+                n_compliant_epcs=int(r["n_compliant_epcs"] or 0),
+                n_noncompliant_epcs=int(r["n_noncompliant_epcs"] or 0),
+                max_habitable_rooms=mhr,
+            )
+            street_alternatives_by_key[(sk, pco)] = ctx
+            if (sk, "") not in street_alternatives_by_key:
+                street_alternatives_by_key[(sk, "")] = ctx
+    except Exception:
+        street_alternatives_by_key = {}
+
     today = dt.date.today()
     properties_list: list[dict[str, Any]] = []
     for row in rollup_df.to_dict("records"):
@@ -719,6 +783,112 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                 "score": round(0.40 + ev_score / 200.0, 2),
             })
 
+        # Street Alternative Cross-Check against Flags
+        sk_norm = str(c_info.get("street_key") or "").strip().lower()
+        pco_norm = p_out.strip().upper()
+        street_ctx = (
+            street_alternatives_by_key.get((sk_norm, pco_norm))
+            or street_alternatives_by_key.get((sk_norm, ""))
+            or StreetAlternativeContext()
+        )
+        is_sv_confirmed = bool(
+            sv_info
+            and sv_info.get("has_exterior_photo")
+            and sv_info.get("status") == "confirmed_match"
+        )
+
+        street_alt_status = "neutral"
+        street_alt_label = None
+        street_alt_note = None
+
+        if is_sv_confirmed:
+            street_alt_status = "exempt_sv_confirmed"
+            street_alt_label = "Street View Confirmed (Exempt from Ambiguity Discount)"
+            door_disp = (
+                sv_info.get("sv_reverse_address")
+                or (f"door {sv_info.get('inferred_door_number')}" if sv_info.get("inferred_door_number") else "exact door")
+            )
+            street_alt_note = (
+                f"Street View check has confirmed the exact building address ({door_disp}). "
+                "Exempt from street-level alternative ambiguity discounting."
+            )
+        else:
+            # Check if potential alternative properties on this street fulfil the requirements
+            has_alt = False
+            alt_reasons = []
+            no_alt_count = 0
+
+            # 1. Mandatory HMO licensing
+            if "no_licence_mandatory" in active_flag_kinds:
+                req_beds = b_val or 5
+                if street_ctx.n_mandatory > 0 or street_ctx.max_licence_capacity >= req_beds:
+                    has_alt = True
+                    alt_reasons.append(f"{street_ctx.n_licences} licence(s) on street ({street_ctx.n_mandatory} mandatory)")
+                elif street_ctx.n_licences == 0:
+                    no_alt_count += 1
+
+            # 2. Additional HMO licensing
+            if "no_licence_additional" in active_flag_kinds:
+                if street_ctx.n_additional > 0 or street_ctx.n_licences > 0:
+                    has_alt = True
+                    alt_reasons.append(f"{street_ctx.n_licences} licence(s) on street ({street_ctx.n_additional} additional)")
+                elif street_ctx.n_licences == 0:
+                    no_alt_count += 1
+
+            # 3. Selective licensing
+            if "no_licence_selective" in active_flag_kinds:
+                if street_ctx.n_selective > 0 or street_ctx.n_licences > 0:
+                    has_alt = True
+                    alt_reasons.append(f"{street_ctx.n_selective} selective licence(s) on street")
+                elif street_ctx.n_licences == 0:
+                    no_alt_count += 1
+
+            # 4. MEES cold home
+            if "mees_breach" in active_flag_kinds:
+                if street_ctx.n_compliant_epcs > 0:
+                    has_alt = True
+                    alt_reasons.append(f"{street_ctx.n_compliant_epcs} compliant EPC(s) (Band A–E) on street")
+                elif street_ctx.n_compliant_epcs == 0 and street_ctx.n_noncompliant_epcs > 0:
+                    no_alt_count += 1
+
+            # 5. Room count inflation
+            if "room_count_inflation" in active_flag_kinds:
+                if street_ctx.max_habitable_rooms is not None and b_val and street_ctx.max_habitable_rooms >= b_val:
+                    has_alt = True
+                    alt_reasons.append(f"building with {street_ctx.max_habitable_rooms} habitable rooms exists on street")
+                elif street_ctx.max_habitable_rooms is not None and b_val and street_ctx.max_habitable_rooms < b_val:
+                    no_alt_count += 1
+
+            if has_alt:
+                # Potential compliant alternative exists on the same street!
+                # Reduce score of the property being illegal to hedge against address-matching false positives.
+                street_alt_status = "discounted_alternative_exists"
+                street_alt_label = "Street Alternative Found (Score Discounted)"
+                joined_alts = "; ".join(alt_reasons)
+                street_alt_note = (
+                    f"A potential property on this street fulfils the requirements ({joined_alts}). "
+                    "Because this advert omits a door number and Street View has not confirmed the facade, "
+                    "this listing could be a false positive for a compliant home. Confidence discounted."
+                )
+                p_id = round(p_id * 0.65, 4)
+                p_jt = round(p_id * p_br, 4)
+                if sev == "strong":
+                    sev = "review"
+                ev_list.insert(0, f"CAVEAT: {street_alt_note}")
+            elif no_alt_count > 0 and not is_provisional and not (is_mees_refuted and sev == "review"):
+                # No other alternative exists on the entire street; signal is strong!
+                street_alt_status = "strong_no_alternatives"
+                street_alt_label = "Definitive Street Signal (Zero Compliant Alternatives)"
+                street_alt_note = (
+                    f"Zero compliant properties or licences exist on {sk_norm or 'this street'}. "
+                    "Regardless of which building on the street this unnumbered advert represents, "
+                    "no compliant alternative exists in official registers. Signal is strong."
+                )
+                sev = "strong"
+                p_id = max(p_id, 0.90)
+                p_jt = round(p_id * p_br, 4)
+                ev_list.insert(0, f"CONFIRMATION: {street_alt_note}")
+
         properties_list.append({
             "listing_id": lid,
             "address": str(row.get("address_raw") or lid),
@@ -744,6 +914,10 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             "all_flag_kinds": active_flag_kinds,
             "refuted_flags": refuted_flags,
             "is_mees_refuted": is_mees_refuted,
+            "street_alternative_status": street_alt_status,
+            "street_alternative_label": street_alt_label,
+            "street_alternative_note": street_alt_note,
+            "is_sv_confirmed": is_sv_confirmed,
             "reasons_parsed": active_reasons,
             "reasons_raw": "; ".join(
                 (f"{r['kind']} [{r['qualifier']}]" if r.get("qualifier") else str(r["kind"]))
@@ -1597,6 +1771,41 @@ html[data-theme="dark"] .tag-shadow { background: rgba(190, 18, 60, 0.28); color
 }
 .evasion-risk-card.low-risk {
   border-left: 3px solid var(--border-strong);
+}
+.street-alt-banner {
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-size: 0.71rem;
+  line-height: 1.45;
+  margin-top: 6px;
+  border: 1px solid var(--border);
+}
+.street-alt-banner.exempt {
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(16, 185, 129, 0.4);
+  color: #065f46;
+}
+html[data-theme="dark"] .street-alt-banner.exempt {
+  background: rgba(16, 185, 129, 0.16);
+  color: #a7f3d0;
+}
+.street-alt-banner.discounted {
+  background: rgba(245, 158, 11, 0.08);
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #92400e;
+}
+html[data-theme="dark"] .street-alt-banner.discounted {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+}
+.street-alt-banner.strong {
+  background: rgba(107, 33, 168, 0.08);
+  border-color: rgba(107, 33, 168, 0.4);
+  color: #6b21a8;
+}
+html[data-theme="dark"] .street-alt-banner.strong {
+  background: rgba(107, 33, 168, 0.16);
+  color: #e9d5ff;
 }
 /* OpenRent Listing Info Box */
 .openrent-infobox {
@@ -2497,6 +2706,15 @@ APP_JS = r"""
 
       const addrBadgeHtml = `<span class="chip ${addrConf.cls}">${addrConf.badge}</span>`;
 
+      let streetAltBadgeHtml = "";
+      if (p.street_alternative_status === "exempt_sv_confirmed") {
+        streetAltBadgeHtml = `<span class="chip tag-sv" title="Exact door verified via Street View; exempt from street alternative ambiguity discount">SV Confirmed</span>`;
+      } else if (p.street_alternative_status === "discounted_alternative_exists") {
+        streetAltBadgeHtml = `<span class="chip tag-review" title="${p.street_alternative_note || ''}">Street Alt Found (Discounted)</span>`;
+      } else if (p.street_alternative_status === "strong_no_alternatives") {
+        streetAltBadgeHtml = `<span class="chip tag-mandatory" title="${p.street_alternative_note || ''}">Definitive Street Signal</span>`;
+      }
+
       card.innerHTML = `
         <div class="card-top">
           <div class="card-addr">${p.address}</div>
@@ -2511,7 +2729,7 @@ APP_JS = r"""
           <span>${p.council}</span>
           <span>Landlord: <strong>${p.agent_name}</strong>${portfolioCount > 1 ? ` (${portfolioCount} listings)` : ""}</span>
         </div>
-        <div class="card-tags">${tagsHtml}${addrBadgeHtml}</div>
+        <div class="card-tags">${tagsHtml}${addrBadgeHtml}${streetAltBadgeHtml}</div>
         <div class="card-footer-links">
           <a class="direct-link" href="${url}" target="_blank" rel="noopener" onclick="event.stopPropagation();">View on OpenRent ↗</a>
           <span style="color:var(--text-2);font-size:0.69rem;">Click card for full details →</span>
@@ -3003,6 +3221,27 @@ APP_JS = r"""
       `;
     }
 
+    let streetAltHtml = "";
+    if (p.street_alternative_status === "exempt_sv_confirmed") {
+      streetAltHtml = `
+        <div class="street-alt-banner exempt">
+          <strong>Street View Exemption:</strong> ${p.street_alternative_note}
+        </div>
+      `;
+    } else if (p.street_alternative_status === "discounted_alternative_exists") {
+      streetAltHtml = `
+        <div class="street-alt-banner discounted">
+          <strong>Address Match Ambiguity Hedge:</strong> ${p.street_alternative_note}
+        </div>
+      `;
+    } else if (p.street_alternative_status === "strong_no_alternatives") {
+      streetAltHtml = `
+        <div class="street-alt-banner strong">
+          <strong>Definitive Street Signal:</strong> ${p.street_alternative_note}
+        </div>
+      `;
+    }
+
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
         <div>
@@ -3078,6 +3317,7 @@ APP_JS = r"""
         <div style="display:flex;flex-direction:column;gap:4px;">
           ${trailSteps.join("")}
         </div>
+        ${streetAltHtml}
         <div style="margin-top:6px;font-size:0.70rem;color:var(--text-2);line-height:1.4;">
           <strong>Confidence Metric:</strong> Address match probability is <strong>${(p.top_p_identity * 100).toFixed(0)}%</strong> with an uncertainty radius of <strong>±${p.uncertainty_radius_m}m</strong>. ${addrConf.summary}
         </div>

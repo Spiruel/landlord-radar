@@ -1636,6 +1636,191 @@ def check_shadow_hmo_indicators(
     ]
 
 
+@dataclass(frozen=True)
+class StreetAlternativeContext:
+    n_licences: int = 0
+    n_mandatory: int = 0
+    n_additional: int = 0
+    n_selective: int = 0
+    max_licence_capacity: int = 0
+    n_compliant_epcs: int = 0
+    n_noncompliant_epcs: int = 0
+    max_habitable_rooms: int | None = None
+
+
+def evaluate_street_alternatives(
+    listing: Listing,
+    flags: list[Flag],
+    street_ctx: StreetAlternativeContext,
+    *,
+    is_sv_confirmed: bool = False,
+) -> tuple[list[Flag], str, list[str]]:
+    """Check potential alternative properties on the street that fulfil the legal requirement.
+
+    If a potential compliant alternative exists on the street, reduces the score / severity
+    of the listing being illegal to hedge against address-matching false positives.
+    If no compliant alternative exists on the street, the signal is strong.
+    Exempts listings where Street View has visually confirmed the exact address.
+    """
+    if is_sv_confirmed:
+        notes = [
+            "Street View facade verified at door location. Exempt from street-level alternative ambiguity discounting."
+        ]
+        return flags, "exempt_sv_confirmed", notes
+
+    updated_flags: list[Flag] = []
+    notes: list[str] = []
+    has_discounted_flag = False
+    has_strong_street_flag = False
+
+    for flag in flags:
+        discounted = False
+        strong_confirmed = False
+        new_p_id = flag.p_identity
+        new_p_br = flag.p_breach
+        new_sev = flag.severity
+        new_ev = list(flag.evidence)
+
+        if flag.kind == FlagKind.NO_LICENCE_MANDATORY:
+            beds = listing.bedrooms or 5
+            if street_ctx.n_mandatory > 0 or street_ctx.max_licence_capacity >= beds:
+                discounted = True
+                new_p_id = round(flag.p_identity * 0.65, 4)
+                new_p_br = round(flag.p_breach * 0.85, 4)
+                new_sev = Severity.REVIEW
+                note = (
+                    f"Street alternative found: {street_ctx.n_licences} licence(s) on street "
+                    f"({street_ctx.n_mandatory} mandatory). Unnumbered advert may match a licensed "
+                    "building; breach confidence discounted to prevent false positive."
+                )
+                new_ev.append(note)
+                notes.append(note)
+            elif street_ctx.n_licences == 0:
+                strong_confirmed = True
+                new_sev = Severity.STRONG
+                note = (
+                    "Definitive street absence: 0 licences exist on this entire street in the register. "
+                    "No compliant alternative exists; signal is strong regardless of door number."
+                )
+                new_ev.append(note)
+                notes.append(note)
+
+        elif flag.kind == FlagKind.NO_LICENCE_ADDITIONAL:
+            if street_ctx.n_additional > 0 or street_ctx.n_licences > 0:
+                discounted = True
+                new_p_id = round(flag.p_identity * 0.65, 4)
+                new_sev = Severity.REVIEW
+                note = (
+                    f"Street alternative found: {street_ctx.n_licences} licence(s) on street "
+                    f"({street_ctx.n_additional} additional). Unnumbered advert may match a licensed building; "
+                    "confidence discounted."
+                )
+                new_ev.append(note)
+                notes.append(note)
+            elif street_ctx.n_licences == 0:
+                strong_confirmed = True
+                new_sev = Severity.STRONG
+                note = "Definitive street absence: 0 licences on entire street in register (Signal: Strong)."
+                new_ev.append(note)
+                notes.append(note)
+
+        elif flag.kind == FlagKind.NO_LICENCE_SELECTIVE:
+            if street_ctx.n_selective > 0 or street_ctx.n_licences > 0:
+                discounted = True
+                new_p_id = round(flag.p_identity * 0.65, 4)
+                new_sev = Severity.REVIEW
+                note = (
+                    f"Street alternative found: {street_ctx.n_selective} selective licence(s) on street. "
+                    "Score discounted for match ambiguity."
+                )
+                new_ev.append(note)
+                notes.append(note)
+            elif street_ctx.n_licences == 0:
+                strong_confirmed = True
+                new_sev = Severity.STRONG
+                note = "Definitive street absence: 0 licences on entire street in register (Signal: Strong)."
+                new_ev.append(note)
+                notes.append(note)
+
+        elif flag.kind == FlagKind.MEES_BREACH:
+            if street_ctx.n_compliant_epcs > 0:
+                discounted = True
+                new_p_id = round(flag.p_identity * 0.65, 4)
+                new_sev = Severity.REVIEW
+                note = (
+                    f"Street alternative found: {street_ctx.n_compliant_epcs} compliant EPC(s) (Band A–E) "
+                    "exist on this street. Unnumbered advert may belong to a compliant building; "
+                    "MEES breach score discounted."
+                )
+                new_ev.append(note)
+                notes.append(note)
+            elif street_ctx.n_compliant_epcs == 0 and street_ctx.n_noncompliant_epcs > 0:
+                strong_confirmed = True
+                new_sev = Severity.STRONG
+                note = "Definitive street non-compliance: Every EPC record on this street is Band F or G (Signal: Strong)."
+                new_ev.append(note)
+                notes.append(note)
+
+        elif flag.kind == FlagKind.ROOM_COUNT_INFLATION:
+            if (
+                street_ctx.max_habitable_rooms is not None
+                and listing.bedrooms is not None
+                and street_ctx.max_habitable_rooms >= listing.bedrooms
+            ):
+                discounted = True
+                new_p_id = round(flag.p_identity * 0.70, 4)
+                new_sev = Severity.REVIEW
+                note = (
+                    f"Street alternative found: building with {street_ctx.max_habitable_rooms} habitable rooms "
+                    "exists on street. Unnumbered advert may match this larger building; score discounted."
+                )
+                new_ev.append(note)
+                notes.append(note)
+            elif (
+                street_ctx.max_habitable_rooms is not None
+                and listing.bedrooms is not None
+                and street_ctx.max_habitable_rooms < listing.bedrooms
+            ):
+                strong_confirmed = True
+                new_sev = Severity.STRONG
+                note = (
+                    f"Definitive street ceiling: Largest EPC on street has only {street_ctx.max_habitable_rooms} "
+                    f"habitable rooms; advert ({listing.bedrooms} beds) exceeds every building on street (Signal: Strong)."
+                )
+                new_ev.append(note)
+                notes.append(note)
+
+        if discounted:
+            has_discounted_flag = True
+        if strong_confirmed:
+            has_strong_street_flag = True
+
+        updated_flags.append(
+            Flag(
+                listing_id=flag.listing_id,
+                kind=flag.kind,
+                p_identity=new_p_id,
+                p_breach=new_p_br,
+                severity=new_sev,
+                evidence=new_ev,
+                statute=flag.statute,
+                needs_human=flag.needs_human,
+                geo_matched=flag.geo_matched,
+                street_level_aggregate=flag.street_level_aggregate,
+                stale_ground_truth=flag.stale_ground_truth,
+            )
+        )
+
+    if has_discounted_flag:
+        status = "discounted_alternative_exists"
+    elif has_strong_street_flag:
+        status = "strong_no_alternatives"
+    else:
+        status = "neutral"
+
+    return updated_flags, status, notes
+
+
 def review_queue(results: list[TriageResult], *, min_score: float = 0.5) -> list[Flag]:
     """Flags ordered for a human, highest joint posterior first.
 

@@ -376,3 +376,106 @@ def test_shadow_hmo_evasion_in_frontend_payload(tmp_path):
     assert any("Price distortion" in s for s in p["evasion_signals"])
     assert any("Floor area compression" in s for s in p["evasion_signals"])
     assert any("Communal cleaner" in s for s in p["evasion_signals"])
+
+
+def test_evaluate_street_alternatives_discounts_when_licence_exists_on_street():
+    from types import SimpleNamespace
+    from landlord_radar.schema import Flag, FlagKind, Severity
+    from landlord_radar.triage import StreetAlternativeContext, evaluate_street_alternatives
+
+    listing = SimpleNamespace(listing_id="listing-street-1", bedrooms=5)
+    flag = Flag(
+        listing_id="listing-street-1",
+        kind=FlagKind.NO_LICENCE_MANDATORY,
+        severity=Severity.STRONG,
+        p_identity=0.90,
+        p_breach=0.85,
+        evidence=["No licence for door 12."],
+    )
+    # A mandatory licence exists on the same street
+    street_ctx = StreetAlternativeContext(
+        n_licences=2,
+        n_mandatory=1,
+        max_licence_capacity=6,
+    )
+
+    updated_flags, status, notes = evaluate_street_alternatives(
+        listing,  # type: ignore[arg-type]
+        [flag],
+        street_ctx,
+        is_sv_confirmed=False,
+    )
+    assert status == "discounted_alternative_exists"
+    assert len(updated_flags) == 1
+    # Confidence discounted to prevent false positive from address matching
+    assert updated_flags[0].p_identity < 0.90
+    assert updated_flags[0].severity == Severity.REVIEW
+    assert any("Street alternative found" in e for e in updated_flags[0].evidence)
+
+
+def test_evaluate_street_alternatives_strong_when_zero_licences_on_street():
+    from types import SimpleNamespace
+    from landlord_radar.schema import Flag, FlagKind, Severity
+    from landlord_radar.triage import StreetAlternativeContext, evaluate_street_alternatives
+
+    listing = SimpleNamespace(listing_id="listing-street-2", bedrooms=5)
+    flag = Flag(
+        listing_id="listing-street-2",
+        kind=FlagKind.NO_LICENCE_MANDATORY,
+        severity=Severity.REVIEW,
+        p_identity=0.75,
+        p_breach=0.85,
+        evidence=["No licence found."],
+    )
+    # Zero licences on the entire street
+    street_ctx = StreetAlternativeContext(
+        n_licences=0,
+        n_mandatory=0,
+    )
+
+    updated_flags, status, notes = evaluate_street_alternatives(
+        listing,  # type: ignore[arg-type]
+        [flag],
+        street_ctx,
+        is_sv_confirmed=False,
+    )
+    assert status == "strong_no_alternatives"
+    assert len(updated_flags) == 1
+    # Severity elevated to strong because no compliant alternative exists on the street
+    assert updated_flags[0].severity == Severity.STRONG
+    assert any("Definitive street absence" in e for e in updated_flags[0].evidence)
+
+
+def test_evaluate_street_alternatives_exempt_when_streetview_confirmed():
+    from types import SimpleNamespace
+    from landlord_radar.schema import Flag, FlagKind, Severity
+    from landlord_radar.triage import StreetAlternativeContext, evaluate_street_alternatives
+
+    listing = SimpleNamespace(listing_id="listing-street-3", bedrooms=5)
+    flag = Flag(
+        listing_id="listing-street-3",
+        kind=FlagKind.NO_LICENCE_MANDATORY,
+        severity=Severity.STRONG,
+        p_identity=0.95,
+        p_breach=0.90,
+        evidence=["No licence for door 10."],
+    )
+    # A licence exists on the street, but Street View confirmed the exact door
+    street_ctx = StreetAlternativeContext(
+        n_licences=5,
+        n_mandatory=2,
+        max_licence_capacity=8,
+    )
+
+    updated_flags, status, notes = evaluate_street_alternatives(
+        listing,  # type: ignore[arg-type]
+        [flag],
+        street_ctx,
+        is_sv_confirmed=True,
+    )
+    assert status == "exempt_sv_confirmed"
+    assert len(updated_flags) == 1
+    # Exempt from ambiguity discount: confidence and severity preserved
+    assert updated_flags[0].p_identity == 0.95
+    assert updated_flags[0].severity == Severity.STRONG
+    assert "Exempt from street-level alternative ambiguity discounting" in notes[0]
