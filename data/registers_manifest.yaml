@@ -31,3 +31,7 @@ registers:
   council: Southwark
   snapshot_date: '2026-04-29'
   wdtk_source: https://www.whatdotheyknow.com/request/foi_request_full_hmo_licensing_r_9#incoming-3399734
+- path: birmingham_hmo_register.xlsx
+  council: Birmingham
+  snapshot_date: '2026-10-26'
+  wdtk_source: https://www.whatdotheyknow.com/request/hmo_register_current_licences_wi#incoming-3606804

@@ -152,6 +152,11 @@ def test_fasthtml_app_routes_and_static_export(tmp_path):
     assert "Cohort Statistical Benchmark" in res_html.text
     assert "Operational Footprint" in res_html.text
     assert "Est. Rent at Risk (RRO)" in res_html.text
+    # Mobile UX additions (Locate Me, Bottom-sheet backdrop & drag handle, sticky action bar)
+    assert 'id="btn-locate-me"' in res_html.text
+    assert 'id="graph-trend-drawer-backdrop"' in res_html.text
+    assert 'mobile-inspector-action-bar' in res_html.text
+    assert 'drawer-drag-handle' in res_html.text
 
     # Divider & section borders
     assert 'id="right-panel-divider"' in res_html.text

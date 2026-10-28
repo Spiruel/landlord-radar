@@ -2385,6 +2385,25 @@ details.expandable-box[open] > summary::after {
   border-top-color: var(--accent);
   background: var(--bg-subtle);
 }
+/* Mobile Drawer Backdrop & Sticky Action Bar */
+.drawer-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(17, 24, 39, 0.45);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  z-index: 1400;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  pointer-events: none;
+}
+.drawer-drag-handle {
+  display: none;
+}
+.mobile-inspector-action-bar {
+  display: none;
+}
 /* Responsive Tablet & Mobile Phone Breakpoints */
 @media (max-width: 1180px) {
   .kpi-strip { display: none; }
@@ -2467,6 +2486,77 @@ details.expandable-box[open] > summary::after {
   }
   .modal-card {
     padding: 16px;
+  }
+  .drawer-backdrop.open {
+    display: block;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .graph-trend-drawer {
+    position: fixed !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    top: auto !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 85vh !important;
+    border-radius: 18px 18px 0 0 !important;
+    border-left: none !important;
+    border-right: none !important;
+    border-bottom: none !important;
+    border-top: 2px solid var(--accent) !important;
+    padding: 8px 16px calc(16px + env(safe-area-inset-bottom, 12px)) 16px !important;
+    box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.3) !important;
+    transform: translateY(100%);
+    transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    z-index: 1500 !important;
+    display: block !important;
+    pointer-events: none;
+    visibility: hidden;
+  }
+  .graph-trend-drawer.open {
+    transform: translateY(0);
+    pointer-events: auto;
+    visibility: visible;
+  }
+  .drawer-drag-handle {
+    display: block;
+    width: 44px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--border-strong);
+    margin: 2px auto 10px auto;
+    cursor: pointer;
+  }
+  .mobile-inspector-action-bar {
+    display: flex;
+    position: sticky;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    padding: 8px 10px;
+    background: var(--bg-glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid var(--border-strong);
+    gap: 6px;
+    z-index: 100;
+    box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.1);
+    margin-top: 12px;
+  }
+  .mobile-inspector-action-bar .btn {
+    flex: 1;
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 8px 6px;
+    text-align: center;
+    justify-content: center;
+    white-space: nowrap;
+    border-radius: 4px;
+  }
+  .workspace[data-mobile-tab="inspector"] .inspector-box {
+    padding-bottom: 24px;
   }
 }
 """
@@ -3739,6 +3829,14 @@ APP_JS = r"""
 
       <!-- Bottom Section: Broken-Down "How This Was Worked Out" Explanation -->
       ${howItWasWorkedOutHtml}
+
+      <!-- Sticky Mobile Quick Action Bar (Visible only on mobile) -->
+      <div class="mobile-inspector-action-bar">
+        <a class="btn btn-primary" href="${url}" target="_blank" rel="noopener">OpenRent ↗</a>
+        <a class="btn btn-secondary" href="${p.epc_url}" target="_blank" rel="noopener" title="${p.epc_link_text || ''}">${p.epc_btn_text || 'Official EPC ↗'}</a>
+        <button type="button" class="btn btn-sm" onclick="__copyShareLink('${p.listing_id}', this)">🔗 Share</button>
+        <button type="button" class="btn btn-sm" onclick="window.__openReportModal('${p.listing_id}')">📋 Report</button>
+      </div>
     `;
   }
 
@@ -3832,6 +3930,8 @@ APP_JS = r"""
       drawer.classList.remove("open");
       drawer.innerHTML = "";
     }
+    const bdrop = document.getElementById("graph-trend-drawer-backdrop");
+    if (bdrop) bdrop.classList.remove("open");
   }
 
   function showLandlordTrendDrawer(l) {
@@ -3998,6 +4098,7 @@ APP_JS = r"""
     `;
 
     drawer.innerHTML = `
+      <div class="drawer-drag-handle" onclick="closeTrendDrawer()" title="Swipe or tap to close"></div>
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px;">
         <div>
           <div style="font-weight:800;font-size:0.88rem;color:var(--text-0);">${l.agent_name}</div>
@@ -4042,6 +4143,8 @@ APP_JS = r"""
       </div>
     `;
     drawer.classList.add("open");
+    const bdrop = document.getElementById("graph-trend-drawer-backdrop");
+    if (bdrop) bdrop.classList.add("open");
   }
 
   function buildGraph() {
@@ -4428,6 +4531,45 @@ APP_JS = r"""
         map.flyToBounds(bounds.pad(0.18), { duration: 0.7, maxZoom: 16 });
       }
     });
+  }
+
+  const btnLocateMe = document.getElementById("btn-locate-me");
+  if (btnLocateMe && navigator.geolocation) {
+    btnLocateMe.addEventListener("click", () => {
+      btnLocateMe.textContent = "📍 Locating...";
+      navigator.geolocation.getCurrentPosition(
+        pos => {
+          const uLat = pos.coords.latitude;
+          const uLng = pos.coords.longitude;
+          btnLocateMe.textContent = "📍 Found ✓";
+          setTimeout(() => { btnLocateMe.textContent = "📍 Locate Me"; }, 2500);
+
+          map.flyTo([uLat, uLng], 15, { duration: 0.8 });
+
+          if (window.__userLocMarker) {
+            window.__userLocMarker.setLatLng([uLat, uLng]);
+          } else {
+            window.__userLocMarker = L.circleMarker([uLat, uLng], {
+              radius: 9,
+              color: "#ffffff",
+              weight: 3,
+              fillColor: "#0ea5e9",
+              fillOpacity: 0.95,
+            }).bindTooltip("Your Location", { permanent: false, direction: "top" }).addTo(map);
+          }
+        },
+        err => {
+          btnLocateMe.textContent = "GPS Unavailable";
+          setTimeout(() => { btnLocateMe.textContent = "📍 Locate Me"; }, 2500);
+        },
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    });
+  }
+
+  const drawerBackdrop = document.getElementById("graph-trend-drawer-backdrop");
+  if (drawerBackdrop) {
+    drawerBackdrop.addEventListener("click", () => closeTrendDrawer());
   }
 
   const btnMap = document.getElementById("btn-view-map");
@@ -4869,6 +5011,7 @@ def render_dashboard_html(payload: dict[str, Any]) -> str:
                             Button("Location Circles", id="btn-halos", cls="btn btn-sm active"),
                             Button("Landlord Links", id="btn-arcs", cls="btn btn-sm active"),
                             Button("Fit Map to Results", id="btn-fit-bounds", cls="btn btn-sm", title="Zoom map to show all currently filtered properties"),
+                            Button("📍 Locate Me", id="btn-locate-me", cls="btn btn-sm", title="Find properties near your current GPS location"),
                             cls="map-ctrl-box",
                         ),
                         cls="map-overlay-top",
@@ -4902,6 +5045,7 @@ def render_dashboard_html(payload: dict[str, Any]) -> str:
                         id="graph-container",
                     ),
                     Div(id="graph-trend-drawer", cls="graph-trend-drawer"),
+                    Div(id="graph-trend-drawer-backdrop", cls="drawer-backdrop"),
                     Div(
                         Div(Span(cls="dot", style="background:#b91c1c;"), Span("High Concern (Cold EPC F/G or Multiple Issues)"), cls="legend-row"),
                         Div(Span(cls="dot", style="background:#b45309;"), Span("Needs Review (Unlicensed HMO, Extra Rooms, or 'No DSS')"), cls="legend-row"),

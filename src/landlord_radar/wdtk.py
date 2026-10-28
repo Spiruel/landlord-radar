@@ -89,17 +89,17 @@ KNOWN_WDTK_REGISTER_RELEASES: dict[str, dict[str, Any]] = {
         ),
         "target_filename": "sheffield_hmo_register.xlsx",
     },
-    "Southwark": {
-        "authority_slug": "southwark_borough_council",
-        "request_slug": "foi_request_full_hmo_licensing_r_9",
-        "incoming_id": "3399734",
-        "snapshot_date": dt.date(2026, 4, 29),
-        "responded_date": dt.date(2026, 4, 29),
+    "Birmingham": {
+        "authority_slug": "birmingham_city_council",
+        "request_slug": "hmo_register_current_licences_wi",
+        "incoming_id": "3606804",
+        "snapshot_date": dt.date(2026, 10, 26),
+        "responded_date": dt.date(2026, 10, 26),
         "download_url": (
-            "https://www.whatdotheyknow.com/request/foi_request_full_hmo_licensing_r_9"
-            "/response/3399734/attach/2/57513416.xlsx?cookie_passthrough=1"
+            "https://www.whatdotheyknow.com/request/hmo_register_current_licences_wi"
+            "/response/3606804/attach/3/PRS%20HMO%20Licencing%20Public%20Register%202743.xlsx?cookie_passthrough=1"
         ),
-        "target_filename": "southwark_hmo_register.xlsx",
+        "target_filename": "birmingham_hmo_register.xlsx",
     },
     "Lambeth": {
         "authority_slug": "lambeth_borough_council",
