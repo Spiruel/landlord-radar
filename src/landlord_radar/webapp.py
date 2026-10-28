@@ -2619,38 +2619,67 @@ APP_JS = r"""
     arcLayer.clearLayers();
     if (!state.showPortfolioArcs || !propsForAgent || propsForAgent.length < 2) return;
 
-    const lats = propsForAgent.map(p => p.lat);
-    const lngs = propsForAgent.map(p => p.lng);
-    const cLat = lats.reduce((a, b) => a + b, 0) / lats.length;
-    const cLng = lngs.reduce((a, b) => a + b, 0) / lngs.length;
+    const agentName = propsForAgent[0].agent_name || "Landlord";
+    const n = propsForAgent.length;
 
-    L.circleMarker([cLat, cLng], {
-      radius: 6,
-      color: "#1d4ed8",
-      fillColor: "#3b82f6",
-      fillOpacity: 0.9,
-      weight: 2
-    }).bindTooltip(`Landlord Portfolio Centre: ${propsForAgent[0].agent_name} (${propsForAgent.length} homes)`).addTo(arcLayer);
+    if (n === 2) {
+      const p1 = propsForAgent[0];
+      const p2 = propsForAgent[1];
+      L.polyline([[p1.lat, p1.lng], [p2.lat, p2.lng]], {
+        color: "#2563eb",
+        weight: 2.5,
+        opacity: 0.85
+      }).bindTooltip(`Landlord Link: ${agentName} (2 properties)`, { sticky: true }).addTo(arcLayer);
+      return;
+    }
 
-    propsForAgent.forEach(p => {
-      const pts = [];
-      const dLat = p.lat - cLat;
-      const dLng = p.lng - cLng;
-      const offsetLat = (cLat + p.lat) / 2 + dLng * 0.16;
-      const offsetLng = (cLng + p.lng) / 2 - dLat * 0.16;
-      for (let t = 0; t <= 20; t++) {
-        const u = t / 20;
-        const lat = (1 - u) * (1 - u) * cLat + 2 * (1 - u) * u * offsetLat + u * u * p.lat;
-        const lng = (1 - u) * (1 - u) * cLng + 2 * (1 - u) * u * offsetLng + u * u * p.lng;
-        pts.push([lat, lng]);
+    if (n === 3) {
+      for (let i = 0; i < 3; i++) {
+        const p1 = propsForAgent[i];
+        const p2 = propsForAgent[(i + 1) % 3];
+        L.polyline([[p1.lat, p1.lng], [p2.lat, p2.lng]], {
+          color: "#2563eb",
+          weight: 2.5,
+          opacity: 0.85
+        }).bindTooltip(`Landlord Link: ${agentName} (${n} properties)`, { sticky: true }).addTo(arcLayer);
       }
-      L.polyline(pts, {
-        color: "#1d4ed8",
-        weight: 2,
-        opacity: 0.75,
-        dashArray: "4, 5"
-      }).addTo(arcLayer);
-    });
+      return;
+    }
+
+    // Connect properties directly using Minimum Spanning Tree (MST) straight lines
+    const inTree = new Array(n).fill(false);
+    const minDist = new Array(n).fill(Infinity);
+    const parent = new Array(n).fill(-1);
+
+    minDist[0] = 0;
+    for (let count = 0; count < n; count++) {
+      let u = -1;
+      for (let i = 0; i < n; i++) {
+        if (!inTree[i] && (u === -1 || minDist[i] < minDist[u])) {
+          u = i;
+        }
+      }
+      if (u === -1 || minDist[u] === Infinity) break;
+      inTree[u] = true;
+      if (parent[u] !== -1) {
+        const p1 = propsForAgent[parent[u]];
+        const p2 = propsForAgent[u];
+        L.polyline([[p1.lat, p1.lng], [p2.lat, p2.lng]], {
+          color: "#2563eb",
+          weight: 2.5,
+          opacity: 0.85
+        }).bindTooltip(`Landlord Link: ${agentName} (${n} properties)`, { sticky: true }).addTo(arcLayer);
+      }
+      for (let v = 0; v < n; v++) {
+        if (!inTree[v]) {
+          const dist = Math.hypot(propsForAgent[u].lat - propsForAgent[v].lat, propsForAgent[u].lng - propsForAgent[v].lng);
+          if (dist < minDist[v]) {
+            minDist[v] = dist;
+            parent[v] = u;
+          }
+        }
+      }
+    }
   }
 
   function buildMapPopupHtml(p) {

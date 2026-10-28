@@ -145,6 +145,9 @@ def test_fasthtml_app_routes_and_static_export(tmp_path):
     # Verify pure OpenStreetMap basemap (no CartoDB)
     assert "cartodb" not in res_html.text.lower()
     assert "tile.openstreetmap.org" in res_html.text
+    # Landlord straight lines (no centroid marker or centroid gfx)
+    assert "Landlord Portfolio Centre" not in res_html.text
+    assert "Landlord Link:" in res_html.text
 
     # Divider & section borders
     assert 'id="right-panel-divider"' in res_html.text
