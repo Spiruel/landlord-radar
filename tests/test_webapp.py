@@ -479,3 +479,63 @@ def test_evaluate_street_alternatives_exempt_when_streetview_confirmed():
     assert updated_flags[0].p_identity == 0.95
     assert updated_flags[0].severity == Severity.STRONG
     assert "Exempt from street-level alternative ambiguity discounting" in notes[0]
+
+
+def test_evaluate_street_combinations_multi_flag_resolution():
+    from types import SimpleNamespace
+    from landlord_radar.schema import Flag, FlagKind, Severity
+    from landlord_radar.triage import StreetBuildingProfile, evaluate_street_combinations
+
+    listing = SimpleNamespace(listing_id="listing-combo-1", bedrooms=5)
+    flag_hmo = Flag(
+        listing_id="listing-combo-1",
+        kind=FlagKind.NO_LICENCE_MANDATORY,
+        severity=Severity.STRONG,
+        p_identity=0.90,
+        p_breach=0.85,
+        evidence=["No licence for door 10."],
+    )
+    flag_mees = Flag(
+        listing_id="listing-combo-1",
+        kind=FlagKind.MEES_BREACH,
+        severity=Severity.STRONG,
+        p_identity=0.90,
+        p_breach=0.70,
+        evidence=["EPC Band G."],
+    )
+
+    # Scenario 1: Door 12 is Band C, but unlicensed. Door 14 is licensed, but Band G.
+    # NO single building satisfies BOTH flags!
+    buildings_no_match = [
+        StreetBuildingProfile(door_id="12", current_band="C", has_mandatory=False),
+        StreetBuildingProfile(door_id="14", current_band="G", has_mandatory=True, max_lic_cap=6),
+    ]
+
+    updated_flags, status, notes = evaluate_street_combinations(
+        listing,  # type: ignore[arg-type]
+        [flag_hmo, flag_mees],
+        buildings_no_match,
+        is_sv_confirmed=False,
+    )
+    assert status == "stronger_match"
+    assert all(f.severity == Severity.STRONG for f in updated_flags)
+    assert any("Even stronger match" in notes[0] for _ in [1])
+
+    # Scenario 2: Door 16 is BOTH licensed AND Band C!
+    # A single building exists that satisfies BOTH flags, so this could be a false positive!
+    buildings_with_match = [
+        StreetBuildingProfile(door_id="12", current_band="C", has_mandatory=False),
+        StreetBuildingProfile(door_id="14", current_band="G", has_mandatory=True, max_lic_cap=6),
+        StreetBuildingProfile(door_id="16", current_band="C", has_mandatory=True, max_lic_cap=6),
+    ]
+
+    updated_flags_2, status_2, notes_2 = evaluate_street_combinations(
+        listing,  # type: ignore[arg-type]
+        [flag_hmo, flag_mees],
+        buildings_with_match,
+        is_sv_confirmed=False,
+    )
+    assert status_2 == "weaker_match"
+    assert all(f.severity == Severity.REVIEW for f in updated_flags_2)
+    assert any("Weaker match" in notes_2[0] for _ in [1])
+    assert "16" in notes_2[0]

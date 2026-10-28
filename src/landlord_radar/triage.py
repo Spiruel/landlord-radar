@@ -1637,6 +1637,18 @@ def check_shadow_hmo_indicators(
 
 
 @dataclass(frozen=True)
+class StreetBuildingProfile:
+    door_id: str
+    current_band: str | None = None
+    habitable_rooms: int | None = None
+    total_floor_area: float | None = None
+    has_mandatory: bool = False
+    has_additional: bool = False
+    has_selective: bool = False
+    max_lic_cap: int = 0
+
+
+@dataclass(frozen=True)
 class StreetAlternativeContext:
     n_licences: int = 0
     n_mandatory: int = 0
@@ -1646,6 +1658,131 @@ class StreetAlternativeContext:
     n_compliant_epcs: int = 0
     n_noncompliant_epcs: int = 0
     max_habitable_rooms: int | None = None
+
+
+def evaluate_street_combinations(
+    listing: Listing,
+    flags: list[Flag],
+    street_buildings: list[StreetBuildingProfile],
+    *,
+    is_sv_confirmed: bool = False,
+) -> tuple[list[Flag], str, list[str]]:
+    """Evaluates the combination of address-dependent flags against all buildings on the same street.
+
+    - If a candidate building on the street satisfies the entire combination of flags
+      (meaning the advert could be a false positive caused by address mismatch),
+      the match is made WEAKER (confidence discounted, severity downgraded to REVIEW).
+    - If Street View confirmed the exact building, this check is IGNORED (EXEMPT).
+    - If NO building on the street satisfies the criteria, the breach is unavoidable anywhere
+      on the street, making the match STRONGER (elevated severity, high priority follow-up).
+    """
+    if is_sv_confirmed:
+        notes = [
+            "Street View facade verified at door location. Street alternative check ignored (exempt)."
+        ]
+        return flags, "exempt_sv_confirmed", notes
+
+    addr_flags = [
+        f for f in flags
+        if f.kind in (
+            FlagKind.NO_LICENCE_MANDATORY,
+            FlagKind.NO_LICENCE_ADDITIONAL,
+            FlagKind.NO_LICENCE_SELECTIVE,
+            FlagKind.MEES_BREACH,
+            FlagKind.ROOM_COUNT_INFLATION,
+        )
+    ]
+    if not addr_flags:
+        return flags, "neutral", []
+
+    beds = listing.bedrooms or 5
+    fpec_doors: list[str] = []
+
+    for b in street_buildings:
+        satisfies_all = True
+        for f in addr_flags:
+            if f.kind == FlagKind.NO_LICENCE_MANDATORY:
+                if not (b.has_mandatory or b.max_lic_cap >= beds):
+                    satisfies_all = False
+                    break
+            elif f.kind == FlagKind.NO_LICENCE_ADDITIONAL:
+                if not (b.has_additional or b.has_mandatory or b.max_lic_cap >= beds):
+                    satisfies_all = False
+                    break
+            elif f.kind == FlagKind.NO_LICENCE_SELECTIVE:
+                if not (b.has_selective or b.has_mandatory or b.has_additional):
+                    satisfies_all = False
+                    break
+            elif f.kind == FlagKind.MEES_BREACH:
+                band = str(b.current_band or "").upper()
+                if band not in ("A", "B", "C", "D", "E"):
+                    satisfies_all = False
+                    break
+            elif f.kind == FlagKind.ROOM_COUNT_INFLATION:
+                if b.habitable_rooms is None or b.habitable_rooms < beds:
+                    satisfies_all = False
+                    break
+        if satisfies_all:
+            fpec_doors.append(b.door_id)
+
+    combo_names = " + ".join(sorted(f.kind.value for f in addr_flags))
+    notes: list[str] = []
+    updated_flags: list[Flag] = []
+
+    if fpec_doors:
+        status = "weaker_match"
+        note = (
+            f"Weaker match (potential false positive): {len(fpec_doors)} candidate building(s) on this street "
+            f"satisfy all flagged criteria ({combo_names}) (e.g. door(s) {', '.join(fpec_doors[:3])}). "
+            "Confidence discounted to hedge against address mismatch."
+        )
+        notes.append(note)
+        for f in flags:
+            new_p_id = round(f.p_identity * 0.60, 4) if f in addr_flags else f.p_identity
+            new_sev = Severity.REVIEW if f in addr_flags and f.severity == Severity.STRONG else f.severity
+            updated_flags.append(
+                Flag(
+                    listing_id=f.listing_id,
+                    kind=f.kind,
+                    p_identity=new_p_id,
+                    p_breach=f.p_breach,
+                    severity=new_sev,
+                    evidence=list(f.evidence) + [note],
+                    statute=f.statute,
+                    needs_human=f.needs_human,
+                    geo_matched=f.geo_matched,
+                    street_level_aggregate=f.street_level_aggregate,
+                    stale_ground_truth=f.stale_ground_truth,
+                )
+            )
+    else:
+        status = "stronger_match"
+        note = (
+            f"Even stronger match (worth follow-up): Checked all {len(street_buildings)} building(s) on this street. "
+            f"0 buildings satisfy the flagged combination ({combo_names}). "
+            "Because no address on the street could remove this breach, the match is robust against address ambiguity."
+        )
+        notes.append(note)
+        for f in flags:
+            new_p_id = max(f.p_identity, 0.92) if f in addr_flags else f.p_identity
+            new_sev = Severity.STRONG if f in addr_flags and not f.stale_ground_truth else f.severity
+            updated_flags.append(
+                Flag(
+                    listing_id=f.listing_id,
+                    kind=f.kind,
+                    p_identity=new_p_id,
+                    p_breach=f.p_breach,
+                    severity=new_sev,
+                    evidence=list(f.evidence) + [note],
+                    statute=f.statute,
+                    needs_human=True,
+                    geo_matched=f.geo_matched,
+                    street_level_aggregate=f.street_level_aggregate,
+                    stale_ground_truth=f.stale_ground_truth,
+                )
+            )
+
+    return updated_flags, status, notes
 
 
 def evaluate_street_alternatives(
