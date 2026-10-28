@@ -129,7 +129,7 @@ def test_fasthtml_app_routes_and_static_export(tmp_path):
     # Plain-English layperson language + expandable <details>
     assert "Fails Minimum Energy Standard (EPC Rated F or G)" in res_html.text
     assert "expandable-box" in res_html.text
-    assert "Technical &amp; Legal Evidence" in res_html.text or "Technical & Legal Evidence" in res_html.text
+    assert "How This Was Worked Out" in res_html.text
     # 5 new improvements (Export CSV, Copy Case Summary, Share Link, Multi-Sort, Theme Toggle)
     assert 'id="btn-export-csv"' in res_html.text
     assert "__copyCaseSummary" in res_html.text

@@ -1773,60 +1773,57 @@ html[data-theme="dark"] .tag-shadow { background: rgba(190, 18, 60, 0.28); color
   padding: 7px 10px;
   margin-top: 8px;
 }
-.resolution-trail-box {
-  background: var(--bg-subtle);
+.resolution-how-it-works {
+  margin-top: 10px;
+}
+.resolution-step-card {
+  background: var(--bg-0);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 5px;
   padding: 8px 10px;
-  margin-top: 8px;
+  margin-bottom: 7px;
+  position: relative;
 }
-.trail-step {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 5px 0;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+.resolution-step-card:last-child {
+  margin-bottom: 0;
 }
-.trail-step:last-child {
-  border-bottom: none;
+.resolution-step-card.highlight {
+  background: rgba(16, 185, 129, 0.05);
+  border-color: rgba(16, 185, 129, 0.35);
 }
-.trail-step.highlight {
-  background: rgba(16, 185, 129, 0.08);
-  padding: 5px 7px;
-  border-radius: 4px;
-  margin: 2px 0;
+.resolution-step-card.strong-border {
+  border-left: 3px solid var(--strong);
 }
-.trail-step-num {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--bg-2);
-  color: var(--text-1);
-  font-size: 0.68rem;
-  font-weight: 700;
+.resolution-step-card.review-border {
+  border-left: 3px solid var(--review);
+}
+.resolution-step-header {
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 7px;
+  margin-bottom: 4px;
+}
+.resolution-step-badge {
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--bg-2);
+  color: var(--text-1);
+  border: 1px solid var(--border);
   flex-shrink: 0;
-  margin-top: 1px;
 }
-.trail-step.highlight .trail-step-num {
-  background: #10b981;
-  color: #ffffff;
-}
-.trail-step-body {
-  flex: 1;
-}
-.trail-step-title {
-  font-size: 0.72rem;
+.resolution-step-title {
+  font-size: 0.74rem;
   font-weight: 700;
   color: var(--text-0);
 }
-.trail-step-detail {
-  font-size: 0.70rem;
-  color: var(--text-2);
-  margin-top: 1px;
-  line-height: 1.35;
+.resolution-step-content {
+  font-size: 0.71rem;
+  color: var(--text-1);
+  line-height: 1.45;
 }
 .refuted-issue-card {
   background: #ecfdf5;
@@ -3142,60 +3139,7 @@ APP_JS = r"""
       `;
     }
 
-    // 2. Address Resolution Trail
-    let trailSteps = [];
-    trailSteps.push(`
-      <div class="trail-step">
-        <span class="trail-step-num">1</span>
-        <div class="trail-step-body">
-          <div class="trail-step-title">Advert Input Address</div>
-          <div class="trail-step-detail">Advertised by landlord as <strong>"${p.address}"</strong> (door number omitted on listing).</div>
-        </div>
-      </div>
-    `);
-    trailSteps.push(`
-      <div class="trail-step">
-        <span class="trail-step-num">2</span>
-        <div class="trail-step-body">
-          <div class="trail-step-title">Street Geocoding &amp; Outward District</div>
-          <div class="trail-step-detail">Map pin located at <code>${p.lat}, ${p.lng}</code> in postal district <strong>${p.postcode_outward || p.council}</strong>.</div>
-        </div>
-      </div>
-    `);
-    if (sv && (sv.sv_reverse_address || sv.inferred_door_number)) {
-      trailSteps.push(`
-        <div class="trail-step highlight">
-          <span class="trail-step-num">3</span>
-          <div class="trail-step-body">
-            <div class="trail-step-title">Street View Reverse-Geocode &amp; Raycast Door</div>
-            <div class="trail-step-detail">
-              Reverse-geocoded to <strong>${sv.sv_reverse_address || ("Door " + sv.inferred_door_number)}</strong> (pano <code>${sv.panoid ? sv.panoid.slice(0, 10) + '…' : ''}</code>).
-              ${sv.ray_confirmed_uprn ? `Line-of-sight raycast at ${sv.openrent_sv_heading}° hits building UPRN <code>${sv.ray_confirmed_uprn}</code> (offset ${sv.ray_lateral_offset_m != null ? sv.ray_lateral_offset_m + 'm' : 'close'}).` : ''}
-              ${sv.has_exterior_photo && sv.target_similarity != null ? `LocalVision frontage match: <strong>${(sv.target_similarity * 100).toFixed(0)}%</strong>.` : ''}
-            </div>
-          </div>
-        </div>
-      `);
-    }
     const epcAddrDisp = p.epc_address || (resolvedDoor ? resolvedDoor + ", " + checkPostcode : (checkPostcode ? "Properties in " + checkPostcode : "Official Register"));
-    trailSteps.push(`
-      <div class="trail-step">
-        <span class="trail-step-num">${sv && (sv.sv_reverse_address || sv.inferred_door_number) ? '4' : '3'}</span>
-        <div class="trail-step-body">
-          <div class="trail-step-title">Official EPC Certificate Match (${p.epc_match_label || (p.epc_match_rank >= 2 ? "Door Match" : "Street Level")})</div>
-          <div class="trail-step-detail">
-            Matched to <strong>${epcAddrDisp}</strong>
-            ${checkPostcode ? ` · Postcode: <strong style="color:var(--text-0);">${checkPostcode}</strong>` : ''}
-            ${p.epc_current_band ? ` · <span class="chip tag-sv" style="padding:0 5px;font-weight:700;">Band ${p.epc_current_band}</span>` : ''}
-            <div style="margin-top:4px;">
-              <a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.71rem;font-weight:600;">
-                [${p.epc_link_text || `View Official GOV.UK Certificate (${checkPostcode}) ↗`}]
-              </a>
-            </div>
-          </div>
-        </div>
-      </div>
-    `);
 
     // 3. Active Issues Breakdown
     const activeIssuesHtml = (p.flag_kinds || []).map(k => {
@@ -3349,26 +3293,154 @@ APP_JS = r"""
       `;
     }
 
-    let streetAltHtml = "";
+    let streetAltBannerHtml = "";
     if (p.street_alternative_status === "exempt_sv_confirmed") {
-      streetAltHtml = `
-        <div class="street-alt-banner exempt">
-          <strong>Street View Exemption:</strong> ${p.street_alternative_note}
+      streetAltBannerHtml = `
+        <div class="street-alt-banner exempt" style="margin-top:8px;">
+          <strong>Street View Verified:</strong> ${p.street_alternative_note}
         </div>
       `;
     } else if (p.street_alternative_status === "weaker_match" || p.street_alternative_status === "discounted_alternative_exists") {
-      streetAltHtml = `
-        <div class="street-alt-banner discounted">
-          <strong>Weaker Match (Potential False Positive):</strong> ${p.street_alternative_note}
+      streetAltBannerHtml = `
+        <div class="street-alt-banner discounted" style="margin-top:8px;">
+          <strong>Potential False Positive Hedging:</strong> ${p.street_alternative_note}
         </div>
       `;
     } else if (p.street_alternative_status === "stronger_match" || p.street_alternative_status === "strong_no_alternatives") {
-      streetAltHtml = `
-        <div class="street-alt-banner strong">
-          <strong>Even Stronger Match (Worth Follow-Up):</strong> ${p.street_alternative_note}
+      streetAltBannerHtml = `
+        <div class="street-alt-banner strong" style="margin-top:8px;">
+          <strong>Priority Follow-Up Confirmed:</strong> ${p.street_alternative_note}
         </div>
       `;
     }
+
+    const howItWasWorkedOutHtml = `
+      <details class="expandable-box resolution-how-it-works" open>
+        <summary style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span>🔍 How This Was Worked Out: Address Resolution &amp; Technical &amp; Legal Evidence</span>
+          <span class="chip ${addrConf.cls}" style="font-weight:700;">${addrConf.badge} (±${p.uncertainty_radius_m}m)</span>
+        </summary>
+        <div class="expandable-body" style="padding-top:10px;">
+          <div style="font-size:0.72rem;color:var(--text-2);margin-bottom:8px;line-height:1.45;">
+            Step-by-step audit of how Landlord Radar mapped the property, matched public registers, and verified street alternatives to hedge against false accusations:
+          </div>
+
+          <!-- Step 1: Advert Input Address -->
+          <div class="resolution-step-card">
+            <div class="resolution-step-header">
+              <span class="resolution-step-badge">Step 1</span>
+              <span class="resolution-step-title">Advert Input Address &amp; Door Omission</span>
+            </div>
+            <div class="resolution-step-content">
+              Advertised by landlord on OpenRent as <strong>"${p.address}"</strong>.
+              ${isDoorDiff
+                ? `<div style="margin-top:2px;color:var(--text-2);">The listing omitted a door number, providing only the street name and postal district.</div>`
+                : `<div style="margin-top:2px;color:var(--text-2);">The listing text specified or was linked to a specific building door.</div>`}
+            </div>
+          </div>
+
+          <!-- Step 2: Geospatial Mapping & Radius -->
+          <div class="resolution-step-card">
+            <div class="resolution-step-header">
+              <span class="resolution-step-badge">Step 2</span>
+              <span class="resolution-step-title">Geospatial Mapping &amp; Search Radius</span>
+            </div>
+            <div class="resolution-step-content">
+              Map pin placed at coordinates <code>${p.lat}, ${p.lng}</code> in postal district <strong>${p.postcode_outward || p.council}</strong> (enforcement area: <strong>${p.council}</strong>).
+              Spatial building search radius is set to <strong>±${p.uncertainty_radius_m}m</strong>.
+              ${p.has_closer_non_epc_uprn
+                ? `<div style="margin-top:3px;color:var(--review);font-weight:600;">⚠️ Spatial Caveat: A closer, non-EPC-linked building UPRN exists ${p.closer_uprn_dist_m != null ? p.closer_uprn_dist_m + 'm' : 'nearby'} from the pin.</div>`
+                : `<div style="margin-top:2px;color:var(--text-2);">No conflicting closer non-EPC buildings detected within immediate pin proximity.</div>`}
+            </div>
+          </div>
+
+          <!-- Step 3: Street View Verification -->
+          <div class="resolution-step-card ${sv && sv.has_exterior_photo ? 'highlight' : ''}">
+            <div class="resolution-step-header">
+              <span class="resolution-step-badge" ${sv && sv.has_exterior_photo ? 'style="background:#047857;color:#fff;border-color:#047857;"' : ''}>Step 3</span>
+              <span class="resolution-step-title">Street View &amp; Computer Vision Verification (${sv ? sv.status.replace(/_/g, " ") : "Not Captured"})</span>
+            </div>
+            <div class="resolution-step-content">
+              ${sv && sv.has_exterior_photo ? `
+                Google Street View camera raycasting located building at <strong>${sv.sv_reverse_address || ("Door " + sv.inferred_door_number)}</strong> (Google panorama <code>${sv.panoid ? sv.panoid.slice(0, 10) + '…' : 'cached'}</code>).<br/>
+                ${sv.ray_confirmed_uprn ? `Camera raycast hit confirmed building UPRN <code>${sv.ray_confirmed_uprn}</code> (lateral offset ${sv.ray_lateral_offset_m != null ? sv.ray_lateral_offset_m + 'm' : '0m'}).<br/>` : ''}
+                ${sv.target_similarity != null ? `Multi-modal frontage similarity match: <strong>${(sv.target_similarity * 100).toFixed(0)}%</strong>.` : ''}
+                ${sv.contrast_address ? ` Contrasting down-street neighbour control: <strong>${sv.contrast_address}</strong> (margin ${(sv.contrast_margin >= 0 ? '+' : '') + (sv.contrast_margin * 100).toFixed(1)}%).` : ''}
+              ` : (sv && !sv.has_exterior_photo ? `
+                Multi-modal vision model (CLIP zero-shot classifier) inspected all advert photos and determined only interior photos (bedrooms, kitchen, bathroom) were provided. Exterior Street View comparison was bypassed to avoid false facade matches.
+              ` : `
+                Automated Street View verification is pending or spatial matching relied on building polygon centroids.
+              `)}
+            </div>
+          </div>
+
+          <!-- Step 4: Official EPC & Register Match -->
+          <div class="resolution-step-card">
+            <div class="resolution-step-header">
+              <span class="resolution-step-badge">Step 4</span>
+              <span class="resolution-step-title">Official EPC Certificate &amp; Public Register Match (${p.epc_match_label || (p.epc_match_rank >= 2 ? "Door Match" : "Street Level")})</span>
+            </div>
+            <div class="resolution-step-content">
+              Matched to <strong>${epcAddrDisp}</strong>
+              ${checkPostcode ? ` · Determined Postcode: <strong style="color:var(--text-0);">${checkPostcode}</strong> (${isExactDoor ? 'Door Verified' : 'Street District'})` : ''}
+              ${p.epc_current_band ? ` · <span class="chip tag-sv" style="padding:0 5px;font-weight:700;">Band ${p.epc_current_band}</span>` : ' · No EPC record found'}
+              <div style="margin-top:5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.72rem;font-weight:700;">
+                  [${p.epc_link_text || `Official GOV.UK Certificate (${checkPostcode}) ↗`}]
+                </a>
+                ${p.epc_search_url ? `<a class="direct-link" href="${p.epc_search_url}" target="_blank" rel="noopener" style="font-size:0.71rem;">[Search All Postcode EPCs ↗]</a>` : ''}
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 5: Street-Level Candidate Disambiguation -->
+          <div class="resolution-step-card ${p.street_alternative_status === 'stronger_match' ? 'strong-border' : (p.street_alternative_status === 'weaker_match' ? 'review-border' : '')}">
+            <div class="resolution-step-header">
+              <span class="resolution-step-badge">Step 5</span>
+              <span class="resolution-step-title">Street-Level Alternative Checking (False Positive Hedging)</span>
+            </div>
+            <div class="resolution-step-content">
+              ${p.street_alternative_note || `Every building on ${p.street_key || 'this street'} was evaluated against all flagged criteria to test whether an omitted door number could cause a false accusation.`}
+            </div>
+          </div>
+
+          <!-- Step 6: Mathematical Confidence & Audit Log -->
+          <div class="resolution-step-card highlight">
+            <div class="resolution-step-header">
+              <span class="resolution-step-badge">Step 6</span>
+              <span class="resolution-step-title">Mathematical Confidence &amp; Scoring Audit Log</span>
+            </div>
+            <div class="resolution-step-content">
+              <div style="font-size:0.70rem;color:var(--text-2);margin-bottom:6px;">
+                Two-factor Bayesian model separating address identity probability from statutory breach probability:
+              </div>
+              <div class="prob-bars">
+                <div class="prob-cell">
+                  <div class="prob-num">${(p.top_p_identity * 100).toFixed(0)}%</div>
+                  <div class="prob-lbl">Address Match (p_identity, ±${p.uncertainty_radius_m}m)</div>
+                </div>
+                <div class="prob-cell">
+                  <div class="prob-num">${(p.top_p_breach * 100).toFixed(0)}%</div>
+                  <div class="prob-lbl">Rule Breach (p_breach)</div>
+                </div>
+                <div class="prob-cell">
+                  <div class="prob-num" style="color:var(--strong);">${(p.max_p_joint * 100).toFixed(1)}%</div>
+                  <div class="prob-lbl">Combined Score (p_joint)</div>
+                </div>
+              </div>
+              <div style="margin-top:6px;font-size:0.69rem;color:var(--text-2);line-height:1.4;">
+                <strong>Confidence Summary:</strong> ${addrConf.summary}
+              </div>
+              <div style="font-weight:700;margin-top:8px;margin-bottom:4px;font-size:0.71rem;">Pipeline Audit Log:</div>
+              <ul class="evidence-list" style="margin-top:2px;">${evItems}</ul>
+              <div style="margin-top:6px;font-size:0.68rem;color:var(--text-2);">
+                Coordinates: ${p.lat}, ${p.lng} · Cluster ID: <code>${p.cluster_id}</code> · Flag tokens: <code>${p.reasons_raw}</code>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
+    `;
 
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
@@ -3455,26 +3527,11 @@ APP_JS = r"""
 
       ${stalenessHtml}
 
-      <!-- Address Resolution Trail & Confidence Box -->
-      <div class="resolution-trail-box">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
-          <span style="font-size:0.74rem;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;color:var(--text-1);">
-            Address Resolution Trail &amp; Confidence
-          </span>
-          <span class="chip ${addrConf.cls}" style="font-weight:700;">${addrConf.badge} (±${p.uncertainty_radius_m}m)</span>
-        </div>
-        <div style="display:flex;flex-direction:column;gap:4px;">
-          ${trailSteps.join("")}
-        </div>
-        ${streetAltHtml}
-        <div style="margin-top:6px;font-size:0.70rem;color:var(--text-2);line-height:1.4;">
-          <strong>Confidence Metric:</strong> Address match probability is <strong>${(p.top_p_identity * 100).toFixed(0)}%</strong> with an uncertainty radius of <strong>±${p.uncertainty_radius_m}m</strong>. ${addrConf.summary}
-        </div>
-      </div>
-
       ${rroBoxHtml}
 
       ${evasionHtml}
+
+      ${streetAltBannerHtml}
 
       <!-- Statutory Concerns: Active Violations & Refuted Imputations -->
       <div style="margin-top:8px;">
@@ -3495,34 +3552,8 @@ APP_JS = r"""
 
       ${svDetailsBlock}
 
-      <!-- Expandable 2: Technical, Statistical & Statutory Evidence -->
-      <details class="expandable-box">
-        <summary>Technical &amp; Legal Evidence (Probabilities, EPC &amp; Statutes)</summary>
-        <div class="expandable-body">
-          <div style="margin-bottom:6px;color:var(--text-2);">
-            We separate <strong>Address Match Probability</strong> (<code>p_identity</code>: how certain we are which building on the street the advert pin belongs to) from <strong>Breach Probability</strong> (<code>p_breach</code>: likelihood of a statutory breach at that building).
-          </div>
-          <div class="prob-bars">
-            <div class="prob-cell">
-              <div class="prob-num">${(p.top_p_identity * 100).toFixed(0)}%</div>
-              <div class="prob-lbl">Address Match (p_identity, ±${p.uncertainty_radius_m}m)</div>
-            </div>
-            <div class="prob-cell">
-              <div class="prob-num">${(p.top_p_breach * 100).toFixed(0)}%</div>
-              <div class="prob-lbl">Rule Breach (p_breach)</div>
-            </div>
-            <div class="prob-cell">
-              <div class="prob-num" style="color:var(--strong);">${(p.max_p_joint * 100).toFixed(1)}%</div>
-              <div class="prob-lbl">Combined Score (p_joint)</div>
-            </div>
-          </div>
-          <div style="font-weight:700;margin-top:6px;margin-bottom:4px;">Pipeline Audit Log &amp; Matched Records:</div>
-          <ul class="evidence-list">${evItems}</ul>
-          <div style="margin-top:6px;font-size:0.69rem;color:var(--text-2);">
-            Coordinates: ${p.lat}, ${p.lng} · Cluster ID: <code>${p.cluster_id}</code> · Raw flags: <code>${p.reasons_raw}</code>
-          </div>
-        </div>
-      </details>
+      <!-- Bottom Section: Broken-Down "How This Was Worked Out" Explanation -->
+      ${howItWasWorkedOutHtml}
     `;
   }
 
