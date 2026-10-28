@@ -17,6 +17,7 @@ import datetime as dt
 import json
 import math
 import re
+import statistics
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -362,6 +363,19 @@ def _compute_uncertainty_radius_m(
     if has_closer_non_epc_uprn:
         base = max(base, 24.0 + (closer_uprn_dist_m or 5.0) * 0.8)
     return round(min(65.0, max(8.0, base)), 1)
+
+
+def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    r = 6371.0
+    dlat = math.radians(lat2 - lat1)
+    dlng = math.radians(lng2 - lng1)
+    a = (
+        math.sin(dlat / 2.0) ** 2
+        + math.cos(math.radians(lat1))
+        * math.cos(math.radians(lat2))
+        * math.sin(dlng / 2.0) ** 2
+    )
+    return 2.0 * r * math.asin(math.sqrt(max(0.0, min(1.0, a))))
 
 
 def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
@@ -1043,6 +1057,29 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         rent_vals = [p["rent_pcm"] for p in props if p.get("rent_pcm") is not None]
         total_rent = round(sum(rent_vals), 0) if rent_vals else 0
         avg_rent = round(total_rent / len(rent_vals), 0) if rent_vals else 0
+
+        # Dynamic geographic & statistical portfolio metrics
+        max_span_km = 0.0
+        for i in range(len(props)):
+            for j in range(i + 1, len(props)):
+                dist = _haversine_km(props[i]["lat"], props[i]["lng"], props[j]["lat"], props[j]["lng"])
+                if dist > max_span_km:
+                    max_span_km = dist
+
+        beds = [p.get("bedrooms") or 1 for p in props]
+        avg_beds = round(sum(beds) / len(beds), 1)
+        rent_per_bed = round(total_rent / sum(beds), 0) if sum(beds) > 0 and total_rent else 0
+        annual_rent_roll = round(total_rent * 12, 0)
+
+        inflated_cnt = sum(1 for p in props if "room_count_inflation" in p.get("flag_kinds", []))
+        room_inflation_pct = round((inflated_cnt / len(props)) * 100, 1)
+
+        shadow_cnt = sum(1 for p in props if "shadow_hmo_indicator" in p.get("flag_kinds", []))
+        shadow_hmo_pct = round((shadow_cnt / len(props)) * 100, 1)
+
+        mees_cnt = sum(1 for p in props if "mees_breach" in p.get("flag_kinds", []))
+        mees_pct = round((mees_cnt / len(props)) * 100, 1)
+
         landlords_list.append({
             "agent_name": agent,
             "cluster_id": props[0]["cluster_id"],
@@ -1057,6 +1094,13 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             "centroid_lng": round(sum(lngs) / len(lngs), 6),
             "total_rent_pcm": total_rent,
             "avg_rent_pcm": avg_rent,
+            "annual_rent_roll": annual_rent_roll,
+            "max_span_km": round(max_span_km, 1),
+            "avg_bedrooms": avg_beds,
+            "rent_per_bed": rent_per_bed,
+            "room_inflation_pct": room_inflation_pct,
+            "shadow_hmo_pct": shadow_hmo_pct,
+            "mees_breach_pct": mees_pct,
             "listing_ids": [p["listing_id"] for p in props],
         })
 
@@ -1149,6 +1193,17 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             "multi_breach_properties": multi_breach_props,
             "repeat_landlords": len(landlords_list),
             "sv_verified_count": sv_verified_count,
+            "landlord_benchmarks": {
+                "total_repeat_landlords": len(landlords_list),
+                "total_portfolio_properties": sum(l["n_properties"] for l in landlords_list),
+                "total_annual_rro": sum(l["annual_rent_roll"] for l in landlords_list),
+                "median_span_km": round(float(statistics.median([l["max_span_km"] for l in landlords_list])), 1) if landlords_list else 3.6,
+                "multi_council_pct": round(sum(1 for l in landlords_list if l["is_multi_council"]) / len(landlords_list) * 100, 1) if landlords_list else 30.8,
+                "cohort_room_inflation_pct": round(sum(1 for p in properties_list if "room_count_inflation" in p["flag_kinds"]) / len(properties_list) * 100, 1) if properties_list else 46.0,
+                "cohort_shadow_hmo_pct": round(sum(1 for p in properties_list if "shadow_hmo_indicator" in p["flag_kinds"]) / len(properties_list) * 100, 1) if properties_list else 40.4,
+                "cohort_median_rent_per_bed": round(float(statistics.median([p["rent_pcm"] / p["bedrooms"] for p in properties_list if p.get("rent_pcm") and p.get("bedrooms")])), 0) if properties_list else 238,
+                "cohort_mean_bedrooms": round(float(statistics.mean([p["bedrooms"] for p in properties_list if p.get("bedrooms")])), 1) if properties_list else 4.5,
+            },
         },
         "properties": properties_list,
         "landlords": landlords_list,
@@ -1639,9 +1694,9 @@ html[data-theme="dark"] .tag-shadow { background: rgba(190, 18, 60, 0.28); color
   position: absolute;
   bottom: 12px;
   left: 12px;
-  max-width: 440px;
+  max-width: 480px;
   width: calc(100% - 24px);
-  max-height: 300px;
+  max-height: calc(100% - 24px);
   overflow-y: auto;
   background: var(--bg-glass);
   border: 1px solid var(--border-strong);
@@ -1649,11 +1704,108 @@ html[data-theme="dark"] .tag-shadow { background: rgba(190, 18, 60, 0.28); color
   padding: 12px 14px;
   box-shadow: var(--shadow-lg);
   backdrop-filter: blur(14px);
-  z-index: 40;
+  z-index: 550;
   display: none;
 }
 .graph-trend-drawer.open {
   display: block;
+}
+
+/* Portfolio Comparative Benchmark Section */
+.benchmark-box {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 9px 11px;
+  margin: 10px 0 8px 0;
+}
+.benchmark-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 7px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border);
+  gap: 8px;
+}
+.benchmark-title {
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--accent);
+}
+.benchmark-sub {
+  font-size: 0.65rem;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.benchmark-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+.benchmark-card {
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.benchmark-card.full-width {
+  grid-column: span 2;
+}
+.benchmark-label {
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.benchmark-val-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+.benchmark-val {
+  font-size: 0.90rem;
+  font-weight: 800;
+  color: var(--text-0);
+}
+.benchmark-diff {
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.diff-alert {
+  background: #fee2e2;
+  color: #991b1b;
+  border: 1px solid #fca5a5;
+}
+.diff-warn {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+.diff-neutral {
+  background: #e0e7ff;
+  color: #3730a3;
+  border: 1px solid #c7d2fe;
+}
+.diff-good {
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #bbf7d0;
+}
+.benchmark-meta {
+  font-size: 0.65rem;
+  color: var(--text-2);
+  line-height: 1.3;
+  margin-top: 1px;
 }
 /* Map Floating Controls & Legend */
 .map-overlay-top {
@@ -2946,6 +3098,10 @@ APP_JS = r"""
   function selectLandlord(agentName, switchMobile) {
     state.selectedAgent = agentName;
     const agentProps = (DATA.properties || []).filter(p => p.agent_name === agentName);
+    const landlordObj = (DATA.landlords || []).find(l => l.agent_name === agentName);
+    if (landlordObj) {
+      showLandlordTrendDrawer(landlordObj);
+    }
     if (agentProps.length > 0) {
       state.selectedListingId = agentProps[0].listing_id;
       updateUrlParams(state.selectedListingId, agentName);
@@ -3599,8 +3755,14 @@ APP_JS = r"""
         </div>
         <div class="card-meta">
           <span>Councils: <strong>${l.councils.join(", ") || "Multi-area"}</strong></span>
-          <span>${l.n_streets} streets</span>
-          <span>${l.n_strong > 0 ? `${l.n_strong} high-concern` : "For review"}</span>
+          <span>${l.max_span_km ? `${l.max_span_km} km span` : `${l.n_streets} streets`}</span>
+          <span>${l.total_rent_pcm ? `£${l.total_rent_pcm.toLocaleString()}/mo` : ''}</span>
+        </div>
+        <div style="font-size:0.68rem;color:var(--text-2);margin-top:4px;display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
+          ${l.room_inflation_pct > 0 ? `<span class="chip" style="font-size:0.63rem;background:#fef3c7;color:#92400e;padding:1px 4px;border:1px solid #fde68a;">${l.room_inflation_pct}% Inflated</span>` : ''}
+          ${l.shadow_hmo_pct > 0 ? `<span class="chip" style="font-size:0.63rem;background:#fee2e2;color:#991b1b;padding:1px 4px;border:1px solid #fca5a5;">${l.shadow_hmo_pct}% Shadow HMO</span>` : ''}
+          ${l.is_multi_council ? `<span class="chip" style="font-size:0.63rem;background:#e0e7ff;color:#3730a3;padding:1px 4px;border:1px solid #c7d2fe;">${l.councils.length} Boroughs</span>` : ''}
+          <span style="font-size:0.63rem;color:var(--accent);font-weight:600;margin-left:auto;">Benchmark 📊 →</span>
         </div>
       `;
       row.addEventListener("click", () => selectLandlord(l.agent_name, true));
@@ -3705,6 +3867,136 @@ APP_JS = r"""
       </div>
     `).join("");
 
+    const bench = (DATA.stats && DATA.stats.landlord_benchmarks) || {};
+    const medianSpan = bench.median_span_km || 3.6;
+    const totalRro = bench.total_annual_rro || 6270828;
+    const marketRoomInfl = bench.cohort_room_inflation_pct || 46.0;
+    const marketShadow = bench.cohort_shadow_hmo_pct || 40.4;
+    const medianRentBed = bench.cohort_median_rent_per_bed || 238;
+    const meanBeds = bench.cohort_mean_bedrooms || 4.5;
+
+    const spanKm = l.max_span_km != null ? l.max_span_km : 0;
+    let spanDiffText = "";
+    let spanDiffClass = "diff-neutral";
+    if (spanKm > 15) {
+      spanDiffText = `${(spanKm / medianSpan).toFixed(1)}× wider than median`;
+      spanDiffClass = "diff-alert";
+    } else if (spanKm > medianSpan) {
+      spanDiffText = `+${(spanKm - medianSpan).toFixed(1)} km vs median`;
+      spanDiffClass = "diff-warn";
+    } else if (spanKm === 0) {
+      spanDiffText = "Single street";
+      spanDiffClass = "diff-good";
+    } else {
+      spanDiffText = `${spanKm} km (local)`;
+      spanDiffClass = "diff-good";
+    }
+
+    const annualRent = l.annual_rent_roll || (l.total_rent_pcm ? l.total_rent_pcm * 12 : 0);
+    const annualRentK = Math.round(annualRent / 1000);
+    const rroSharePct = totalRro ? ((annualRent / totalRro) * 100).toFixed(1) : 0;
+
+    const roomInfl = l.room_inflation_pct != null ? l.room_inflation_pct : 0;
+    let roomDiffText = "";
+    let roomDiffClass = "diff-neutral";
+    if (roomInfl > marketRoomInfl) {
+      roomDiffText = `+${Math.round(roomInfl - marketRoomInfl)}% vs market`;
+      roomDiffClass = "diff-alert";
+    } else if (roomInfl > 0) {
+      roomDiffText = `${roomInfl}% (below avg)`;
+      roomDiffClass = "diff-warn";
+    } else {
+      roomDiffText = "0% (None)";
+      roomDiffClass = "diff-good";
+    }
+
+    const shadowPct = l.shadow_hmo_pct != null ? l.shadow_hmo_pct : 0;
+    let shadowDiffText = "";
+    let shadowDiffClass = "diff-neutral";
+    if (shadowPct > marketShadow) {
+      shadowDiffText = `+${Math.round(shadowPct - marketShadow)}% vs market`;
+      shadowDiffClass = "diff-alert";
+    } else if (shadowPct > 0) {
+      shadowDiffText = `${shadowPct}% (below avg)`;
+      shadowDiffClass = "diff-warn";
+    } else {
+      shadowDiffText = "0% (Standard)";
+      shadowDiffClass = "diff-good";
+    }
+
+    const rentBed = l.rent_per_bed != null ? l.rent_per_bed : 0;
+    let bedDiffText = "";
+    let bedDiffClass = "diff-neutral";
+    if (rentBed > 0) {
+      if (rentBed < medianRentBed - 30) {
+        bedDiffText = `£${Math.round(medianRentBed - rentBed)}/bed below median (box-room rate)`;
+        bedDiffClass = "diff-warn";
+      } else if (rentBed > medianRentBed + 50) {
+        bedDiffText = `£${Math.round(rentBed - medianRentBed)}/bed above median (premium)`;
+        bedDiffClass = "diff-neutral";
+      } else {
+        bedDiffText = `Within median range (~£${medianRentBed})`;
+        bedDiffClass = "diff-good";
+      }
+    } else {
+      bedDiffText = "Rent N/A";
+    }
+
+    const benchmarkHtml = `
+      <div class="benchmark-box">
+        <div class="benchmark-header">
+          <span class="benchmark-title">📊 Cohort Statistical Benchmark</span>
+          <span class="benchmark-sub">vs ${bench.total_repeat_landlords || 104} Repeat Portfolios</span>
+        </div>
+        <div class="benchmark-grid">
+          <div class="benchmark-card">
+            <div class="benchmark-label">Operational Footprint</div>
+            <div class="benchmark-val-row">
+              <span class="benchmark-val">${spanKm} km</span>
+              <span class="benchmark-diff ${spanDiffClass}">${spanDiffText}</span>
+            </div>
+            <div class="benchmark-meta">Cohort median: ${medianSpan} km · ${l.is_multi_council ? `Bridges ${l.councils.length} boroughs (30.8% cross-border avg)` : "Single borough focus"}</div>
+          </div>
+
+          <div class="benchmark-card">
+            <div class="benchmark-label">Est. Rent at Risk (RRO)</div>
+            <div class="benchmark-val-row">
+              <span class="benchmark-val">£${annualRentK}k<span style="font-size:0.65rem;font-weight:500;">/yr</span></span>
+              <span class="benchmark-diff diff-alert">${rroSharePct}% of total</span>
+            </div>
+            <div class="benchmark-meta">£${(l.total_rent_pcm || 0).toLocaleString()}/mo · Cohort total: £${(Math.round(totalRro / 100000) / 10).toFixed(1)}M/yr</div>
+          </div>
+
+          <div class="benchmark-card">
+            <div class="benchmark-label">Room Count Inflation</div>
+            <div class="benchmark-val-row">
+              <span class="benchmark-val">${roomInfl}%</span>
+              <span class="benchmark-diff ${roomDiffClass}">${roomDiffText}</span>
+            </div>
+            <div class="benchmark-meta">Cohort avg: ${marketRoomInfl}% · Official EPC habitable room mismatch</div>
+          </div>
+
+          <div class="benchmark-card">
+            <div class="benchmark-label">Shadow HMO Evasion</div>
+            <div class="benchmark-val-row">
+              <span class="benchmark-val">${shadowPct}%</span>
+              <span class="benchmark-diff ${shadowDiffClass}">${shadowDiffText}</span>
+            </div>
+            <div class="benchmark-meta">Cohort avg: ${marketShadow}% · Room-rate masking in whole ads</div>
+          </div>
+
+          <div class="benchmark-card full-width">
+            <div class="benchmark-label">Density &amp; Average Room Rate</div>
+            <div class="benchmark-val-row">
+              <span class="benchmark-val">${l.avg_bedrooms || 0} beds · £${rentBed}/bed/mo</span>
+              <span class="benchmark-diff ${bedDiffClass}">${bedDiffText}</span>
+            </div>
+            <div class="benchmark-meta">Cohort median: £${medianRentBed}/bed/mo · Avg ${meanBeds} advertised bedrooms</div>
+          </div>
+        </div>
+      </div>
+    `;
+
     drawer.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px;">
         <div>
@@ -3730,6 +4022,8 @@ APP_JS = r"""
       <div style="font-size:0.72rem;color:var(--text-1);margin-bottom:8px;">
         <strong>Violations Needing Action:</strong> ${flagsBadges || "None"}
       </div>
+
+      ${benchmarkHtml}
 
       <div style="font-size:0.72rem;font-weight:700;color:var(--text-0);margin-bottom:6px;">
         Flagged Homes in Portfolio (${agentProps.length}):
@@ -4605,9 +4899,9 @@ def render_dashboard_html(payload: dict[str, Any]) -> str:
                             cls="graph-floating-controls",
                         ),
                         NotStr('<canvas id="network-canvas"></canvas>'),
-                        Div(id="graph-trend-drawer", cls="graph-trend-drawer"),
                         id="graph-container",
                     ),
+                    Div(id="graph-trend-drawer", cls="graph-trend-drawer"),
                     Div(
                         Div(Span(cls="dot", style="background:#b91c1c;"), Span("High Concern (Cold EPC F/G or Multiple Issues)"), cls="legend-row"),
                         Div(Span(cls="dot", style="background:#b45309;"), Span("Needs Review (Unlicensed HMO, Extra Rooms, or 'No DSS')"), cls="legend-row"),

@@ -148,6 +148,10 @@ def test_fasthtml_app_routes_and_static_export(tmp_path):
     # Landlord straight lines (no centroid marker or centroid gfx)
     assert "Landlord Portfolio Centre" not in res_html.text
     assert "Landlord Link:" in res_html.text
+    # Landlord Portfolio Drawer & Cohort Statistical Benchmarks
+    assert "Cohort Statistical Benchmark" in res_html.text
+    assert "Operational Footprint" in res_html.text
+    assert "Est. Rent at Risk (RRO)" in res_html.text
 
     # Divider & section borders
     assert 'id="right-panel-divider"' in res_html.text
@@ -161,6 +165,10 @@ def test_fasthtml_app_routes_and_static_export(tmp_path):
     assert data["stats"]["flagged_properties"] == 2
     assert len(data["landlords"]) == 1
     assert data["landlords"][0]["agent_name"] == "Ashty S."
+    assert "max_span_km" in data["landlords"][0]
+    assert "room_inflation_pct" in data["landlords"][0]
+    assert "landlord_benchmarks" in data["stats"]
+    assert data["stats"]["landlord_benchmarks"]["total_repeat_landlords"] == 1
     assert len(data["glossary"]) == len(GLOSSARY_ITEMS)
     assert "plain_summary" in data["glossary"][0]
     assert "tenant_guidance" in data["glossary"][0]
