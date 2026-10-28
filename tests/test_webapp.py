@@ -280,6 +280,10 @@ def test_mees_refutation_and_register_staleness_in_frontend_payload(tmp_path):
     assert p["severity"] == "review"
     assert p["epc_current_band"] == "D"
     assert p["epc_address"] == "69a Norwood Road"
+    assert p["determined_postcode"] == "S5 7BP"
+    assert p["determined_postcode_type"] == "exact_door"
+    assert "S5 7BP" in p["epc_link_text"]
+    assert "S5 7BP" in p["epc_btn_text"]
 
 
 def test_shadow_hmo_evasion_score_and_flag():
@@ -539,3 +543,127 @@ def test_evaluate_street_combinations_multi_flag_resolution():
     assert all(f.severity == Severity.REVIEW for f in updated_flags_2)
     assert any("Weaker match" in notes_2[0] for _ in [1])
     assert "16" in notes_2[0]
+
+
+def test_determined_address_and_clear_epc_link_text(tmp_path):
+    """Test that determined postcode and address are computed and clear EPC link text is generated."""
+    db_file = tmp_path / "test_epc_text.duckdb"
+    conn = connect(db_file)
+
+    seen = dt.date(2026, 10, 17)
+    listings = [
+        Listing(
+            listing_id="openrent-door-1",
+            source="openrent",
+            address=normalise_address("Philip Road, RM13"),
+            bedrooms=4,
+            rent_pcm=1800.0,
+            tenure=Tenure.WHOLE_PROPERTY,
+            seen=seen,
+            url="https://www.openrent.co.uk/1",
+            agent="Agent A",
+            lat=51.53,
+            lng=0.18,
+        ),
+        Listing(
+            listing_id="openrent-street-1",
+            source="openrent",
+            address=normalise_address("Dawlish Road, B29"),
+            bedrooms=3,
+            rent_pcm=1200.0,
+            tenure=Tenure.WHOLE_PROPERTY,
+            seen=seen,
+            url="https://www.openrent.co.uk/2",
+            agent="Agent B",
+            lat=52.44,
+            lng=-1.93,
+        ),
+    ]
+    upsert_listings(conn, listings)
+
+    results = [
+        TriageResult(
+            listing=listings[0],
+            best_match=None,
+            absence=None,
+            flags=[
+                Flag(
+                    listing_id="openrent-door-1",
+                    kind=FlagKind.NO_LICENCE_SELECTIVE,
+                    severity=Severity.STRONG,
+                    p_identity=0.95,
+                    p_breach=0.85,
+                    statute="Housing Act 2004 s.85",
+                    evidence=["No licence found"],
+                )
+            ],
+        ),
+        TriageResult(
+            listing=listings[1],
+            best_match=None,
+            absence=None,
+            flags=[
+                Flag(
+                    listing_id="openrent-street-1",
+                    kind=FlagKind.ROOM_COUNT_INFLATION,
+                    severity=Severity.REVIEW,
+                    p_identity=0.60,
+                    p_breach=0.70,
+                    statute="Housing Act 2004 s.65",
+                    evidence=["Advert lists 3 beds; EPC has 2 rooms"],
+                )
+            ],
+        ),
+    ]
+    insert_flags(conn, "run-20261017T120000Z", results)
+
+    # Streetview verification with reverse address for openrent-door-1
+    from landlord_radar.store import upsert_streetview_verifications
+    sv_row = {
+        "listing_id": "openrent-door-1",
+        "status": "confirmed_match",
+        "openrent_sv_lat": 51.53,
+        "openrent_sv_lng": 0.18,
+        "openrent_sv_heading": 120.0,
+        "openrent_sv_pitch": 0.0,
+        "panoid": "pano_p1",
+        "sv_reverse_address": "50 Philip Road",
+        "inferred_door_number": 50,
+        "ray_confirmed_uprn": "100021354530",
+        "has_exterior_photo": True,
+        "target_similarity": 0.88,
+        "verified_at": dt.datetime.now(dt.timezone.utc),
+    }
+    upsert_streetview_verifications(conn, [sv_row])
+
+    # Insert EPC for 50 Philip Road
+    conn.execute(
+        """
+        INSERT INTO epc_records (
+            lmk_key, uprn, address_raw, postcode_outward, postcode_inward,
+            street_key, primary_number, current_band, lodgement_date,
+            total_floor_area, habitable_rooms
+        ) VALUES (
+            'lmk_philip_50', '100021354530', '50 Philip Road', 'RM13', '8LU',
+            'philip road', 50, 'F', DATE '2023-05-01', 75.0, 4
+        )
+        """
+    )
+
+    payload = build_frontend_payload(conn)
+    conn.close()
+
+    p_door = next(p for p in payload["properties"] if p["listing_id"] == "openrent-door-1")
+    assert p_door["determined_postcode"] == "RM13 8LU"
+    assert p_door["determined_postcode_type"] == "exact_door"
+    assert p_door["determined_address"] == "50 Philip Road"
+    assert "RM13 8LU" in p_door["epc_link_text"]
+    assert "RM13 8LU" in p_door["epc_btn_text"]
+    assert "energy-certificate/lmk_philip_50" in p_door["epc_url"]
+
+    p_street = next(p for p in payload["properties"] if p["listing_id"] == "openrent-street-1")
+    assert p_street["determined_postcode"] == "B29"
+    assert p_street["determined_postcode_type"] == "street_district"
+    assert "B29" in p_street["epc_btn_text"]
+    assert "B29" in p_street["epc_link_text"]
+

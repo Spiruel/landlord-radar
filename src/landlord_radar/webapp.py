@@ -17,6 +17,7 @@ import datetime as dt
 import json
 import math
 import re
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -319,6 +320,10 @@ _CLOSER_UPRN_RE = re.compile(
     re.IGNORECASE,
 )
 _REASON_TOKEN_RE = re.compile(r"([a-z_]+)(?:\s*\[([^\]]+)\])?\s*\(([0-9.]+)\)")
+_UK_POSTCODE_RE = re.compile(
+    r"\b([A-Z]{1,2}[0-9][A-Z0-9]?\s*[0-9][A-Z]{2})\b",
+    re.IGNORECASE,
+)
 
 
 def _parse_reasons(reasons_str: str | None) -> list[dict[str, Any]]:
@@ -530,7 +535,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                max_by(current_band, (match_rank, lodgement_date)) AS current_band,
                max_by(epc_address, (match_rank, lodgement_date)) AS epc_address,
                max_by(epc_postcode, (match_rank, lodgement_date)) AS epc_postcode,
-               max_by(total_floor_area, (match_rank, lodgement_date)) AS total_floor_area
+               max_by(total_floor_area, (match_rank, lodgement_date)) AS total_floor_area,
+               max(match_rank) AS epc_match_rank
         FROM all_matches
         GROUP BY listing_id
         """
@@ -685,21 +691,83 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         sv_pano_url = f"https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={f_lat},{f_lng}"
 
         epc_meta = epc_by_id.get(lid, {})
+        epc_rank = int(epc_meta.get("epc_match_rank") or 0)
         lmk_key = str(epc_meta.get("lmk_key") or "") if pd.notna(epc_meta.get("lmk_key")) else ""
         cur_band = str(epc_meta.get("current_band") or "") if pd.notna(epc_meta.get("current_band")) else None
         epc_address_raw = str(epc_meta.get("epc_address") or "").strip() or None
-        p_out = str(c_info.get("postcode_outward") or "")
-        if lmk_key:
-            epc_link = f"https://find-energy-certificate.service.gov.uk/energy-certificate/{lmk_key}"
-        elif p_out:
-            epc_link = f"https://find-energy-certificate.service.gov.uk/find-a-certificate/search-by-postcode?postcode={p_out}"
-        else:
-            epc_link = "https://find-energy-certificate.service.gov.uk/find-a-certificate/type-of-property"
-
         epc_postcode = str(epc_meta.get("epc_postcode") or "").strip() or None
+        p_out = str(c_info.get("postcode_outward") or "")
         listing_in = str(c_info.get("postcode_inward") or "").strip()
         listing_pc = f"{p_out} {listing_in}".strip() if (p_out and listing_in) else (p_out if p_out else None)
-        target_postcode = epc_postcode or listing_pc or (p_out if p_out else None)
+
+        # Extract postcode from Street View reverse address if present (e.g. "..., Nottingham NG7 7EY, UK")
+        sv_addr_str = str(sv_info.get("sv_reverse_address") or "") if sv_info else ""
+        sv_pc_match = _UK_POSTCODE_RE.search(sv_addr_str)
+        sv_extracted_pc = sv_pc_match.group(1).upper() if sv_pc_match else None
+
+        # Determine determined address & determined postcode
+        determined_address = None
+        determined_postcode = None
+        determined_postcode_type = "street_district"  # "exact_door" | "street_district"
+
+        if epc_rank >= 2 and epc_address_raw:
+            # Door or raycast UPRN match from EPC
+            determined_address = epc_address_raw
+            determined_postcode = epc_postcode or sv_extracted_pc or listing_pc or (p_out if p_out else None)
+            determined_postcode_type = "exact_door"
+        elif sv_info and sv_info.get("sv_reverse_address") and sv_info.get("sv_reverse_address") != "Target Building":
+            determined_address = str(sv_info["sv_reverse_address"]).strip()
+            determined_postcode = sv_extracted_pc or epc_postcode or listing_pc or (p_out if p_out else None)
+            if sv_info.get("inferred_door_number") or sv_extracted_pc or epc_rank >= 2:
+                determined_postcode_type = "exact_door"
+        elif sv_info and sv_info.get("inferred_door_number"):
+            door_no = sv_info["inferred_door_number"]
+            st_key = str(c_info.get("street_key") or "").title()
+            determined_address = f"{door_no} {st_key}".strip()
+            determined_postcode = epc_postcode or sv_extracted_pc or listing_pc or (p_out if p_out else None)
+            determined_postcode_type = "exact_door"
+        elif c_info.get("primary_number"):
+            door_no = c_info["primary_number"]
+            st_key = str(c_info.get("street_key") or "").title()
+            determined_address = f"{door_no} {st_key}".strip()
+            determined_postcode = epc_postcode or listing_pc or (p_out if p_out else None)
+            determined_postcode_type = "exact_door"
+        else:
+            determined_address = str(row.get("address_raw") or lid)
+            determined_postcode = listing_pc or (p_out if p_out else (epc_postcode or None))
+            determined_postcode_type = "street_district"
+
+        if not determined_postcode and p_out:
+            determined_postcode = p_out
+        target_postcode = determined_postcode
+
+        # Clear EPC link text and search URLs based on determined address and postcode
+        encoded_pc = urllib.parse.quote(determined_postcode or p_out or "")
+        epc_search_url = (
+            f"https://find-energy-certificate.service.gov.uk/find-a-certificate/search-by-postcode?postcode={encoded_pc}"
+            if (determined_postcode or p_out)
+            else "https://find-energy-certificate.service.gov.uk/find-a-certificate/type-of-property"
+        )
+        if epc_rank >= 2 and lmk_key:
+            epc_link = f"https://find-energy-certificate.service.gov.uk/energy-certificate/{lmk_key}"
+            epc_link_text = f"Official GOV.UK EPC for {determined_address} ({determined_postcode}) ↗"
+            epc_btn_text = f"Official EPC ({determined_postcode}) ↗"
+            epc_match_label = "Confirmed Door Match"
+        elif lmk_key:
+            epc_link = f"https://find-energy-certificate.service.gov.uk/energy-certificate/{lmk_key}"
+            epc_link_text = f"Sample Street EPC on {determined_address} ({determined_postcode}) ↗"
+            epc_btn_text = f"Sample Street EPC ({determined_postcode}) ↗"
+            epc_match_label = "Street Level Sample"
+        elif determined_postcode:
+            epc_link = epc_search_url
+            epc_link_text = f"Search GOV.UK EPC Register for Postcode {determined_postcode} ↗"
+            epc_btn_text = f"Search EPCs ({determined_postcode}) ↗"
+            epc_match_label = "Postcode Search"
+        else:
+            epc_link = "https://find-energy-certificate.service.gov.uk/find-a-certificate/type-of-property"
+            epc_link_text = "Search GOV.UK EPC Register ↗"
+            epc_btn_text = "Search EPCs ↗"
+            epc_match_label = "Unresolved"
 
         # Cross-reference Street View verification and confirmed door EPC band to refute false MEES flags
         is_mees_refuted = False
@@ -734,7 +802,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                     ),
                     "epc_band": cur_band.upper() if cur_band else None,
                     "epc_address": epc_address_raw or door_str,
+                    "epc_postcode": determined_postcode,
                     "epc_url": epc_link,
+                    "epc_link_text": epc_link_text,
                 })
 
         active_flag_kinds = [k for k in flag_kinds if not (k == "mees_breach" and is_mees_refuted)]
@@ -896,6 +966,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         properties_list.append({
             "listing_id": lid,
             "address": str(row.get("address_raw") or lid),
+            "determined_address": determined_address,
+            "determined_postcode": determined_postcode,
+            "determined_postcode_type": determined_postcode_type,
             "postcode_outward": p_out,
             "target_postcode": target_postcode,
             "street_key": str(c_info.get("street_key") or ""),
@@ -938,11 +1011,16 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             "uncertainty_radius_m": uncertainty_m,
             "streetview_url": sv_pano_url,
             "sv_verification": sv_info,
+            "epc_match_rank": epc_rank,
+            "epc_match_label": epc_match_label,
             "epc_lmk_key": lmk_key or None,
             "epc_current_band": cur_band,
             "epc_address": epc_address_raw,
-            "epc_postcode": epc_postcode,
+            "epc_postcode": epc_postcode or determined_postcode,
             "epc_url": epc_link,
+            "epc_search_url": epc_search_url,
+            "epc_link_text": epc_link_text,
+            "epc_btn_text": epc_btn_text,
         })
 
     # Build landlord portfolio summaries (2+ properties in properties_list)
@@ -2471,7 +2549,7 @@ APP_JS = r"""
       if (state.search) {
         const q = state.search.toLowerCase();
         const svAddr = (p.sv_verification && p.sv_verification.sv_reverse_address) ? p.sv_verification.sv_reverse_address : "";
-        const hay = `${p.address} ${svAddr} ${p.agent_name} ${p.council} ${p.postcode_outward} ${p.listing_id}`.toLowerCase();
+        const hay = `${p.address} ${p.determined_address || ''} ${p.determined_postcode || ''} ${svAddr} ${p.agent_name} ${p.council} ${p.postcode_outward} ${p.listing_id}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (p.flag_kinds && p.flag_kinds.length > 0) {
@@ -2585,22 +2663,26 @@ APP_JS = r"""
     const issueLabels = (p.flag_kinds || []).map(k => (RULE_META[k] ? RULE_META[k].label : k)).join(" · ");
     const rentStr = p.rent_pcm ? `£${p.rent_pcm}/mo` : "Rent N/A";
     const bedStr = p.bedrooms ? `${p.bedrooms} bed` : "? bed";
+    const dispAddr = p.determined_address || p.address;
+    const dispPc = p.determined_postcode || p.postcode_outward || "";
 
     return `
       <div class="map-popup-box">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
-          <div class="map-popup-title">${p.address}</div>
+          <div class="map-popup-title">${dispAddr}</div>
           <span class="score-badge ${concern.isStrong ? "strong" : ""}">${concern.label}</span>
         </div>
+        ${dispAddr !== p.address ? `<div style="font-size:0.68rem;color:var(--text-2);margin-top:1px;">Advert: "${p.address}"</div>` : ''}
         <div class="map-popup-meta">
-          <strong>${rentStr}</strong> · ${bedStr} · ${p.council}<br/>
+          ${dispPc ? `Postcode: <strong style="color:var(--text-0);">${dispPc}</strong> · ` : ""}<strong>${rentStr}</strong> · ${bedStr} · ${p.council}<br/>
           Landlord/Agent: <strong>${p.agent_name}</strong>
         </div>
         <div style="font-size:0.72rem;margin-bottom:5px;">
           <strong>Flagged Issues:</strong> ${issueLabels || "Flagged for review"}
         </div>
-        <div style="font-size:0.69rem;color:var(--text-2);">
-          <strong>Location Match:</strong> ${addrConf.badge}
+        <div style="font-size:0.69rem;color:var(--text-2);display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;">
+          <span><strong>Location Match:</strong> ${addrConf.badge}</span>
+          <a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.70rem;" title="${p.epc_link_text || ''}">${p.epc_btn_text || 'Official EPC ↗'}</a>
         </div>
         <div class="map-popup-actions">
           <a class="btn btn-sm openrent-btn" href="${url}" target="_blank" rel="noopener">OpenRent ↗</a>
@@ -2681,7 +2763,7 @@ APP_JS = r"""
         fillOpacity: 0.92,
         weight: isSelected ? 2.5 : 1.4
       });
-      marker.bindTooltip(`${p.address} (${concern.label})`, { direction: "top", offset: [0, -6], opacity: 0.95 });
+      marker.bindTooltip(`${p.determined_address || p.address} [${p.determined_postcode || p.postcode_outward || ''}] (${concern.label})`, { direction: "top", offset: [0, -6], opacity: 0.95 });
       marker.bindPopup(buildMapPopupHtml(p), { maxWidth: 300 });
       marker.on("click", function(e) {
         selectProperty(p.listing_id, false, false);
@@ -2719,24 +2801,40 @@ APP_JS = r"""
         streetAltBadgeHtml = `<span class="chip tag-mandatory" title="${p.street_alternative_note || ''}">Stronger Match (Worth Follow-Up)</span>`;
       }
 
+      const isExactDoor = p.determined_postcode_type === "exact_door";
+      const pc = p.determined_postcode || p.postcode_outward || "";
+      const pcBadge = pc ? `<span class="chip" style="font-size:0.67rem;padding:1px 5px;font-weight:700;background:var(--bg-1);border:1px solid var(--border);color:var(--text-1);" title="${isExactDoor ? 'Postcode verified from confirmed door address' : 'Street postal district'}">📍 ${pc}</span>` : "";
+      const displayTitle = (p.determined_address && p.determined_address !== p.address)
+        ? `${p.determined_address}`
+        : `${p.address}`;
+      const subAdvert = (p.determined_address && p.determined_address !== p.address)
+        ? `<div style="font-size:0.68rem;color:var(--text-2);margin-top:-2px;margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Advert: "${p.address}"</div>`
+        : "";
+
       card.innerHTML = `
         <div class="card-top">
-          <div class="card-addr">${p.address}</div>
+          <div class="card-addr" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span>${displayTitle}</span>
+            ${pcBadge}
+          </div>
           <div style="display:flex;align-items:center;gap:4px;">
             <button type="button" class="btn btn-sm ${isSaved ? "active" : ""}" style="padding:1px 6px;font-size:0.68rem;" title="Save to shortlist" onclick="event.stopPropagation();window.__toggleWatchlist('${p.listing_id}')">${isSaved ? "★ Saved" : "☆ Save"}</button>
             <span class="score-badge ${concern.isStrong ? "strong" : ""}">${concern.label}</span>
           </div>
         </div>
+        ${subAdvert}
         <div class="card-meta">
           <span><strong>${p.rent_pcm ? "£" + p.rent_pcm + "/mo" : "Rent N/A"}</strong></span>
           <span>${p.bedrooms ? p.bedrooms + " bedrooms" : "Room let"}</span>
           <span>${p.council}</span>
+          <span>Postcode: <strong>${pc || 'N/A'}</strong></span>
           <span>Landlord: <strong>${p.agent_name}</strong>${portfolioCount > 1 ? ` (${portfolioCount} listings)` : ""}</span>
         </div>
         <div class="card-tags">${tagsHtml}${addrBadgeHtml}${streetAltBadgeHtml}</div>
         <div class="card-footer-links">
           <a class="direct-link" href="${url}" target="_blank" rel="noopener" onclick="event.stopPropagation();">View on OpenRent ↗</a>
-          <span style="color:var(--text-2);font-size:0.69rem;">Click card for full details →</span>
+          <a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" onclick="event.stopPropagation();" title="${p.epc_link_text || ''}">${p.epc_btn_text || 'Official EPC ↗'}</a>
+          <span style="color:var(--text-2);font-size:0.69rem;">Click card for details →</span>
         </div>
       `;
       card.addEventListener("click", () => {
@@ -2848,9 +2946,9 @@ APP_JS = r"""
       );
     }
     if (kinds.has("mees_breach")) {
-      const pc = p.target_postcode || p.postcode_outward || "";
+      const pc = p.determined_postcode || p.target_postcode || p.postcode_outward || "";
       steps.push(
-        `<li><strong>Request the Energy Performance Certificate (EPC):</strong> Landlords must provide a valid EPC free of charge. If the property is rated Band F or G without a registered exemption on the <a href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline;font-weight:600;">GOV.UK PRS Exemptions Register ↗</a>${pc ? ` (search using estimated check postcode: <strong>${pc}</strong>)` : ""}, it cannot legally be let.</li>`
+        `<li><strong>Request the Energy Performance Certificate (EPC):</strong> Landlords must provide a valid EPC free of charge. If the property is rated Band F or G without a registered exemption on the <a href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline;font-weight:600;">GOV.UK PRS Exemptions Register ↗</a>${pc ? ` (search using determined check postcode: <strong>${pc}</strong>)` : ""}, it cannot legally be let.</li>`
       );
     }
     if (kinds.has("room_count_inflation") || kinds.has("undersized_room_indicator")) {
@@ -2899,7 +2997,10 @@ APP_JS = r"""
     const url = openrentUrl(p);
     const addrConf = plainAddressConfidence(p);
     const sv = p.sv_verification;
-    const resolvedDoor = (sv && sv.sv_reverse_address) ? sv.sv_reverse_address : p.address;
+    const resolvedDoor = (sv && sv.sv_reverse_address) ? sv.sv_reverse_address : null;
+    const dispDoor = p.determined_address || resolvedDoor || p.address;
+    const dispPc = p.determined_postcode || p.target_postcode || p.postcode_outward || p.council;
+    const isExactDoor = p.determined_postcode_type === "exact_door";
     const issuesLines = (p.flag_kinds || []).map(k => {
       const m = RULE_META[k];
       const g = GLOSSARY_BY_KEY[k];
@@ -2912,15 +3013,16 @@ APP_JS = r"""
 
     return [
       `To: Private Sector Housing / HMO Licensing Enforcement Team — ${p.council} Council`,
-      `Subject: Request for Compliance / Licensing Review — ${resolvedDoor} (${p.postcode_outward || p.council})`,
+      `Subject: Request for Compliance / Licensing Review — ${dispDoor} (${dispPc})`,
       ``,
       `Dear Private Sector Housing Team,`,
       ``,
       `I am writing to share public-register compliance findings regarding a rental property currently or recently advertised on OpenRent within ${p.council}:`,
       ``,
       `1. PROPERTY & ADVERT SUMMARY`,
-      `   - Advertised Location: ${p.address}`,
-      `   - Street View Resolved Door (if applicable): ${resolvedDoor}`,
+      `   - Advertised Location on OpenRent: ${p.address}`,
+      `   - Determined Address: ${dispDoor}`,
+      `   - Determined Postcode: ${dispPc} (${isExactDoor ? 'Confirmed Door Match' : 'Street Outward District'})`,
       `   - OpenRent Listing URL: ${url} (ID: ${p.listing_id})`,
       `   - Advertised Rent & Size: ${p.rent_pcm ? "£" + p.rent_pcm + "/month" : "Not stated"} | ${p.bedrooms ? p.bedrooms + " bedrooms" : "Room let"}`,
       `   - Advertised Landlord / Agent Name: ${p.agent_name}`,
@@ -2930,6 +3032,9 @@ APP_JS = r"""
       issuesLines || `  - Flagged for statutory compliance review`,
       ``,
       `3. MATCHED PUBLIC REGISTER & EPC EVIDENCE`,
+      `   - Matched Official EPC Address: ${p.epc_address || 'None'}`,
+      `   - Matched EPC Postcode: ${p.epc_postcode || dispPc}`,
+      `   - Official GOV.UK EPC Link: ${p.epc_url} (${p.epc_link_text || 'Official Certificate'})`,
       evLines,
       `   - ${svLine}`,
       ``,
@@ -2995,7 +3100,10 @@ APP_JS = r"""
     const isSaved = savedSet.has(p.listing_id);
     const sv = p.sv_verification;
     const resolvedDoor = (sv && sv.sv_reverse_address) ? sv.sv_reverse_address : null;
-    const checkPostcode = p.target_postcode || p.postcode_outward || "";
+    const dispDoor = p.determined_address || resolvedDoor || p.address;
+    const isDoorDiff = dispDoor !== p.address;
+    const isExactDoor = p.determined_postcode_type === "exact_door";
+    const checkPostcode = p.determined_postcode || p.target_postcode || p.postcode_outward || "";
 
     // 1. Council Register Staleness Gauge
     let stalenessHtml = "";
@@ -3074,11 +3182,16 @@ APP_JS = r"""
       <div class="trail-step">
         <span class="trail-step-num">${sv && (sv.sv_reverse_address || sv.inferred_door_number) ? '4' : '3'}</span>
         <div class="trail-step-body">
-          <div class="trail-step-title">Official EPC Certificate Match</div>
+          <div class="trail-step-title">Official EPC Certificate Match (${p.epc_match_label || (p.epc_match_rank >= 2 ? "Door Match" : "Street Level")})</div>
           <div class="trail-step-detail">
             Matched to <strong>${epcAddrDisp}</strong>
+            ${checkPostcode ? ` · Postcode: <strong style="color:var(--text-0);">${checkPostcode}</strong>` : ''}
             ${p.epc_current_band ? ` · <span class="chip tag-sv" style="padding:0 5px;font-weight:700;">Band ${p.epc_current_band}</span>` : ''}
-            &nbsp;<a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.71rem;font-weight:600;">[Official GOV.UK Certificate ↗]</a>
+            <div style="margin-top:4px;">
+              <a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.71rem;font-weight:600;">
+                [${p.epc_link_text || `View Official GOV.UK Certificate (${checkPostcode}) ↗`}]
+              </a>
+            </div>
           </div>
         </div>
       </div>
@@ -3096,13 +3209,24 @@ APP_JS = r"""
       const epcBadge = (k === "mees_breach")
         ? `
           <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:8px;">
-            <a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;">View Official GOV.UK Energy Performance Certificate ↗</a>
-            <a class="direct-link" href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;color:var(--text-1);">Search Official GOV.UK PRS Exemptions Register ↗ ${checkPostcode ? `<span style="font-size:0.69rem;opacity:0.9;font-weight:600;">(Postcode: ${checkPostcode})</span>` : ""}</a>
+            <a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;">
+              ${p.epc_link_text || `View Official GOV.UK Energy Performance Certificate (${checkPostcode}) ↗`}
+            </a>
+            <a class="direct-link" href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;color:var(--text-1);">
+              Search Official GOV.UK PRS Exemptions Register ↗ <span style="font-size:0.69rem;opacity:0.9;font-weight:600;">(Postcode: ${checkPostcode})</span>
+            </a>
           </div>
-          ${checkPostcode ? `<div style="font-size:0.68rem;color:var(--text-2);margin-top:4px;">Estimated check postcode: <strong>${checkPostcode}</strong> (enter this postcode on the register search page).</div>` : ""}
+          ${checkPostcode ? `<div style="font-size:0.68rem;color:var(--text-2);margin-top:4px;">Determined check postcode: <strong>${checkPostcode}</strong> (${isExactDoor ? 'exact door match' : 'street district'}) — enter this postcode on the search register.</div>` : ""}
         `
         : (k === "room_count_inflation")
-        ? `<div style="margin-top:6px;"><a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;">View Official GOV.UK Energy Performance Certificate ↗</a></div>`
+        ? `
+          <div style="margin-top:6px;">
+            <a class="direct-link" href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.73rem;font-weight:700;">
+              ${p.epc_link_text || `View Official GOV.UK Energy Performance Certificate (${checkPostcode}) ↗`}
+            </a>
+          </div>
+          ${checkPostcode ? `<div style="font-size:0.68rem;color:var(--text-2);margin-top:4px;">Official certificate recorded room count &amp; floor area for postcode <strong>${checkPostcode}</strong>.</div>` : ""}
+        `
         : "";
 
       return `
@@ -3187,10 +3311,10 @@ APP_JS = r"""
     const evItems = (p.evidence || []).map(e => {
       let linked = e;
       if (/epc/i.test(e) && p.epc_url) {
-        linked = `${e} &nbsp;<a href="${p.epc_url}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline;font-weight:600;">[Official GOV.UK Certificate ↗]</a>`;
+        linked = `${e} &nbsp;<a href="${p.epc_url}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline;font-weight:600;">[Official Certificate (${checkPostcode}) ↗]</a>`;
       }
       if (/exemption|mees/i.test(e)) {
-        const pcStr = p.target_postcode || p.postcode_outward ? ` (Postcode: ${p.target_postcode || p.postcode_outward})` : "";
+        const pcStr = checkPostcode ? ` (Postcode: ${checkPostcode})` : "";
         linked = `${linked} &nbsp;<a href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline;font-weight:600;">[Search PRS Exemptions Register${pcStr} ↗]</a>`;
       }
       return `<li>${linked}</li>`;
@@ -3249,9 +3373,16 @@ APP_JS = r"""
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
         <div>
-          <h3 style="font-size:0.98rem;font-weight:800;color:var(--text-0);">${resolvedDoor ? resolvedDoor + ' <span style="font-size:0.78rem;font-weight:500;color:var(--text-2);">(' + p.address + ')</span>' : p.address}</h3>
-          <div style="font-size:0.74rem;color:var(--text-2);margin-top:2px;">
-            ${p.council} · <span class="chip ${addrConf.cls}" style="padding:1px 6px;">${addrConf.badge}</span>
+          <h3 style="font-size:0.98rem;font-weight:800;color:var(--text-0);">
+            ${dispDoor}${isDoorDiff ? ` <span style="font-size:0.78rem;font-weight:500;color:var(--text-2);">(${p.address})</span>` : ''}
+          </h3>
+          <div style="font-size:0.74rem;color:var(--text-2);margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span>Determined Postcode: <strong style="color:var(--text-0);background:var(--bg-1);padding:1px 6px;border-radius:3px;border:1px solid var(--border);">${checkPostcode}</strong></span>
+            <span class="chip ${isExactDoor ? 'tag-sv' : 'tag-method'}" style="padding:0 5px;font-size:0.67rem;">${isExactDoor ? 'Door Verified' : 'Street District'}</span>
+            <span>·</span>
+            <span>${p.council}</span>
+            <span>·</span>
+            <span class="chip ${addrConf.cls}" style="padding:1px 6px;">${addrConf.badge}</span>
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:5px;">
@@ -3271,6 +3402,16 @@ APP_JS = r"""
           </a>
         </div>
         <div class="openrent-kv-grid">
+          <div class="openrent-kv-item">
+            <span class="openrent-kv-lbl">Determined Location &amp; Postcode</span>
+            <span class="openrent-kv-val">
+              <strong>${p.determined_address || p.address}</strong>
+              ${checkPostcode ? `<span class="chip tag-sv" style="margin-left:4px;font-weight:700;">${checkPostcode}</span>` : ""}
+              <span style="font-size:0.67rem;color:var(--text-2);display:block;margin-top:2px;">
+                ${isExactDoor ? 'Confirmed Door Address &amp; Postcode' : 'Street District Estimated Postcode'}
+              </span>
+            </span>
+          </div>
           <div class="openrent-kv-item">
             <span class="openrent-kv-lbl">Advertised Rent</span>
             <span class="openrent-kv-val">${p.rent_pcm ? "£" + p.rent_pcm + " / month" : "Not stated"}</span>
@@ -3292,16 +3433,20 @@ APP_JS = r"""
           <div class="openrent-kv-item">
             <span class="openrent-kv-lbl">Energy Rating (EPC)</span>
             <span class="openrent-kv-val">
-              ${p.epc_current_band ? `<span class="chip tag-sv" style="padding:1px 5px;font-weight:700;">Band ${p.epc_current_band}</span>` : "Check Register"}
-              <a href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.72rem;margin-left:4px;color:var(--accent);text-decoration:underline;">GOV.UK Certificate ↗</a>
+              ${p.epc_current_band ? `<span class="chip tag-sv" style="padding:1px 5px;font-weight:700;">Band ${p.epc_current_band}</span>` : '<span class="chip tag-review" style="padding:1px 5px;">No Door EPC</span>'}
+              <a href="${p.epc_url}" target="_blank" rel="noopener" style="font-size:0.72rem;margin-left:4px;color:var(--accent);text-decoration:underline;" title="${p.epc_link_text || ''}">
+                ${p.epc_match_rank >= 2 ? `Official Certificate (${checkPostcode}) ↗` : `Search Postcode "${checkPostcode}" ↗`}
+              </a>
             </span>
           </div>
         </div>
         <div class="openrent-actions">
           <a class="btn openrent-btn btn-sm" href="${url}" target="_blank" rel="noopener">View Live Advert on OpenRent ↗</a>
           <button class="btn primary btn-sm" type="button" onclick="window.__openReportModal('${p.listing_id}')">Draft Council Report</button>
-          <a class="btn btn-sm" href="${p.epc_url}" target="_blank" rel="noopener">Official GOV.UK EPC ↗</a>
-          ${(p.flag_kinds || []).includes("mees_breach") ? `<a class="btn btn-sm" href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener">GOV.UK Exemptions Search ↗ ${p.target_postcode || p.postcode_outward ? `(${p.target_postcode || p.postcode_outward})` : ""}</a>` : ""}
+          <a class="btn btn-sm" href="${p.epc_url}" target="_blank" rel="noopener" title="${p.epc_link_text || ''}">
+            ${p.epc_btn_text || `Official EPC (${checkPostcode}) ↗`}
+          </a>
+          ${(p.flag_kinds || []).includes("mees_breach") ? `<a class="btn btn-sm" href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener" title="Search the PRS Exemptions Register with postcode ${checkPostcode}">Exemptions Register (${checkPostcode}) ↗</a>` : ""}
           <a class="btn btn-sm" href="${p.streetview_url}" target="_blank" rel="noopener">Google Street View ↗</a>
           <button class="btn btn-sm" type="button" onclick="window.__showOnMap('${p.listing_id}')">Locate on Map</button>
           <button class="btn btn-sm" type="button" onclick="window.__copyShareLink('${p.listing_id}', this)">Share Link</button>
@@ -3409,14 +3554,16 @@ APP_JS = r"""
     btnExportCsv.addEventListener("click", () => {
       const props = filteredProperties();
       const headers = [
-        "listing_id", "address", "council", "rent_pcm", "bedrooms",
+        "listing_id", "advert_address", "determined_address", "determined_postcode", "council", "rent_pcm", "bedrooms",
         "agent_name", "concern_level", "flag_kinds", "uncertainty_radius_m",
-        "p_identity", "p_breach", "p_joint", "openrent_url", "evidence"
+        "p_identity", "p_breach", "p_joint", "openrent_url", "epc_url", "evidence"
       ];
       const esc = v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
       const rows = props.map(p => [
         p.listing_id,
         p.address,
+        p.determined_address || p.address,
+        p.determined_postcode || p.postcode_outward || "",
         p.council,
         p.rent_pcm || "",
         p.bedrooms || "",
@@ -3428,6 +3575,7 @@ APP_JS = r"""
         p.top_p_breach,
         p.max_p_joint,
         openrentUrl(p),
+        p.epc_url || "",
         (p.evidence || []).join(" | ")
       ].map(esc).join(","));
 
@@ -3487,8 +3635,8 @@ APP_JS = r"""
     const propRows = agentProps.map(p => `
       <div style="padding:6px 8px;background:var(--bg-0);border:1px solid var(--border);border-radius:4px;display:flex;justify-content:space-between;align-items:center;gap:6px;">
         <div style="min-width:0;flex:1;">
-          <div style="font-weight:700;font-size:0.75rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.address}</div>
-          <div style="font-size:0.68rem;color:var(--text-2);">${p.target_postcode || p.postcode_outward || ""} · ${p.council}</div>
+          <div style="font-weight:700;font-size:0.75rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.determined_address || p.address}</div>
+          <div style="font-size:0.68rem;color:var(--text-2);">Postcode: <strong>${p.determined_postcode || p.target_postcode || p.postcode_outward || ""}</strong> · ${p.council}</div>
         </div>
         <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
           ${p.rent_pcm ? `<span style="font-size:0.7rem;font-weight:700;color:var(--accent);">£${p.rent_pcm.toLocaleString()}/mo</span>` : ""}
@@ -3618,7 +3766,7 @@ APP_JS = r"""
         const pAngle = angle + (pIdx - lProps.length / 2) * 0.18;
         const pNode = {
           id: pid,
-          label: p.address,
+          label: `${p.determined_address || p.address} (${p.determined_postcode || p.postcode_outward || ''})`,
           listing_id: p.listing_id,
           agent_name: p.agent_name,
           type: "property",
