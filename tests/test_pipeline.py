@@ -57,6 +57,11 @@ SEEN = dt.date(2026, 9, 1)
         ("23A Example Street, Leeds", "example st", "23a", None),
         ("Ground Floor Flat, 14 Beech Grove, M14 6XY", "beech gv", "14", "gf"),
         ("Example Road, Leeds", "example rd", None, None),
+        ("Flat A, 46 Addison Street, Nottingham, NG1 4HA", "addison st", "46", "flat a"),
+        ("Flat Over, 12 Alfreton Road, Nottingham", "alfreton rd", "12", "flat over"),
+        ("Flat 7, Westbridge House, 1 Holland Street, Nottingham, NG7 5DS", "holland st", "1", "flat 7"),
+        ("Flat B416, Radford Mill, 150 Ilkeston Road, Nottingham", "ilkeston rd", "150", "flat b416"),
+        ("Apartment 19, St Marks Court, 12-14 St Marks Street, Nottingham", "st marks st", "12", "apartment 19"),
     ],
 )
 def test_normalise_basic(raw, street, number, sub):
@@ -542,6 +547,40 @@ def test_street_level_discrepancy_flags_reweights_by_agent_cross_street_footprin
 
     # Probability mass conserved on Example Road (still sums to shortfall=1).
     assert by_id["A1"].p_identity + by_id["A2"].p_identity == pytest.approx(1.0, rel=1e-3)
+
+
+def test_street_level_discrepancy_flags_never_exceeds_probability_one():
+    """Every advert on a street unlicensed (shortfall == n) plus an
+    agent-risk reweight used to push one listing's p_identity to 1.5
+    ("150% chance") on the November 2026 Liverpool run. Each share is a
+    probability and must cap at 1, with the street still summing to its
+    shortfall."""
+    idx = _index("1 Example Road, Leeds, LS6 1AA")  # no licence on Other/Third Road
+    other_addr = normalise_address("Other Road, Leeds LS6")
+    third_addr = normalise_address("Third Road, Leeds LS6")
+    listings = [
+        # Other Road: 2 candidates, 0 licences -> shortfall 2.
+        _listing(listing_id="O1", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=other_addr,
+                 agent="Rogue R.", description="Five bed house share, bills included, pppw."),
+        _listing(listing_id="O2", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=other_addr,
+                 agent=None, description="Six bed house share, bills included, pppw."),
+        # Third Road gives Rogue R. a cross-street footprint.
+        _listing(listing_id="T1", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=third_addr,
+                 agent="Rogue R.", description="Five bed house share, bills included, pppw."),
+    ]
+    flags = street_level_discrepancy_flags(listings, idx, [])
+    by_id = {f.listing_id: f for f in flags}
+    assert all(f.p_identity <= 1.0 for f in flags)
+    assert by_id["O1"].p_identity == pytest.approx(1.0)
+    assert by_id["O2"].p_identity == pytest.approx(1.0)
+
+
+def test_capped_shares_redistributes_excess_and_conserves_total():
+    from landlord_radar.triage import _capped_shares
+
+    assert _capped_shares([3.0, 1.0], 2) == pytest.approx([1.0, 1.0])
+    assert _capped_shares([8.0, 1.0, 1.0], 2) == pytest.approx([1.0, 0.5, 0.5])
+    assert _capped_shares([1.5, 1.0], 1) == pytest.approx([0.6, 0.4])
 
 
 def test_street_level_discrepancy_flags_agent_risk_weight_zero_matches_uniform_split():
@@ -1610,6 +1649,62 @@ def test_borough_wide_designation_with_no_geography_covers_everywhere():
         council="Somewhere", scheme=SchemeType.SELECTIVE, start=dt.date(2020, 1, 1), end=None,
     )
     assert borough_wide.covers(normalise_address("1 Any Road, Anytown, ZZ1 1ZZ"))
+
+
+_SQUARE = ((((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.0)),
+            ((4.0, 4.0), (6.0, 4.0), (6.0, 6.0), (4.0, 6.0), (4.0, 4.0))),)
+
+
+def test_point_in_polygons_respects_holes():
+    from landlord_radar.licensing import point_in_polygons
+
+    assert point_in_polygons((1.0, 1.0), _SQUARE)
+    assert not point_in_polygons((5.0, 5.0), _SQUARE)  # in the hole
+    assert not point_in_polygons((11.0, 1.0), _SQUARE)
+
+
+def test_boundary_designation_needs_a_point_inside():
+    d = Designation(
+        council="Somewhere", scheme=SchemeType.SELECTIVE, start=dt.date(2020, 1, 1), end=None,
+        boundary=_SQUARE,
+    )
+    addr = normalise_address("1 Any Road, Anytown, ZZ1 1ZZ")
+    assert d.covers(addr, point=(1.0, 1.0))
+    assert not d.covers(addr, point=(20.0, 20.0))
+    # No pin: a boundary designation must not fall back to covering everywhere.
+    assert not d.covers(addr)
+
+
+def test_required_licences_uses_listing_pin_for_boundary_designation():
+    d = [Designation(
+        council="Somewhere", scheme=SchemeType.SELECTIVE, start=dt.date(2020, 1, 1), end=None,
+        boundary=_SQUARE,
+    )]
+    inside = _listing(listing_id="in", lat=1.0, lng=1.0)
+    outside = _listing(listing_id="out", lat=20.0, lng=20.0)
+    unpinned = _listing(listing_id="none")
+    assert any(r.scheme is SchemeType.SELECTIVE for r in required_licences(inside, d))
+    assert not any(r.scheme is SchemeType.SELECTIVE for r in required_licences(outside, d))
+    assert not any(r.scheme is SchemeType.SELECTIVE for r in required_licences(unpinned, d))
+
+
+def test_schemes_yaml_boundaries_load_and_place_known_points():
+    from pathlib import Path
+
+    from landlord_radar.licensing import load_designations
+
+    ds = {(d.council, d.scheme): d for d in load_designations(
+        Path(__file__).resolve().parent.parent / "data" / "schemes.yaml"
+    )}
+    addr = normalise_address("1 Any Road")
+    notts_additional = ds[("Nottingham", SchemeType.ADDITIONAL)]
+    lpool_selective = ds[("Liverpool", SchemeType.SELECTIVE)]
+    # Nottingham Market Square is in the city; Beeston (Broxtowe, NG9) is not.
+    assert notts_additional.covers(addr, point=(-1.1505, 52.9536))
+    assert not notts_additional.covers(addr, point=(-1.2150, 52.9260))
+    # Smithdown Road, Wavertree (L15) is in a designated ward; Woolton (L25) is not.
+    assert lpool_selective.covers(addr, point=(-2.9380, 53.3960))
+    assert not lpool_selective.covers(addr, point=(-2.8670, 53.3740))
 
 
 def test_required_licences_resolves_a_wards_only_additional_designation():

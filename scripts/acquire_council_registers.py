@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Acquire HMO registers published directly by councils (not via WDTK),
+write canonical CSV snapshots to data/, and record them in
+data/registers_manifest.yaml.
+
+Run:
+    uv run python scripts/acquire_council_registers.py nottingham
+    uv run python scripts/acquire_council_registers.py liverpool   # several hours (HMO + selective)
+
+See ``landlord_radar.council_registers`` for why each source looks the way it
+does. This only acquires and writes snapshots; load them into the store with
+``scripts/sync_wdtk_registers.py`` (which ingests any manifest entry whose
+snapshot is newer than the store's).
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import io
+import json
+import pathlib
+import sys
+
+import pandas as pd
+from curl_cffi import requests as cffi_requests
+
+from landlord_radar.council_registers import (
+    NOTTINGHAM_LICENSING_PAGE,
+    NOTTINGHAM_ARCGIS_LAYER,
+    NOTTINGHAM_SELECTIVE_LAYER,
+    fetch_arcgis_layer,
+    fetch_lar_register,
+    normalise_nottingham_selective,
+    find_nottingham_register_link,
+    normalise_lar_register,
+    normalise_nottingham_register,
+    nottingham_snapshot_date,
+)
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT / "data"
+sys.path.insert(0, str(ROOT / "scripts"))
+from sync_wdtk_registers import _update_manifest_file  # noqa: E402
+
+
+def acquire_nottingham(session) -> dict[str, str]:
+    """HMO licences (with occupancy caps) from the monthly .xls, plus selective
+    licences from the council's map service, written as one register.
+    """
+    page = session.get(NOTTINGHAM_LICENSING_PAGE, timeout=60)
+    page.raise_for_status()
+    url = find_nottingham_register_link(page.text)
+    if not url:
+        raise RuntimeError("No 'HMO Public Register' link on Nottingham licensing page")
+    resp = session.get(url, timeout=120)
+    resp.raise_for_status()
+    (DATA_DIR / "nottingham_hmo_register.xls").write_bytes(resp.content)
+
+    raw = pd.read_excel(io.BytesIO(resp.content), header=None, dtype=str)
+    snap = nottingham_snapshot_date(raw)
+    if snap is None:
+        raise RuntimeError("Could not read extract date from Nottingham register preamble")
+    hmo = normalise_nottingham_register(raw)
+
+    layer_url = NOTTINGHAM_ARCGIS_LAYER.format(layer=NOTTINGHAM_SELECTIVE_LAYER)
+    selective = normalise_nottingham_selective(fetch_arcgis_layer(session, layer_url))
+
+    out = pd.concat([hmo, selective], ignore_index=True)
+    out_path = DATA_DIR / "nottingham_licence_register.csv"
+    out.to_csv(out_path, index=False)
+    # The map service has no export date of its own, so the combined
+    # register takes the .xls date: the older of the two, which keeps the
+    # absence gate (invariant 5) conservative for the selective rows too.
+    print(f"Nottingham: {len(hmo)} HMO rows ({url}) + {len(selective)} selective rows "
+          f"({layer_url}), snapshot {snap}")
+    return {"path": out_path.name, "snapshot_date": snap.isoformat(), "wdtk_source": url}
+
+
+def acquire_liverpool(session, *, snap: dt.date | None = None) -> dict[str, str]:
+    """HMO and selective licences from the LAR portal. The portal is a live
+    view of the register, so the snapshot date is the day the crawl started
+    (pass ``snap`` to resume an earlier crawl from its cache).
+    """
+    snap = snap or dt.date.today()
+    frames = []
+    for licence_type in ("hmo", "selective"):
+        def progress(district, frame, _t=licence_type):
+            msg = "timed out, splitting" if frame is None else f"{len(frame)} rows"
+            print(f"  {_t:>9} {district.strip():>6}: {msg}", flush=True)
+
+        cache_dir = DATA_DIR / "liverpool_lar_cache" / snap.isoformat() / licence_type
+        frames += fetch_lar_register(
+            session, licence_type=licence_type, cache_dir=cache_dir, on_district=progress
+        )
+    out = normalise_lar_register(frames)
+    out_path = DATA_DIR / "liverpool_licence_register.csv"
+    out.to_csv(out_path, index=False)
+    print(f"Liverpool: {len(out)} licences in force "
+          f"({out['Licence type'].value_counts().to_dict()}), snapshot {snap}")
+    return {
+        "path": out_path.name,
+        "snapshot_date": snap.isoformat(),
+        "wdtk_source": "https://lar.liverpool.gov.uk/registers/index.html?fa=licence_register",
+    }
+
+
+ONS_SERVICES = "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services"
+
+# Liverpool's 2022 selective designation names 16 wards as drawn before the
+# May 2023 boundary review; the December 2020 ONS ward set is that geography.
+LIVERPOOL_SELECTIVE_2022_WARDS = {
+    "E05000887": "Anfield", "E05000889": "Central", "E05000893": "County",
+    "E05000896": "Everton", "E05000897": "Fazakerley", "E05000898": "Greenbank",
+    "E05000899": "Kensington and Fairfield", "E05000900": "Kirkdale",
+    "E05000904": "Old Swan", "E05000905": "Picton", "E05000906": "Princes Park",
+    "E05000907": "Riverside", "E05000908": "St Michael's",
+    "E05000910": "Tuebrook and Stoneycroft", "E05000911": "Warbreck",
+    "E05000912": "Wavertree",
+}
+
+
+def _arcgis_geojson(session, layer_url: str, where: str) -> dict:
+    resp = session.get(
+        f"{layer_url}/query",
+        params={"where": where, "outFields": "*", "returnGeometry": "true", "outSR": 4326, "f": "geojson"},
+        timeout=120,
+    )
+    resp.raise_for_status()
+    gj = resp.json()
+    if not gj.get("features") or any(f.get("geometry") is None for f in gj["features"]):
+        raise RuntimeError(f"No geometry returned from {layer_url} for {where!r}")
+    return gj
+
+
+def acquire_boundaries(session) -> None:
+    """Designation boundaries referenced by data/schemes.yaml ``boundary``."""
+    out_dir = DATA_DIR / "boundaries"
+    out_dir.mkdir(exist_ok=True)
+    jobs = {
+        # Nottingham's additional HMO designation covers the whole administrative area.
+        "nottingham_city_lad.geojson": (
+            f"{ONS_SERVICES}/Local_Authority_Districts_DEC_2025_Boundaries_UK_BGC/FeatureServer/0",
+            "LAD25CD='E06000018'",
+        ),
+        # Annex A map of the 2023 selective designation, as the council publishes it.
+        "nottingham_selective_2023.geojson": (
+            NOTTINGHAM_ARCGIS_LAYER.format(layer=29), "1=1",
+        ),
+        "liverpool_selective_2022.geojson": (
+            f"{ONS_SERVICES}/Wards_Dec_2020_UK_BGC_2022/FeatureServer/0",
+            "WD20CD IN (" + ",".join(f"'{c}'" for c in LIVERPOOL_SELECTIVE_2022_WARDS) + ")",
+        ),
+    }
+    for name, (url, where) in jobs.items():
+        gj = _arcgis_geojson(session, url, where)
+        (out_dir / name).write_text(json.dumps(gj))
+        print(f"{name}: {len(gj['features'])} feature(s) from {url}")
+    n_lpool = len(json.loads((out_dir / "liverpool_selective_2022.geojson").read_text())["features"])
+    if n_lpool != len(LIVERPOOL_SELECTIVE_2022_WARDS):
+        raise RuntimeError(f"Expected {len(LIVERPOOL_SELECTIVE_2022_WARDS)} Liverpool wards, got {n_lpool}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("councils", nargs="+", choices=["nottingham", "liverpool", "boundaries"])
+    ap.add_argument("--liverpool-snapshot", type=dt.date.fromisoformat, default=None,
+                    help="Resume a Liverpool crawl started on this date (reuses its cache).")
+    args = ap.parse_args()
+
+    session = cffi_requests.Session(impersonate="safari17_0")
+    updates: dict[str, dict[str, str]] = {}
+    for c in args.councils:
+        if c == "nottingham":
+            updates["Nottingham"] = acquire_nottingham(session)
+        elif c == "boundaries":
+            acquire_boundaries(session)
+        elif c == "liverpool":
+            updates["Liverpool"] = acquire_liverpool(session, snap=args.liverpool_snapshot)
+    if updates:
+        _update_manifest_file(DATA_DIR / "registers_manifest.yaml", updates)
+
+
+if __name__ == "__main__":
+    main()

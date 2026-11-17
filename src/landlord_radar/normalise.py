@@ -123,6 +123,8 @@ def _tokens(text: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 _NUMBER_SUFFIX_RE = re.compile(r"^(?P<num>\d{1,5})(?P<suffix>[a-z]?)$")
+_LETTER_NUMBER_UNIT_RE = re.compile(r"^[a-z]\d{1,4}$")
+_POSITIONAL_UNIT_WORDS = {"over", "above", "rear", "front", "upper", "lower", "top"}
 _RANGE_RE = re.compile(r"^(?P<lo>\d{1,5})\s*(?:-|to|/)\s*(?P<hi>\d{1,5})$")
 
 
@@ -184,6 +186,12 @@ class CanonAddress:
         return keys
 
 
+def _leading_number(tokens: list[str]) -> bool:
+    if not tokens:
+        return False
+    return bool(_NUMBER_SUFFIX_RE.match(tokens[0]) or _RANGE_RE.match(tokens[0]))
+
+
 def _parse_sub_building(tokens: list[str]) -> tuple[str | None, list[str], int | None]:
     """Extract a sub-building identifier from the leading tokens.
 
@@ -216,6 +224,16 @@ def _parse_sub_building(tokens: list[str]) -> tuple[str | None, list[str], int |
                 return f"{tokens[0]} {lo}-{hi}", rest[consumed:], hi - lo + 1
         m = _NUMBER_SUFFIX_RE.match(rest[0])
         if m:
+            return f"{tokens[0]} {rest[0]}", rest[1:], None
+        # "Flat A, 46 Addison Street" / "Flat Over, 12 Alfreton Road": a
+        # lettered or positional unit with no digit. Left unconsumed, the
+        # identifier became the street key ("a", "over") and the real street
+        # and number were lost - common in Nottingham's register.
+        if (
+            (len(rest[0]) == 1 and rest[0].isalpha())
+            or rest[0] in _POSITIONAL_UNIT_WORDS
+            or _LETTER_NUMBER_UNIT_RE.match(rest[0])  # "Flat B416"
+        ):
             return f"{tokens[0]} {rest[0]}", rest[1:], None
         return tokens[0], rest, None
 
@@ -260,6 +278,20 @@ def normalise_address(raw: str, *, postcode_hint: str | None = None) -> CanonAdd
     number_suffix: str | None = None
     building_name: str | None = None
 
+    # "Flat 7, Westbridge House, 1 Holland Street": a named building sits
+    # between the unit and the numbered street. Without this the building
+    # name became the street key, so a licence filed this way never counted
+    # towards its real street (common in Nottingham's selective register).
+    if (
+        tokens
+        and not _leading_number(tokens)
+        and seg_idx + 1 < len(segments)
+        and _leading_number(_tokens(segments[seg_idx + 1]))
+    ):
+        building_name = " ".join(_STREET_TYPES.get(t, t) for t in tokens)
+        seg_idx += 1
+        tokens = _tokens(segments[seg_idx])
+
     if tokens:
         # A leading range on the street itself: "23-25 Example Road" is one
         # building holding of two plots; keep the low number and record the hint.
@@ -296,7 +328,7 @@ def normalise_address(raw: str, *, postcode_hint: str | None = None) -> CanonAdd
 
     # If nothing numeric was found and the leading tokens look like a name
     # ("Rosebank House"), record it as a building name.
-    if primary_number is None and canon_tokens and len(canon_tokens) > 2:
+    if building_name is None and primary_number is None and canon_tokens and len(canon_tokens) > 2:
         if canon_tokens[-1] in {"house", "hall", "lodge", "villas", "manor"}:
             building_name = " ".join(canon_tokens)
 

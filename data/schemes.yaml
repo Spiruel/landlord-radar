@@ -139,3 +139,78 @@
     renewal is not automatic - re-verify this entry against
     lambeth.gov.uk before trusting any additional-licensing flag generated
     after that date; do not assume renewal. Researched 2026-09-07.
+
+# --- Nottingham and Liverpool, researched 2026-11-17 -------------------------
+# These use `boundary` (a polygon file under data/boundaries/, fetched by
+# `scripts/acquire_council_registers.py boundaries`) instead of postcode or
+# ward proxies: Nottingham's selective scheme covers only parts of 15 wards,
+# Liverpool's covers 16 wards as drawn before the May 2023 ward review (so
+# neither current ward names nor L-postcode districts describe it), and
+# Nottingham's NG postcode districts straddle Broxtowe, Gedling and
+# Rushcliffe. Coverage is tested against the listing's own map pin, so a
+# listing with no coordinates is never covered, and a pin a few tens of
+# metres off can misplace a property right on a boundary line.
+#
+# Confirmed NO designation:
+# - Liverpool additional HMO licensing: none in force (secondary sources
+#   only - Kamma, checked October 2026; council HMO page did not load).
+#   Liverpool's replacement selective scheme from 2027 (consultation closed
+#   2026-10-05, Cabinet decision expected December 2026) is NOT designated
+#   yet - do not extend the entry below past 2027-03-31 until a sealed
+#   designation exists.
+
+- council: Nottingham
+  scheme: additional
+  start: "2024-01-01"
+  end: "2028-12-31"
+  min_occupants: 3
+  min_households: 2
+  boundary: boundaries/nottingham_city_lad.geojson
+  notes: >
+    Primary-verified: sealed designation (made 2023-09-19 under the 2015
+    general approval), paras 2-3,
+    https://www.nottinghamcity.gov.uk/media/xcxdoy2p/designation-of-an-area-for-additional-licensing-of-houses-in-multiple-occupation-2024-signed-by-nc.pdf
+    and public notice
+    https://www.nottinghamcity.gov.uk/media/bgfhjo3b/al3-public-notice-final.pdf
+    ("covers all of the Council's administrative area"). Boundary is the
+    ONS Local Authority District boundary for E06000018 (Dec 2025, BGC -
+    generalised to ~20m). Threshold 3+ persons in 2+ households from the
+    council's additional-licensing page. Exclusions not modelled here:
+    s.257 converted blocks, ANUK-code student accommodation, management
+    orders and temporary exemptions.
+
+- council: Nottingham
+  scheme: selective
+  start: "2023-12-01"
+  end: "2028-11-30"
+  boundary: boundaries/nottingham_selective_2023.geojson
+  notes: >
+    Primary-verified: sealed designation
+    https://www.nottinghamcity.gov.uk/media/cg0eetgl/sealed-designation.pdf
+    (made 2023-01-17, confirmed by the Secretary of State 2023-07-26:
+    https://www.nottinghamcity.gov.uk/media/ysdobjv4/second-selective-licensing-scheme-nottingham-approval-letter.pdf).
+    Covers "some or all of" 15 wards; the legal extent is the Annex A map.
+    Boundary is the council's own polygon of that map (ArcGIS
+    Housing_and_Property MapServer layer 29, "Selective Licensing
+    Designation Boundary (2023-2028)").
+
+- council: Liverpool
+  scheme: selective
+  start: "2022-04-01"
+  end: "2027-03-31"
+  boundary: boundaries/liverpool_selective_2022.geojson
+  notes: >
+    Designation made 2020-12-24, confirmed by the Minister 2021-11-30.
+    Wards (pre-2023 boundaries): Anfield, Central, County, Everton,
+    Fazakerley, Greenbank, Kensington & Fairfield, Kirkdale, Old Swan,
+    Picton, Princes Park, Riverside, St Michael's, Tuebrook & Stoneycroft,
+    Warbreck, Wavertree. Ward list is the council notice text quoted
+    verbatim in a council-circulated briefing
+    (https://www.liverpoolstudenthomes.org/DocumentStorage/Briefing%20Note%20-%20Landlord%20Licensing%20Official%20Notice%20-%20%20January%202022.pdf);
+    the original notice on liverpool.gov.uk could not be fetched. Start
+    date also confirmed on
+    https://www.liverpool.gov.uk/business/licences-and-permits/landlord-licensing/selective-licensing-scheme/.
+    Boundary is the union of those 16 wards from ONS Wards (December 2020,
+    BGC), the last ward set before Liverpool's 2023 review.
+    EXPIRY WARNING: ends 2027-03-31; a replacement was out to consultation
+    in 2026 and is not yet designated.

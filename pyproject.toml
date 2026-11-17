@@ -24,6 +24,7 @@ dependencies = [
     "torch>=2.0.0",
     "transformers>=4.40.0",
     "uk-address-matcher>=1.5.1",
+    "xlrd>=2.0.2",
 ]
 
 [build-system]

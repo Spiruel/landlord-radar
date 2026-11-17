@@ -15,6 +15,7 @@ was seen, no requirement is asserted.
 from __future__ import annotations
 
 import datetime as dt
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,14 +48,30 @@ class Designation:
     postcode_outward: tuple[str, ...] = ()
     wards: tuple[str, ...] = ()
     notes: str = ""
+    # Polygons as ((outer_ring, *hole_rings), ...), each ring a tuple of
+    # (lng, lat) in WGS84 - see load_boundary.
+    boundary: tuple[tuple[tuple[tuple[float, float], ...], ...], ...] = ()
 
     def in_force_on(self, when: dt.date) -> bool:
         if when < self.start:
             return False
         return self.end is None or when <= self.end
 
-    def covers(self, addr: CanonAddress, *, ward: str | None = None) -> bool:
+    def covers(
+        self,
+        addr: CanonAddress,
+        *,
+        ward: str | None = None,
+        point: tuple[float, float] | None = None,
+    ) -> bool:
         """Geographic coverage.
+
+        ``boundary``, when given, is the designation's own map and takes
+        precedence over everything else: ``point`` (the listing's (lng, lat))
+        must fall inside it. No point means no coverage, for the same reason
+        as an unresolved ward below - several designations cover only part
+        of a ward or postcode district, so neither proxy is safe to fall back
+        to.
 
         ``postcode_outward``, when given, always takes precedence - it is a
         coarse proxy for ward-based designations and will both over- and
@@ -82,11 +99,58 @@ class Designation:
         applies with no sub-borough geography at all (a genuinely
         borough-wide scheme) and covers everywhere.
         """
+        if self.boundary:
+            return point is not None and point_in_polygons(point, self.boundary)
         if self.postcode_outward:
             return addr.postcode_outward in self.postcode_outward
         if self.wards:
             return ward is not None and ward in self.wards
         return True
+
+
+def _point_in_ring(x: float, y: float, ring: tuple[tuple[float, float], ...]) -> bool:
+    inside = False
+    j = len(ring) - 1
+    for i in range(len(ring)):
+        xi, yi = ring[i]
+        xj, yj = ring[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def point_in_polygons(
+    point: tuple[float, float],
+    polygons: tuple[tuple[tuple[tuple[float, float], ...], ...], ...],
+) -> bool:
+    """Even-odd ray casting over (outer, *holes) polygons in (lng, lat)."""
+    x, y = point
+    for rings in polygons:
+        if _point_in_ring(x, y, rings[0]) and not any(
+            _point_in_ring(x, y, hole) for hole in rings[1:]
+        ):
+            return True
+    return False
+
+
+def load_boundary(path: str | Path) -> tuple[tuple[tuple[tuple[float, float], ...], ...], ...]:
+    """Read a GeoJSON FeatureCollection of Polygon/MultiPolygon features in
+    WGS84 (as written by scripts/acquire_council_registers.py boundaries)."""
+    gj = json.loads(Path(path).read_text())
+    polygons = []
+    for feat in gj.get("features", []):
+        geom = feat.get("geometry") or {}
+        parts = (
+            [geom["coordinates"]] if geom.get("type") == "Polygon"
+            else geom.get("coordinates", []) if geom.get("type") == "MultiPolygon"
+            else []
+        )
+        for poly in parts:
+            polygons.append(tuple(tuple((float(x), float(y)) for x, y, *_ in ring) for ring in poly))
+    if not polygons:
+        raise ValueError(f"No polygon geometry in {path}")
+    return tuple(polygons)
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +173,10 @@ def load_designations(path: str | Path) -> list[Designation]:
     raw = yaml.safe_load(Path(path).read_text()) or []
     out: list[Designation] = []
     for row in raw:
+        boundary = ()
+        if row.get("boundary"):
+            # Relative to the YAML file, i.e. data/boundaries/...
+            boundary = load_boundary(Path(path).parent / row["boundary"])
         out.append(
             Designation(
                 council=row["council"],
@@ -120,6 +188,7 @@ def load_designations(path: str | Path) -> list[Designation]:
                 postcode_outward=tuple(row.get("postcode_outward", ())),
                 wards=tuple(row.get("wards", ())),
                 notes=row.get("notes", ""),
+                boundary=boundary,
             )
         )
     return out
@@ -184,6 +253,7 @@ def required_licences(
     out: list[Requirement] = []
     occupants = listing.implied_occupants
     households, hh_conf = infer_households(listing)
+    point = (listing.lng, listing.lat) if listing.lat is not None and listing.lng is not None else None
 
     # --- Selective licensing: applies to the let regardless of sharing -----
     for d in designations:
@@ -191,7 +261,7 @@ def required_licences(
             continue
         if council and d.council != council:
             continue
-        if not d.in_force_on(listing.seen) or not d.covers(listing.address, ward=ward):
+        if not d.in_force_on(listing.seen) or not d.covers(listing.address, ward=ward, point=point):
             continue
         out.append(
             Requirement(
@@ -241,7 +311,7 @@ def required_licences(
             continue
         if council and d.council != council:
             continue
-        if not d.in_force_on(listing.seen) or not d.covers(listing.address, ward=ward):
+        if not d.in_force_on(listing.seen) or not d.covers(listing.address, ward=ward, point=point):
             continue
         min_occ = d.min_occupants or 3
         min_hh = d.min_households or 2

@@ -1071,6 +1071,34 @@ def property_candidate_key(listing: Listing) -> str:
     ])
 
 
+def _capped_shares(weights: list[float], total: float) -> list[float]:
+    """Split ``total`` across ``weights`` proportionally, capping each share
+    at 1.0 and redistributing the excess over the uncapped rest.
+
+    A share is a probability ("this listing is among the unlicensed
+    subset"), so it cannot exceed 1. A plain proportional split of a
+    shortfall can: with two adverts and no licences on a street (shortfall
+    2), an agent-risk weight of 3 against 1 gave one listing 1.5. Capping
+    keeps the street's shares summing to the shortfall whenever that is
+    achievable (total <= len(weights)).
+    """
+    shares = [0.0] * len(weights)
+    open_idx = list(range(len(weights)))
+    remaining = float(total)
+    while open_idx and remaining > 1e-12:
+        w_sum = sum(weights[i] for i in open_idx)
+        capped = [i for i in open_idx if remaining * weights[i] / w_sum >= 1.0]
+        if not capped:
+            for i in open_idx:
+                shares[i] = remaining * weights[i] / w_sum
+            break
+        for i in capped:
+            shares[i] = 1.0
+            remaining -= 1.0
+        open_idx = [i for i in open_idx if i not in capped]
+    return shares
+
+
 def _dedup_same_property(listings: list[Listing]) -> list[Listing]:
     """Collapse likely-same-property listings to one representative each -
     see property_candidate_key's own docstring for the grouping logic and
@@ -1287,10 +1315,10 @@ def street_level_discrepancy_flags(
             if listing.agent:
                 other = min(max(len(agent_shortfall_streets[listing.agent]) - 1, 0), 20)
             weighted.append((listing, 1.0 + agent_risk_weight * other, other))
-        total_weight = sum(w for _, w, _ in weighted)
+        shares = _capped_shares([w for _, w, _ in weighted], shortfall)
 
-        for listing, weight, other in weighted:
-            p_identity = round((shortfall * weight / total_weight) * discount, 4)
+        for (listing, weight, other), share in zip(weighted, shares):
+            p_identity = round(share * discount, 4)
             reweight_note = (
                 f" This listing's advertiser also appears on {other} other shortfall "
                 "street(s) in this run, which raised its share of this street's "

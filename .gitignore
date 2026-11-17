@@ -21,3 +21,7 @@ openrent_hmo_scraper/
 .sesskey
 data/streetview_cache/
 data/output_latest/
+.env
+data/liverpool_lar_cache/
+data/*.xls
+data/*_register.csv

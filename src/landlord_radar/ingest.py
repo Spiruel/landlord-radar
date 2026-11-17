@@ -553,6 +553,15 @@ def load_register(
     stats = NormalisationStats()
     licences: list[Licence] = []
 
+    # Block licences reuse one reference across every flat they cover (e.g.
+    # Nottingham's "BL01" for a whole building). The store keys on
+    # (council, licence_id), so without a per-row suffix all but one flat
+    # silently collapsed into a single row.
+    repeated_ids: set[str] = set()
+    if "licence_id" in m:
+        id_counts = df[m["licence_id"]].astype(str).str.strip().value_counts()
+        repeated_ids = set(id_counts[(id_counts > 1) & (id_counts.index != "")].index)
+
     for i, row in df.iterrows():
         raw_addr = str(row[m["address"]] or "").strip()
         if not raw_addr:
@@ -566,6 +575,8 @@ def load_register(
             if "licence_id" in m and str(row[m["licence_id"]]).strip()
             else f"{council}-{i}"
         )
+        if lid in repeated_ids:
+            lid = f"{lid}@{i}"
         scheme = _parse_scheme(row[m["scheme"]]) if "scheme" in m else default_scheme
         if scheme is SchemeType.UNKNOWN:
             scheme = default_scheme

@@ -35,3 +35,15 @@ registers:
   council: Birmingham
   snapshot_date: '2026-10-26'
   wdtk_source: https://www.whatdotheyknow.com/request/hmo_register_current_licences_wi#incoming-3606804
+- path: nottingham_licence_register.csv
+  council: Nottingham
+  snapshot_date: '2026-11-02'
+  wdtk_source: https://www.nottinghamcity.gov.uk/media/ydgakyzh/hmo-public-register-02-11-26.xls
+- path: redbridge_hmo_register.xlsx
+  council: Redbridge
+  snapshot_date: '2026-10-08'
+  wdtk_source: https://www.whatdotheyknow.com/request/foi_request_register_of_licensed_4#incoming-3621157
+- path: liverpool_hmo_register.csv
+  council: Liverpool
+  snapshot_date: '2026-11-17'
+  wdtk_source: https://lar.liverpool.gov.uk/registers/index.html?fa=licence_register
