@@ -50,6 +50,14 @@ WDTK_AUTHORITY_SLUGS: dict[str, str] = {
     "Salford": "salford_city_council",
 }
 
+# Statuses for a request that has actually been sent on WhatDoTheyKnow (a real
+# request slug, not a ``staged:`` token). Sync and submit scripts must keep
+# these as-is rather than re-framing, or a refused or overdue request would be
+# submitted again as a duplicate.
+LIVE_FOI_STATUSES: frozenset[str] = frozenset(
+    {"submitted", "overdue", "responded", "refused", "internal_review"}
+)
+
 # Verified register releases discovered via WhatDoTheyKnow MCP search_request_events
 # across the active registers in data/registers_manifest.yaml.
 KNOWN_WDTK_REGISTER_RELEASES: dict[str, dict[str, Any]] = {
@@ -335,17 +343,18 @@ def frame_foi_request(
 
     Specifically addresses the three failure modes seen across WDTK responses:
     1. **Section 38(1)(a) / Section 40(2) refusals** (Stockport ``r_500``):
-       includes an explicit severability clause requesting that if the council
-       withholds natural-person landlord names/home addresses under s.38 or
-       s.40(2), it must still release the property-level register (licensed HMO
-       address, postcode, dates, occupancy limits, and corporate licence holder
-       names) rather than refusing the request in full.
+       licence holder and agent names are not requested at all (since November
+       2026), so there is no personal data for those exemptions to bite on;
+       a redacted release is still invited rather than an outright refusal.
     2. **Section 232(5) / Section 21 statutory copy fee refusals** (Leeds
        ``#incoming-3396004`` £107.30; Liverpool ``#incoming-3510464`` £350):
        explicitly clarifies that the request is for an uncertified electronic
        dataset extract under FOIA s.1(1) & s.11(1)(a), not a certified copy of
        the full statutory register under s.232(5).
-    3. **Combined multi-value columns & 2-digit year pivots** (Stockport &
+    3. **Section 21 "reasonably accessible" refusals** (Nottingham and
+       Liverpool, November 2026): invites a link to an already-published
+       download instead, which is what both councils effectively had.
+    4. **Combined multi-value columns & 2-digit year pivots** (Stockport &
        Sheffield): explicitly requests separate columns for start vs expiry
        dates (YYYY-MM-DD) and maximum persons vs maximum households.
     """
@@ -374,13 +383,14 @@ def frame_foi_request(
         f"1. Licensed HMO address, full postcode, and UPRN\n"
         f"2. Licence reference, scheme type (Mandatory/Additional/Selective/s.257), and status\n"
         f"3. Licence start date and expiry date (YYYY-MM-DD)\n"
-        f"4. Max permitted persons, max households, and licensed sleeping rooms\n"
-        f"5. Licence holder name and managing agent name\n\n"
-        f"Severability (s.16 & s.38/s.40(2)): If natural-person landlord names/home addresses "
-        f"are considered exempt under section 38(1)(a) or section 40(2), please do not refuse "
-        f"the request as a whole; instead release the spreadsheet with natural-person names "
-        f"redacted while retaining all HMO addresses, postcodes, dates, occupancy caps, and "
-        f"corporate licence holder names.\n\n"
+        f"4. Max permitted persons, max households, and licensed sleeping rooms\n\n"
+        f"I am not asking for licence holder or managing agent names or addresses, so please "
+        f"omit them. No personal data is requested and section 38(1)(a) and section 40(2) "
+        f"should not need to be considered. If you would rather release the register with "
+        f"those columns redacted than remove them, that is equally fine; please do not refuse "
+        f"the request as a whole on that basis.\n\n"
+        f"If the register is already published online in a downloadable form, a link to it "
+        f"(and the date it was last updated) would satisfy this request.\n\n"
         f"Yours faithfully,\n\n{signer}"
     )
     tags = ["hmo", "hmo_register", "housing_act_2004", "s232"]

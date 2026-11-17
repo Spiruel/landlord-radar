@@ -30,6 +30,7 @@ from landlord_radar.store import (
 )
 from landlord_radar.ukam_linkage import link_licences_to_uprn
 from landlord_radar.wdtk import (
+    LIVE_FOI_STATUSES,
     KNOWN_WDTK_REGISTER_RELEASES,
     WDTK_AUTHORITY_SLUGS,
     WdtkMcpClient,
@@ -283,11 +284,11 @@ def sync_wdtk_registers(
         prev_rec = existing_foi_by_council.get(council)
         if (
             prev_rec is not None
-            and prev_rec.get("status") == "submitted"
+            and prev_rec.get("status") in LIVE_FOI_STATUSES
             and prev_rec.get("wdtk_request_slug")
             and not str(prev_rec.get("wdtk_request_slug")).startswith("staged:")
         ):
-            framed.status = "submitted"
+            framed.status = str(prev_rec["status"])
             framed.wdtk_request_slug = str(prev_rec["wdtk_request_slug"])
             framed.prefilled_url = str(
                 prev_rec.get("prefilled_url")

@@ -58,7 +58,7 @@ def test_wdtk_mcp_client_search_hmo_responses_uses_search_expression():
     assert "variety:response" in captured_args["search_expression"]
 
 
-def test_frame_foi_request_includes_s232_and_s38_severability_clause():
+def test_frame_foi_request_includes_s232_and_excludes_names():
     framed = frame_foi_request(
         "Stockport",
         previous_snapshot_date=dt.date(2026, 4, 10),
@@ -73,7 +73,10 @@ def test_frame_foi_request_includes_s232_and_s38_severability_clause():
     assert "section 11(1)(a)" in framed.request_body
     assert "separate columns" in framed.request_body
     assert "YYYY-MM-DD" in framed.request_body
-    # Severability clause addressing Stockport r_500 (#incoming-3166425) s.38/s.40(2) refusal
+    # Names are not requested, which removes the Stockport r_500 (#incoming-3166425)
+    # s.38/s.40(2) refusal ground, but a redacted release is still invited.
+    assert "not asking for licence holder" in framed.request_body
+    assert "Licence holder name" not in framed.request_body
     assert "section 38(1)(a)" in framed.request_body
     assert "section 40(2)" in framed.request_body
     assert "do not refuse the request as a whole" in framed.request_body
