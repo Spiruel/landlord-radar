@@ -444,6 +444,11 @@ _MIGRATIONS = [
     "ALTER TABLE listings ADD COLUMN IF NOT EXISTS lat DOUBLE",
     "ALTER TABLE listings ADD COLUMN IF NOT EXISTS lng DOUBLE",
     "ALTER TABLE licences ADD COLUMN IF NOT EXISTS uprn TEXT",
+    # Which Street View image matched ('pin_target' or 'street_sweep'), and what the
+    # council register and EPC records say about the matched door.
+    "ALTER TABLE streetview_verifications ADD COLUMN IF NOT EXISTS match_source TEXT",
+    "ALTER TABLE streetview_verifications ADD COLUMN IF NOT EXISTS door_licensed BOOLEAN",
+    "ALTER TABLE streetview_verifications ADD COLUMN IF NOT EXISTS door_epc_bands TEXT",
 ]
 
 
@@ -2503,6 +2508,9 @@ def upsert_streetview_verifications(conn: duckdb.DuckDBPyConnection, rows: list[
         "p_identity_before",
         "p_identity_after",
         "evidence_summary",
+        "match_source",
+        "door_licensed",
+        "door_epc_bands",
     ]
     normalised = [{c: r.get(c) for c in cols} for r in rows]
     df = pd.DataFrame(normalised)

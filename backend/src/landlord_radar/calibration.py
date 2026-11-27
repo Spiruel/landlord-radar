@@ -389,10 +389,26 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
         refuted_reason: str | None = None
         paused_reason: str | None = None
         flag_freshness = 1.0
+        refuted_by_matched_door = False
+        matched_door = sv.get("sv_reverse_address") or "the matched house"
+        if sv_status == "confirmed_match" and scope == "licence" and sv.get("door_licensed"):
+            # Street View pinned the advert to a door that is on the council register.
+            refuted_reason = f"Street View matched the advert to {matched_door}, which holds a council licence."
+            refuted_by_matched_door = True
+        elif sv_status == "confirmed_match" and scope == "door" and sv.get("match_source") == "street_sweep":
+            # The finding was worked out from the first suggested house's records; the
+            # advert turned out to be a different house, so it can't be carried over.
+            refuted_reason = (
+                f"This finding came from the records of the first suggested house; "
+                f"Street View matched the advert to {matched_door} instead."
+            )
+            refuted_by_matched_door = True
 
         exemption_code = p.get("hmo_exemption_code")
         exemption_reason = p.get("hmo_exemption_reason")
-        if exemption_code == "pbsa_or_social_landlord" and kind in (
+        if refuted_by_matched_door:
+            p_id_eff = 0.0
+        elif exemption_code == "pbsa_or_social_landlord" and kind in (
             "no_licence_mandatory",
             "no_licence_additional",
             "no_licence_selective",
@@ -499,10 +515,10 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
             "ml_discovery": bool(entry.get("ml_discovery")),
         }
 
-        if refuted_reason and (sv_status == "refuted_wrong_uprn" or exemption_code):
+        if refuted_reason and (sv_status == "refuted_wrong_uprn" or exemption_code or refuted_by_matched_door):
             already_listed = any(rf.get("kind") == kind for rf in invalidated_flags)
             if not already_listed:
-                is_exempt = bool(exemption_code)
+                is_exempt = bool(exemption_code) and not refuted_by_matched_door
                 invalidated_flags.append({
                     "kind": kind,
                     "title": (

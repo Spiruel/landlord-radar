@@ -99,6 +99,17 @@ def main() -> int:
                         help="Target every listing (any tier) with an address-dependent finding whose address isn't "
                              "settled (street has compliant alternatives, or only a map pin) and that has never had "
                              "a Street View check. A confirmed match locks the address; a compliant door clears it.")
+    parser.add_argument("--refine-unsettled", action="store_true",
+                        help="Target listings (any tier) whose address still matters and whose earlier Street View "
+                             "check found no match (ruled out, look-alike, or no outside photo). Re-runs them with "
+                             "the whole advert gallery and a sweep along the street.")
+    parser.add_argument("--rerun-exterior", action="store_true",
+                        help="Re-run every listing (any tier) whose earlier check had an outside photo, so its "
+                             "verdict uses the current calibrated rules.")
+    parser.add_argument("--street-sweep", action="store_true",
+                        help="If the advert photo doesn't match the first suggested house, compare it with every "
+                             "frontage along the street and accept a clear winner that has a door number.")
+    parser.add_argument("--max-gallery-photos", type=int, default=8)
     parser.add_argument("--only-unverified", action="store_true",
                         help="Only listings with no Street View verification at all (ignore missing-asset re-runs)")
     args = parser.parse_args()
@@ -108,7 +119,24 @@ def main() -> int:
 
     raw_by_id = {str(p["listing_id"]): p for p in raw_data.get("properties") or []}
     targets: list[dict[str, Any]] = []
+    catalog = calibrated.get("rule_catalog") or {}
     for p in calibrated.get("properties") or []:
+        if args.rerun_exterior:
+            if (p.get("sv_verification") or {}).get("has_exterior_photo"):
+                targets.append(p)
+            continue
+        if args.refine_unsettled:
+            sv = p.get("sv_verification") or {}
+            address_matters = p.get("street_alternative_status") not in ("stronger_match", "exempt_sv_confirmed")
+            has_address_finding = any(
+                f.get("status") != "paused" and (catalog.get(f.get("kind")) or {}).get("scope") in ("licence", "door")
+                for f in p.get("calibrated_flags") or []
+            )
+            if address_matters and has_address_finding and sv.get("status") in (
+                "refuted_wrong_uprn", "ambiguous_terrace", "ray_confirmed_no_exterior_photo"
+            ):
+                targets.append(p)
+            continue
         if args.unsettled_addresses:
             if needs_streetview_check(p):
                 targets.append(p)
@@ -195,6 +223,8 @@ def main() -> int:
                     vision_model=vision_model,
                     client=session,
                     force_refresh=args.refresh_all,
+                    max_gallery_photos=args.max_gallery_photos,
+                    street_sweep=args.street_sweep,
                 )
                 upsert_streetview_verifications(conn, [res.to_store_row()])
 

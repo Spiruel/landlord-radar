@@ -447,3 +447,31 @@ def test_sanitise_keeps_a_street_level_model_lead_after_street_view_refutation()
     pub = sanitise_public_payload({"properties": [lead], "registers": [], "landlords": [], "clusters": [], "stats": {}})
     assert [p["listing_id"] for p in pub["properties"]] == ["openrent-9999999"]
     assert pub["properties"][0]["determined_address"] == "Oakfield Road, L6"
+
+
+def test_street_view_matched_door_facts_override_carried_findings():
+    sv_licensed = {"status": "confirmed_match", "has_exterior_photo": True, "target_similarity": 0.85,
+                   "sv_reverse_address": "14 Oakfield Road", "door_licensed": True, "match_source": "pin_target"}
+    res = recalibrate_property(
+        _base_prop(street_alternative_status="exempt_sv_confirmed", sv_verification=sv_licensed), "2026-11-17"
+    )
+    assert "no_licence_mandatory" not in res["flag_kinds"]
+    assert any("holds a council licence" in rf["reason"] for rf in res["refuted_flags"])
+
+    # A street-sweep match is a different house from the one whose EPC produced the
+    # room-count finding, so that finding is dropped; the licence finding stays.
+    sv_sweep = {**sv_licensed, "door_licensed": False, "match_source": "street_sweep"}
+    res2 = recalibrate_property(
+        _base_prop(
+            street_alternative_status="exempt_sv_confirmed",
+            sv_verification=sv_sweep,
+            flag_kinds=["no_licence_mandatory", "room_count_inflation"],
+            reasons_parsed=[
+                {"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.92},
+                {"kind": "room_count_inflation", "qualifier": "geo", "score": 0.40},
+            ],
+        ),
+        "2026-11-17",
+    )
+    assert "no_licence_mandatory" in res2["flag_kinds"]
+    assert "room_count_inflation" not in res2["flag_kinds"]

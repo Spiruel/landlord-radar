@@ -210,6 +210,9 @@ class StreetViewVerificationResult:
     p_identity_before: float
     p_identity_after: float
     evidence_summary: str
+    match_source: str | None = None
+    door_licensed: bool | None = None
+    door_epc_bands: str | None = None
     target_sv_image_path: str | None = None
     contrast_sv_image_path: str | None = None
     openrent_ext_image_path: str | None = None
@@ -1463,6 +1466,142 @@ def find_contrasting_street_houses(
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class SweepFrontage:
+    """One house on the street, viewed on Street View and compared with the advert photo."""
+
+    panoid: str
+    lat: float
+    lng: float
+    heading_deg: float
+    similarity: float
+    orb_inliers: int
+    image_path: str | None
+    door: int | None = None
+    address: str | None = None
+    uprn: str | None = None
+
+
+def street_houses_near(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    lat: float,
+    lng: float,
+    street_key: str,
+    postcode_outward: str,
+    radius_m: float = 80.0,
+    limit: int = 14,
+) -> list[dict[str, Any]]:
+    """Numbered houses on the advert's street (EPC records with a UPRN point), nearest first, one per door."""
+    if not street_key or not postcode_outward:
+        return []
+    df = conn.execute(
+        """
+        SELECT e.uprn, e.primary_number AS door, coalesce(e.number_suffix, '') AS suffix,
+               max_by(e.address_raw, coalesce(e.lodgement_date, DATE '1970-01-01')) AS address,
+               any_value(u.lat) AS lat, any_value(u.lng) AS lng
+        FROM epc_records e JOIN uprn_points u USING (uprn)
+        WHERE e.street_key = ? AND e.postcode_outward = ? AND e.primary_number IS NOT NULL
+        GROUP BY e.uprn, e.primary_number, coalesce(e.number_suffix, '')
+        """,
+        [street_key, postcode_outward],
+    ).fetchdf()
+    houses: dict[tuple[int, str], dict[str, Any]] = {}
+    for r in df.to_dict("records"):
+        d = _haversine_m(lat, lng, float(r["lat"]), float(r["lng"]))
+        if d > radius_m:
+            continue
+        key = (int(r["door"]), str(r["suffix"]))
+        if key not in houses or d < houses[key]["dist_m"]:
+            houses[key] = {**r, "door": int(r["door"]), "dist_m": d}
+    return sorted(houses.values(), key=lambda h: h["dist_m"])[:limit]
+
+
+def sweep_street_houses(
+    pano_graph: StreetViewPanoGraph,
+    houses: list[dict[str, Any]],
+    *,
+    openrent_exterior_image: Image.Image,
+    pitch_deg: float,
+    vision_model: LocalFrontageVisionModel,
+    cache_dir: Path,
+    client: requests.Session | None = None,
+    max_pano_dist_m: float = 35.0,
+) -> list[SweepFrontage]:
+    """View each house from the nearest panorama, aimed at it, and score it against the advert photo.
+
+    One score per house, so the winner and runner-up are always different houses (a
+    sweep by panorama compares the same house seen from two spots a few metres apart).
+    """
+    panos = [(pano_graph.panoid, pano_graph.lat, pano_graph.lng)] + [(n.panoid, n.lat, n.lng) for n in pano_graph.neighbors]
+    out: list[SweepFrontage] = []
+    for h in houses:
+        hlat, hlng = float(h["lat"]), float(h["lng"])
+        pid, plat, plng = min(panos, key=lambda p: _haversine_m(p[1], p[2], hlat, hlng))
+        if _haversine_m(plat, plng, hlat, hlng) > max_pano_dist_m:
+            continue
+        heading = _compass_bearing_deg(plat, plng, hlat, hlng)
+        save_path = cache_dir / f"sweep_house_{h['uprn']}.jpg"
+        img = fetch_streetview_perspective(pid, heading_deg=heading, pitch_deg=pitch_deg, save_path=save_path, client=client)
+        if img is None:
+            continue
+        br = vision_model.compare_frontages(openrent_exterior_image, img)
+        out.append(SweepFrontage(
+            panoid=pid, lat=plat, lng=plng, heading_deg=heading, similarity=br.total_similarity,
+            orb_inliers=br.orb_inliers, image_path=str(save_path), door=int(h["door"]),
+            address=str(h.get("address") or "") or None, uprn=str(h["uprn"]),
+        ))
+    return out
+
+
+# Decision thresholds, calibrated on the blind self-supervised test
+# (scripts/calibrate_frontage_vision.py + analyse_frontage_calibration.py, 80 random
+# houses, Nov 2026). The margin is always measured against the *most similar* other
+# house on the street. Matching against the least similar neighbour (the old rule)
+# confirmed a wrong neighbouring house in 4 of 80 trials. At these values no wrong
+# house was confirmed (95% upper bound 4.6%). Neither were any right houses, because
+# the current features can't separate adjacent terraced houses, so confirmations are
+# effectively off until the matcher improves.
+CONFIRM_MIN_SIMILARITY = 0.82
+CONFIRM_MIN_MARGIN = 0.20
+# Rule out the suggested house only when the photo is clearly unlike it, or another
+# house on the street clearly beats it: 10% of right houses wrongly ruled out (old
+# rule: 16%) while still ruling out 30% of wrong ones (old: 31%).
+REFUTE_MAX_SIMILARITY = 0.55
+REFUTE_MARGIN = -0.15
+
+
+def is_confirmed_frontage_match(similarity: float, margin: float | None, orb_inliers: int = 0) -> bool:
+    """The calibrated rule for calling a frontage the advertised house.
+
+    Needs a comparison: with nothing to beat, one image can't show it's the right house.
+    """
+    return margin is not None and similarity >= CONFIRM_MIN_SIMILARITY and margin >= CONFIRM_MIN_MARGIN
+
+
+def pick_sweep_match(
+    sweep: list[SweepFrontage],
+    *,
+    other_similarities: list[float],
+) -> tuple[SweepFrontage | None, float | None]:
+    """Return the sweep frontage that clearly beats every other image compared, if any.
+
+    The runner-up is the best of every other house compared. On a street of look-alike
+    houses no house clears the margin, which is the safe outcome.
+    """
+    if not sweep:
+        return None, None
+    best = max(sweep, key=lambda s: s.similarity)
+    rest = [s.similarity for s in sweep if s is not best] + [x for x in other_similarities if x is not None]
+    runner_up = max(rest) if rest else None
+    margin = None if runner_up is None else best.similarity - runner_up
+    if margin is None:
+        return None, None  # nothing to beat: a single image can't show it is the right house
+    if is_confirmed_frontage_match(best.similarity, margin, best.orb_inliers):
+        return best, runner_up
+    return None, runner_up
+
+
 def classify_frontage_comparison(
     *,
     has_exterior: bool,
@@ -1472,16 +1611,14 @@ def classify_frontage_comparison(
 ) -> tuple[bool, bool]:
     """Classify non-confirmed exterior frontage comparison results.
 
-    Returns ``(is_frontage_mismatch, is_partial_terrace_match)``.
-    Positive-margin partial similarities (0.55 <= target_sim < 0.78 and
-    contrast_margin >= -0.02) remain ambiguous terrace candidates rather than
-    being marked as refuted wrong buildings.
+    Returns ``(is_frontage_mismatch, is_partial_terrace_match)``. `contrast_margin`
+    is measured against the most similar other house (see REFUTE_* constants).
     """
     if not has_exterior or target_sim is None or is_confirmed_frontage:
         return False, False
     is_mismatch = bool(
-        target_sim < 0.55
-        or (contrast_margin is not None and contrast_margin < -0.02)
+        target_sim < REFUTE_MAX_SIMILARITY
+        or (contrast_margin is not None and contrast_margin < REFUTE_MARGIN)
     )
     return is_mismatch, not is_mismatch
 
@@ -1496,9 +1633,15 @@ def verify_listing_via_streetview(
     max_gallery_photos: int = 8,
     client: requests.Session | None = None,
     force_refresh: bool = False,
+    street_sweep: bool = False,
+    sweep_radius_m: float = 80.0,
 ) -> StreetViewVerificationResult:
     """Execute the full on-demand Street View + OpenRent frontage verification
     for a single `listing_id`.
+
+    With `street_sweep`, an advert photo that doesn't match the first suggested house
+    is compared with frontages along the street; a clear winner with a door number
+    becomes the matched house (`match_source='street_sweep'`).
     """
     model = vision_model or LocalFrontageVisionModel()
     listing_cache = cache_root / listing_id
@@ -1699,50 +1842,105 @@ def verify_listing_via_streetview(
         contrast_margin: float | None = None
 
         is_confirmed_frontage = False
+        house_views: list[SweepFrontage] = []
         target_sim_breakdown: FrontageSimilarityBreakdown | None = None
         if has_exterior and best_ext_img is not None and target_sv_img is not None:
             target_sim_breakdown = model.compare_frontages(best_ext_img, target_sv_img)
             target_sim = target_sim_breakdown.total_similarity
-            contrast_evals = find_contrasting_street_houses(
-                pano_graph,
-                target_heading_deg=heading,
-                target_pitch_deg=pitch,
-                target_sv_image=target_sv_img,
-                openrent_exterior_image=best_ext_img,
-                vision_model=model,
-                cache_dir=listing_cache,
-                client=http,
-                max_candidates=2,
+            # Compare the advert photo with every other house on the street (one view per
+            # house, aimed at it). The comparison is the *most similar* other house.
+            target_door = top_ray.epc_primary_number if top_ray is not None else None
+            target_uprn = top_ray.uprn if top_ray is not None else None
+            houses = street_houses_near(
+                conn, lat=pin_lat, lng=pin_lng, street_key=stored_street,
+                postcode_outward=stored_outward, radius_m=sweep_radius_m,
             )
-            best_contrast = contrast_evals[0] if contrast_evals else None
-            if best_contrast is not None:
-                contrast_panoid = best_contrast.panoid
-                contrast_address = best_contrast.reverse_address
-                if best_contrast.image_path:
-                    try:
-                        c_src = Path(best_contrast.image_path)
-                        c_dst = listing_cache / "contrast_sv.jpg"
-                        if c_src.exists() and c_src != c_dst:
-                            c_dst.write_bytes(c_src.read_bytes())
-                    except Exception:
-                        pass
-                if best_contrast.similarity_to_openrent is not None:
-                    contrast_sim = best_contrast.similarity_to_openrent
-                    contrast_margin = round(target_sim - contrast_sim, 4)
+            house_views = sweep_street_houses(
+                pano_graph, houses, openrent_exterior_image=best_ext_img, pitch_deg=pitch,
+                vision_model=model, cache_dir=listing_cache, client=http,
+            )
+            other_views = [
+                v for v in house_views
+                if not ((target_uprn and v.uprn == target_uprn) or (target_door is not None and v.door == target_door))
+            ]
+            if not other_views:
+                # No numbered houses known on this street: fall back to panoramas down the street.
+                contrast_evals = find_contrasting_street_houses(
+                    pano_graph,
+                    target_heading_deg=heading,
+                    target_pitch_deg=pitch,
+                    target_sv_image=target_sv_img,
+                    openrent_exterior_image=best_ext_img,
+                    vision_model=model,
+                    cache_dir=listing_cache,
+                    client=http,
+                    max_candidates=3,
+                )
+                other_views = [
+                    SweepFrontage(panoid=e.panoid, lat=e.lat, lng=e.lng, heading_deg=e.camera_heading_deg,
+                                  similarity=e.similarity_to_openrent, orb_inliers=0, image_path=e.image_path,
+                                  door=e.inferred_door_number, address=e.reverse_address)
+                    for e in contrast_evals if e.similarity_to_openrent is not None
+                ]
+            hardest = max(other_views, key=lambda v: v.similarity, default=None)
+            if hardest is not None:
+                contrast_panoid = hardest.panoid
+                contrast_address = hardest.address or (f"door {hardest.door}" if hardest.door is not None else None)
+                if hardest.image_path and Path(hardest.image_path).exists():
+                    (listing_cache / "contrast_sv.jpg").write_bytes(Path(hardest.image_path).read_bytes())
+                contrast_sim = hardest.similarity
+                contrast_margin = round(target_sim - contrast_sim, 4)
 
-            # Calibrated frontage matching criteria:
-            # 1. Structural + chromatic similarity >= 0.78 with positive margin >= 0.20
-            # 2. OR high similarity >= 0.72 with dense ORB keypoint inliers (>= 20)
-            inliers = target_sim_breakdown.orb_inliers
-            if (
-                target_sim >= 0.78
-                and (contrast_margin is None or contrast_margin >= 0.20)
-            ) or (
-                target_sim >= 0.72
-                and inliers >= 20
-                and (contrast_margin is None or contrast_margin >= 0.15)
-            ):
+            is_confirmed_frontage = is_confirmed_frontage_match(target_sim, contrast_margin)
+
+        # 6b. Street sweep: look for the advertised house among every house on the street.
+        match_source = "pin_target" if is_confirmed_frontage else None
+        sweep_note: str | None = None
+        sweep_winner: SweepFrontage | None = None
+        if street_sweep and has_exterior and best_ext_img is not None and not is_confirmed_frontage:
+            sweep = house_views
+            winner, runner_up = pick_sweep_match(sweep, other_similarities=[])
+            ranked = sorted(sweep, key=lambda x: -x.similarity)
+            sweep_note = (
+                f"STREET SWEEP: compared the advert photo with {len(sweep)} houses on the street within "
+                f"{sweep_radius_m:.0f} m"
+                + (f" (best {ranked[0].address or ranked[0].door} S={ranked[0].similarity:.3f}" if ranked else "")
+                + (f", next {ranked[1].address or ranked[1].door} S={ranked[1].similarity:.3f})" if len(ranked) > 1 else (")" if ranked else ""))
+            )
+            if winner is not None and runner_up is not None:
+                sweep_winner = winner
+                old_target = listing_cache / "target_sv.jpg"
+                if old_target.exists():
+                    (listing_cache / "first_candidate_sv.jpg").write_bytes(old_target.read_bytes())
+                winner_img = Image.open(winner.image_path).convert("RGB")
+                winner_img.save(old_target, format="JPEG", quality=90)
+                target_sv_img = winner_img
+                ru = ranked[1]
+                if ru.image_path and Path(ru.image_path).exists():
+                    (listing_cache / "contrast_sv.jpg").write_bytes(Path(ru.image_path).read_bytes())
+                contrast_address = ru.address or (f"door {ru.door}" if ru.door is not None else "same street")
+                contrast_panoid = ru.panoid
+                contrast_sim = runner_up
+                sweep_note += (
+                    f" | STREET SWEEP MATCH: {winner.address or winner.door} S={winner.similarity:.3f} beats every other "
+                    f"house by {winner.similarity - runner_up:+.3f}; first suggested house S={target_sim:.3f}"
+                )
+                target_sim = winner.similarity
+                contrast_margin = round(winner.similarity - runner_up, 4)
+                heading = winner.heading_deg
+                w_rays = raycast_uprn_candidates(
+                    conn, sv_lat=winner.lat, sv_lng=winner.lng, sv_heading_deg=winner.heading_deg,
+                )
+                top_ray = next((r for r in w_rays if r.uprn == winner.uprn), None)
+                ray_candidates = w_rays
                 is_confirmed_frontage = True
+                match_source = "street_sweep"
+                pano_graph = StreetViewPanoGraph(
+                    panoid=winner.panoid, lat=winner.lat, lng=winner.lng,
+                    reverse_address=winner.address, reverse_locality=pano_graph.reverse_locality,
+                    inferred_door_number=winner.door, default_heading_deg=winner.heading_deg,
+                    neighbors=pano_graph.neighbors,
+                )
 
         # 7. Fuse Geometric Ray + Reverse-Geocode Door Lookup + Local Vision Contrastive Signals
         p_after = p_identity_before
@@ -1752,7 +1950,10 @@ def verify_listing_via_streetview(
         # Determine the resolved door number and address from camera raycast or Street View
         resolved_door: int | None = None
         resolved_address: str | None = None
-        if top_ray is not None and top_ray.epc_primary_number is not None:
+        if sweep_winner is not None:
+            resolved_door = sweep_winner.door
+            resolved_address = sweep_winner.address
+        elif top_ray is not None and top_ray.epc_primary_number is not None:
             resolved_door = int(top_ray.epc_primary_number)
             resolved_address = top_ray.epc_address
         elif pano_graph.inferred_door_number is not None:
@@ -1867,6 +2068,9 @@ def verify_listing_via_streetview(
                 )
             )
 
+        if sweep_note:
+            ev_parts.append(sweep_note)
+
         is_numbered_listing = bool(
             stored_primary_number is not None
             and resolved_door is not None
@@ -1978,6 +2182,9 @@ def verify_listing_via_streetview(
             p_identity_before=round(p_identity_before, 4),
             p_identity_after=round(p_after, 4),
             evidence_summary=" | ".join(ev_parts),
+            match_source=match_source if status == "confirmed_match" else None,
+            door_licensed=sv_door_has_licence if resolved_door is not None else None,
+            door_epc_bands="/".join(dict.fromkeys(sv_door_epc_bands)) or None,
             target_sv_image_path=str(target_sv_path) if target_sv_path.exists() else None,
             contrast_sv_image_path=str(listing_cache / "contrast_sv.jpg")
             if (listing_cache / "contrast_sv.jpg").exists()

@@ -618,13 +618,19 @@ def test_classify_frontage_comparison_thresholds() -> None:
     assert mismatch_low is True
     assert partial_low is False
 
+    # Another house on the street clearly beats it -> mismatch. A small deficit against
+    # the most similar neighbour is normal on terraces (blind test) and stays ambiguous.
     mismatch_neg, partial_neg = classify_frontage_comparison(
         has_exterior=True,
         target_sim=0.62,
-        contrast_margin=-0.07,
+        contrast_margin=-0.20,
         is_confirmed_frontage=False,
     )
     assert mismatch_neg is True
+    mismatch_small, partial_small = classify_frontage_comparison(
+        has_exterior=True, target_sim=0.62, contrast_margin=-0.07, is_confirmed_frontage=False,
+    )
+    assert mismatch_small is False and partial_small is True
     assert partial_neg is False
 
 

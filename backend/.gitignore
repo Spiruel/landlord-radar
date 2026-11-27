@@ -44,3 +44,6 @@ data/inbox/
 
 # Registers dropped in by hand before ingest_inbox.py loads them.
 data/inbox/
+data/vision_calibration/images/
+data/vision_calibration/grid.json
+data/vision_calibration/centred_rows.json
