@@ -1080,7 +1080,7 @@ def sanitise_public_payload(
         anonymise_landlord_name(l.get("agent_name"), name_map, used_aliases)
     for c in data.get("clusters") or []:
         anonymise_landlord_name(c.get("canonical_name"), name_map, used_aliases)
-        for member in str(c.get("member_names") or "").split(","):
+        for member in re.split(r"[;,]", str(c.get("member_names") or "")):
             if member.strip():
                 anonymise_landlord_name(member.strip(), name_map, used_aliases)
 
@@ -1117,6 +1117,9 @@ def sanitise_public_payload(
             p["full_postcode"] = full_pc
 
         p["agent_name"] = anonymise_landlord_name(p.get("agent_name"), name_map, used_aliases)
+        raw_cid = str(p.get("cluster_id") or "")
+        if raw_cid.startswith("agent:") or any(rn in raw_cid for rn in scrub_names):
+            p["cluster_id"] = f"alias:{p['agent_name']}"
         if p.get("evidence"):
             p["evidence"] = [_scrub_text(str(item)) for item in p["evidence"]]
         kept_props.append(p)
@@ -1192,11 +1195,14 @@ def sanitise_public_payload(
         canon_alias = anonymise_landlord_name(c.get("canonical_name"), name_map, used_aliases)
         members = [
             anonymise_landlord_name(m.strip(), name_map, used_aliases)
-            for m in str(c.get("member_names") or "").split(",")
+            for m in re.split(r"[;,]", str(c.get("member_names") or ""))
             if m.strip()
         ]
         if canon_alias not in kept_aliases and not any(m in kept_aliases for m in members):
             continue
+        raw_cid = str(c.get("cluster_id") or "")
+        if raw_cid.startswith("agent:") or any(rn in raw_cid for rn in scrub_names):
+            c["cluster_id"] = f"alias:{canon_alias}"
         c["canonical_name"] = canon_alias
         c["member_names"] = ", ".join(dict.fromkeys(members))
         public_clusters.append(c)

@@ -175,7 +175,7 @@ def test_recalibrate_real_docs_snapshot_invariants():
 
 
 def test_sanitise_public_payload_anonymises_removes_foi_and_filters_tiers():
-    p_illegal_1 = _base_prop(listing_id="openrent-1", agent_name="Jane Doe")
+    p_illegal_1 = _base_prop(listing_id="openrent-1", agent_name="Jane Doe", cluster_id="agent:Jane Doe")
     p_illegal_2 = _base_prop(listing_id="openrent-2", agent_name="Jane Doe", address="Smithdown Rd, L15")
     p_review = _base_prop(
         listing_id="openrent-3",
@@ -216,6 +216,7 @@ def test_sanitise_public_payload_anonymises_removes_foi_and_filters_tiers():
     alias_2 = pub["properties"][1]["agent_name"]
     assert alias_1 == alias_2
     assert alias_1 != "Jane Doe" and "Jane" not in alias_1
+    assert pub["properties"][0]["cluster_id"] == f"alias:{alias_1}"
     assert re.match(r"^[A-Za-z]+(?:-[A-Za-z]+)+-[0-9]$", alias_1), f"Expected uidgen format, got {alias_1!r}"
     # Different landlords map to distinct uidgen aliases
     other_alias = anonymise_landlord_name("John Smith", {}, set())
