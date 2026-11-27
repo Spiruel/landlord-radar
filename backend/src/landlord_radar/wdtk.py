@@ -254,6 +254,9 @@ class WdtkMcpClient:
     def get_request(self, request_slug: str) -> Any:
         return self.call_tool("get_request_detail", {"request_slug": request_slug})
 
+    def get_request_feed_items(self, request_slug: str) -> Any:
+        return self.call_tool("get_request_feed_items", {"request_slug": request_slug})
+
     def build_request_url(
         self,
         authority_slug: str,

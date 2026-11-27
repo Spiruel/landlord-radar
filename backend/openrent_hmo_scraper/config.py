@@ -2,44 +2,41 @@
 BASE_URL = "https://www.openrent.co.uk"
 SEARCH_PATH = "/properties-to-rent/"
 
-# Ground-truth-covered areas: postcode coverage for the councils whose HMO
-# licence register we've actually loaded (see ../data/registers_manifest.yaml)
-# - Stockport, Manchester, Barking and Dagenham, Waltham Forest, Lambeth.
-# Scraped first, and always fully finished before SECONDARY_LOCATIONS below:
-# a listing here can be checked against real register data (confirmed
-# matches, absence assertions - the checks that need register coverage at
-# all), so these are worth more per listing than anywhere else right now.
+# Ground-truth-covered areas: Liverpool (with key postcode districts) first,
+# followed by every council whose HMO / selective / additional register is indexed.
+# Scraped first, and always finished before SECONDARY_LOCATIONS below.
 PRIORITY_LOCATIONS = [
-    # Stockport
-    "Stockport", "SK1", "SK2", "SK3", "SK4", "SK5", "SK6", "SK7", "SK8",
-    # Manchester (Sample of central/student postcodes, add more if needed)
+    # Liverpool (highest priority — primary mandatory-HMO breach cluster)
+    "Liverpool", "L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8",
+    "L13", "L15", "L17", "L18", "L19", "L25",
+    # Birmingham
+    "Birmingham", "B1", "B5", "B12", "B13", "B15", "B16", "B17", "B29",
+    # Nottingham
+    "Nottingham", "NG1", "NG2", "NG3", "NG5", "NG7",
+    # Sheffield
+    "Sheffield", "S1", "S2", "S3", "S6", "S7", "S10", "S11",
+    # Redbridge
+    "Redbridge", "IG1", "IG2", "IG3", "IG4", "IG6",
+    # Southwark
+    "Southwark", "SE1", "SE5", "SE15", "SE16", "SE17", "SE22",
+    # Manchester
     "Manchester", "M1", "M13", "M14", "M15", "M16", "M20",
     # Barking and Dagenham
     "Barking and Dagenham", "RM8", "RM9", "RM10", "IG11",
     # Waltham Forest
     "Waltham Forest", "E4", "E10", "E11", "E17",
     # Lambeth
-    "Lambeth", "SE1", "SE11", "SE24", "SE27", "SW2", "SW4", "SW8", "SW9", "SW16"
+    "Lambeth", "SE11", "SE24", "SE27", "SW2", "SW4", "SW8", "SW9", "SW16",
+    # Stockport
+    "Stockport", "SK1", "SK2", "SK3", "SK4", "SK5", "SK6", "SK7", "SK8",
 ]
 
-# Areas with no loaded register at all - only scraped after every priority
-# location above is done. Still useful: text-rule checks (fees, deposits,
-# discriminatory terms), the EPC-based checks, and the self-referential
-# cheap-room/room-count checks all need no register coverage - only the
-# register-absence checks (no_licence_mandatory/selective/additional,
-# street_level_discrepancy_flags) sit behind LicenceIndex.no_coverage and
-# stay silent here. Edit this list freely - these are just OpenRent search
-# terms, not verified data, so an empty/wrong one just returns no results,
-# nothing more. A starter set of other large English rental/student-HMO
-# markets, picked for being unambiguously real cities, not for any
-# licensing-scheme knowledge about them.
+# Areas with no loaded register yet (or active FOI requests).
 SECONDARY_LOCATIONS = [
-    "Leeds", "Sheffield", "Nottingham", "Birmingham", "Liverpool",
-    "Leicester", "Bristol", "Newcastle", "Coventry", "Portsmouth",
+    "Leeds", "Bristol", "Newham", "Salford",
+    "Leicester", "Newcastle", "Coventry", "Portsmouth",
 ]
 
-# Set False to skip SECONDARY_LOCATIONS entirely and only ever scrape the
-# ground-truth-covered areas above.
 SCRAPE_SECONDARY = True
 
 DEFAULT_PARAMS = {

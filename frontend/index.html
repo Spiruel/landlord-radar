@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Landlord Radar — Public Register &amp; Rental Compliance Audit</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <link rel="stylesheet" href="./styles.css">
+    <script defer src="/analytics.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <h1>LANDLORD RADAR</h1>
+          <span class="brand-sub" id="audit-freshness-pill">Loading public-register audit…</span>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="Primary views">
+        <button type="button" class="nav-tab active" data-view="properties">Properties</button>
+        <button type="button" class="nav-tab" data-view="landlords">Repeat Landlords</button>
+        <button type="button" class="nav-tab" data-view="councils">Councils &amp; FOI</button>
+      </nav>
+
+      <div class="nav-actions">
+        <button type="button" id="btn-open-method" class="btn btn-sm">Method &amp; Calibration</button>
+        <button type="button" id="btn-theme" class="btn btn-sm">Dark Theme</button>
+      </div>
+    </header>
+
+    <div id="deep-link-banner" class="notice-banner hidden" role="status">
+      <span id="deep-link-banner-text"></span>
+      <button type="button" id="btn-dismiss-banner" class="btn btn-xs">Dismiss</button>
+    </div>
+
+    <!-- VIEW 1: PROPERTIES (DEFAULT) -->
+    <main id="view-properties" class="workspace" data-mobile-tab="list">
+      <aside class="panel-list">
+        <div class="tier-bar" id="tier-bar" role="tablist" aria-label="Compliance verdict tiers">
+          <button type="button" class="tier-pill active" data-tier="ALL">
+            <span>All Flagged</span>
+            <strong id="cnt-all">–</strong>
+          </button>
+          <button type="button" class="tier-pill tier-illegal" data-tier="likely_illegal">
+            <span>Likely Illegal</span>
+            <strong id="cnt-illegal">–</strong>
+          </button>
+          <button type="button" class="tier-pill tier-priority" data-tier="high_priority">
+            <span>High Priority</span>
+            <strong id="cnt-priority">–</strong>
+          </button>
+          <button type="button" class="tier-pill tier-review" data-tier="needs_review">
+            <span>Needs Check</span>
+            <strong id="cnt-review">–</strong>
+          </button>
+          <button type="button" class="tier-pill tier-downgraded" data-tier="downgraded">
+            <span>Downgraded</span>
+            <strong id="cnt-downgraded">–</strong>
+          </button>
+        </div>
+
+        <div class="filters-box">
+          <input
+            type="search"
+            id="input-search"
+            class="input-ctrl"
+            placeholder="Search street, postcode, landlord, or OpenRent ID…"
+            aria-label="Search properties"
+          >
+          <div class="filter-row">
+            <select id="select-council" class="select-ctrl" aria-label="Filter by council">
+              <option value="ALL">All Councils</option>
+            </select>
+            <select id="select-rule" class="select-ctrl" aria-label="Filter by rule">
+              <option value="ALL">All Rules Broken</option>
+            </select>
+            <select id="select-sort" class="select-ctrl" aria-label="Sort properties">
+              <option value="illegal_first">Sort: Illegal First</option>
+              <option value="freshest">Sort: Freshest Register</option>
+              <option value="rent_desc">Sort: Highest Rent</option>
+              <option value="bedrooms_desc">Sort: Most Bedrooms</option>
+              <option value="portfolio_desc">Sort: Largest Portfolio</option>
+            </select>
+          </div>
+          <div class="list-meta-row">
+            <span id="filtered-count" class="muted-count">0 properties</span>
+            <div class="list-meta-actions">
+              <label class="saved-toggle">
+                <input type="checkbox" id="chk-saved-only">
+                <span>Saved (★)</span>
+              </label>
+              <button type="button" id="btn-reset-filters" class="btn btn-xs">Reset</button>
+              <button type="button" id="btn-export-csv" class="btn btn-xs">Export CSV</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="property-list" class="scroll-list" aria-live="polite">
+          <div class="loading-state">Loading calibrated audit data…</div>
+        </div>
+      </aside>
+
+      <section class="stage-right">
+        <div class="map-wrap" id="map-wrap">
+          <div id="map"></div>
+          <div class="map-legend">
+            <span class="leg-item"><i class="dot dot-illegal"></i> Likely Illegal</span>
+            <span class="leg-item"><i class="dot dot-priority"></i> High Priority</span>
+            <span class="leg-item"><i class="dot dot-review"></i> Needs Check</span>
+            <span class="leg-item"><i class="dot dot-downgraded"></i> Downgraded</span>
+          </div>
+          <button type="button" id="btn-locate-me" class="btn btn-sm map-locate-btn" title="Center map on your location">⌖ Near Me</button>
+        </div>
+
+        <article id="dossier-panel" class="dossier-panel">
+          <div class="dossier-empty">
+            <h3>Select a property to inspect</h3>
+            <p>Properties with direct statutory breaches on active council registers are ranked first. Click any card or map marker to inspect rules broken, detection timestamps, and official verification links.</p>
+          </div>
+        </article>
+      </section>
+    </main>
+
+    <!-- VIEW 2: REPEAT LANDLORDS -->
+    <section id="view-landlords" class="subview hidden">
+      <div class="subview-header">
+        <div>
+          <h2>Repeat Landlords &amp; Multi-Council Portfolios</h2>
+          <p class="subview-sub">Agent and landlord entities linked across adverts via Fellegi-Sunter record linkage, ranked by Likely Illegal properties first.</p>
+        </div>
+        <div class="subview-kpis" id="landlord-kpis"></div>
+      </div>
+      <div class="subview-toolbar">
+        <input type="search" id="input-landlord-search" class="input-ctrl" style="max-width:340px;" placeholder="Filter landlord or council…">
+        <label class="saved-toggle">
+          <input type="checkbox" id="chk-multi-council">
+          <span>Cross-council only</span>
+        </label>
+      </div>
+      <div id="landlords-grid" class="cards-grid"></div>
+    </section>
+
+    <!-- VIEW 3: COUNCILS & FOI -->
+    <section id="view-councils" class="subview hidden">
+      <div class="subview-header">
+        <div>
+          <h2>Council HMO Registers &amp; FOI Tracker</h2>
+          <p class="subview-sub">Licence-absence probabilities follow an exponential survival decay over register age and pause automatically after 180 days.</p>
+        </div>
+      </div>
+      <div class="two-col-panels">
+        <div class="card-block">
+          <h3>Indexed HMO &amp; Licensing Registers</h3>
+          <div id="registers-list" class="stack-list"></div>
+        </div>
+        <div class="card-block">
+          <h3>Freedom of Information Requests (WhatDoTheyKnow)</h3>
+          <div id="foi-list" class="stack-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MOBILE BOTTOM NAV -->
+    <nav class="mobile-tabbar" id="mobile-nav" aria-label="Mobile navigation">
+      <button type="button" class="mobile-tab-btn active" data-mobile="list">List</button>
+      <button type="button" class="mobile-tab-btn" data-mobile="map">Map</button>
+      <button type="button" class="mobile-tab-btn" data-mobile="dossier">Details</button>
+    </nav>
+
+    <!-- METHOD & CALIBRATION MODAL -->
+    <div id="modal-method" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="method-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2 id="method-title">Methodology &amp; Statistical Calibration</h2>
+          <button type="button" id="btn-close-method" class="btn btn-sm">Close</button>
+        </div>
+        <div class="method-grid">
+          <div class="method-step">
+            <h4>1. Open-Data Statutory Cross-Checks</h4>
+            <p>Adverts are audited against council HMO/selective licence registers, GOV.UK Energy Performance Certificates (Band F/G MEES checks against the PRS Exemptions Register), and habitable room / 6.51 m² minimum floor-area standards.</p>
+          </div>
+          <div class="method-step">
+            <h4>2. Bayesian Street-Alternative Update</h4>
+            <p>When adverts omit door numbers, every building on the street is tested. Zero compliant alternatives yield Laplace coverage smoothing <code>N/(N+1)</code>; compliant alternatives apply smooth Bayesian odds shrinkage rather than guessing a door.</p>
+          </div>
+          <div class="method-step">
+            <h4>3. Survival Decay &amp; Noisy-OR Aggregation</h4>
+            <p>Each flag computes <code>p_identity × p_breach × S(Δt)</code> with exponential survival decay <code>S(Δt)=exp(-0.0018·Δt)</code> and a 180-day hard pause. Statutory families combine via grouped Noisy-OR; indicative risk signals stay separate.</p>
+          </div>
+          <div class="method-step">
+            <h4>4. Street View Door Verification (Fine Detail)</h4>
+            <p>Camera raycasting and exterior photo comparisons test exact door matches. Where Street View refutes a matched UPRN, door-dependent flags are cleared and the wrong door address is reverted to street level.</p>
+          </div>
+        </div>
+        <div id="calibration-audit-box" class="calibration-box"></div>
+      </div>
+    </div>
+
+    <!-- REPORT DRAFT MODAL -->
+    <div id="modal-report" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="report-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2 id="report-title">Draft Council Private Sector Housing Report</h2>
+          <button type="button" id="btn-close-report" class="btn btn-sm">Close</button>
+        </div>
+        <p class="modal-note">Includes the OpenRent advert URL, exact detection timestamp, council register snapshot date, statutes, and Street View verification status.</p>
+        <textarea id="report-textarea" rows="15"></textarea>
+        <div class="modal-actions">
+          <button type="button" id="btn-copy-report" class="btn primary">Copy Report Text</button>
+          <a id="btn-email-report" class="btn" href="mailto:">Open in Email App ↗</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- IMAGE LIGHTBOX MODAL -->
+    <div id="modal-lightbox" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="lightbox-title">
+      <div class="modal-card lightbox-card">
+        <div class="modal-head">
+          <h3 id="lightbox-title">Image Preview</h3>
+          <button type="button" id="btn-close-lightbox" class="btn btn-sm">✕ Close</button>
+        </div>
+        <div class="lightbox-frame">
+          <img id="lightbox-img" src="" alt="Property verification image">
+        </div>
+        <p id="lightbox-caption" class="lightbox-caption"></p>
+      </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>

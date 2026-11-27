@@ -63,6 +63,7 @@ from types import SimpleNamespace
 
 from starlette.responses import JSONResponse
 
+from .calibration import bayesian_street_identity_posterior, recalibrate_payload
 from .schema import Tenure
 from .store import (
     connect,
@@ -669,9 +670,14 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
 
         sv_info = sv_by_id.get(lid)
         has_ext_photo = bool(sv_info.get("has_exterior_photo")) if sv_info else False
-        sv_status = sv_info.get("status") if (sv_info and has_ext_photo) else None
-        if sv_info and has_ext_photo and sv_info.get("updated_p_identity") is not None:
-            p_id = float(sv_info["updated_p_identity"])
+        sv_status = sv_info.get("status") if sv_info else None
+        sv_p_after = (
+            sv_info.get("p_identity_after")
+            if (sv_info and sv_info.get("p_identity_after") is not None)
+            else (sv_info.get("updated_p_identity") if sv_info else None)
+        )
+        if sv_info and sv_status in ("confirmed_match", "refuted_wrong_uprn") and sv_p_after is not None:
+            p_id = float(sv_p_after)
             p_jt = round(p_id * p_br, 4)
         uncertainty_m = _compute_uncertainty_radius_m(
             p_id,
@@ -724,7 +730,13 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         determined_postcode = None
         determined_postcode_type = "street_district"  # "exact_door" | "street_district"
 
-        if epc_rank >= 2 and epc_address_raw:
+        is_sv_refuted_uprn = sv_status == "refuted_wrong_uprn"
+        if is_sv_refuted_uprn and not (epc_rank >= 2 and epc_address_raw and "REFUTED MEES BREACH" in str(sv_info.get("evidence_summary") or "")):
+            # Never display a Street-View-refuted neighbour door as the determined property address.
+            determined_address = str(row.get("address_raw") or lid)
+            determined_postcode = listing_pc or (p_out if p_out else None)
+            determined_postcode_type = "street_district"
+        elif epc_rank >= 2 and epc_address_raw:
             # Door or raycast UPRN match from EPC
             determined_address = epc_address_raw
             determined_postcode = epc_postcode or sv_extracted_pc or listing_pc or (p_out if p_out else None)
@@ -913,7 +925,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                 f"Street View check has confirmed the exact building address ({door_disp}). "
                 "Exempt from street-level alternative ambiguity discounting."
             )
-        elif addr_flags:
+        elif addr_flags and len(candidates) > 0:
             # Check if ANY address on this street satisfies ALL flags in addr_flags
             fpec_doors = []
             for cand in candidates:
@@ -945,25 +957,28 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                     fpec_doors.append(cand.door_id)
 
             combo_disp = " + ".join(sorted(addr_flags))
+            sweep_scope = "licence" if any(k.startswith("no_licence_") for k in addr_flags) else "door"
 
             if fpec_doors:
                 # Potential compliant alternative exists on the same street!
-                # Weaker match: hedge against address mismatch false positive.
+                # Bayesian odds update to hedge against address mismatch false positive.
                 street_alt_status = "weaker_match"
                 street_alt_label = "Weaker Match (Potential False Positive: Compliant Address on Street)"
                 sample_str = ", ".join(fpec_doors[:3])
                 street_alt_note = (
                     f"A different address on this street could mean this is a false positive: {len(fpec_doors)} address(es) "
                     f"on this street satisfy all flagged criteria ({combo_disp}) (e.g. door(s) {sample_str}). "
-                    "Confidence discounted to hedge against address mismatch."
+                    "Confidence updated via Bayesian street-alternative shrinkage."
                 )
-                p_id = round(p_id * 0.60, 4)
+                p_id, _ = bayesian_street_identity_posterior(
+                    p_id, len(candidates), len(fpec_doors), scope=sweep_scope, is_provisional=is_provisional
+                )
                 p_jt = round(p_id * p_br, 4)
                 if sev == "strong":
                     sev = "review"
                 ev_list.insert(0, f"CAVEAT: {street_alt_note}")
             else:
-                # No address on the street could remove this false positive -> even stronger match!
+                # No address on the street could remove this false positive -> Laplace coverage update
                 street_alt_status = "stronger_match"
                 street_alt_label = "Stronger Match (Zero Compliant Addresses on Street - Worth Follow-Up)"
                 street_alt_note = (
@@ -971,10 +986,12 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                     f"0 buildings satisfy the flagged combination ({combo_disp}). "
                     "Because no address on the street could remove this potential breach, the match is even stronger and worth a follow-up."
                 )
-                if not is_provisional and not (is_mees_refuted and sev == "review"):
+                p_id, _ = bayesian_street_identity_posterior(
+                    p_id, len(candidates), 0, scope=sweep_scope, is_provisional=is_provisional
+                )
+                p_jt = round(p_id * p_br, 4)
+                if not is_provisional and not (is_mees_refuted and sev == "review") and p_jt >= 0.70:
                     sev = "strong"
-                    p_id = max(p_id, 0.92)
-                    p_jt = round(p_id * p_br, 4)
                 ev_list.insert(0, f"CONFIRMATION: {street_alt_note}")
 
         properties_list.append({
@@ -1182,7 +1199,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         if r.get("has_exterior_photo") and r.get("status") in ("confirmed_match", "refuted_wrong_uprn", "ambiguous_terrace")
     )
 
-    return {
+    return recalibrate_payload({
         "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "run_id": base_run,
         "stats": {
@@ -1211,7 +1228,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         "registers": registers_list,
         "foi_requests": foi_list,
         "glossary": GLOSSARY_ITEMS,
-    }
+    })
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,170 @@
+"""Unit tests for Bayesian street identity, survival freshness, and SV refutation fixes."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+from landlord_radar.calibration import (
+    FRESHNESS_LAMBDA_PER_DAY,
+    bayesian_street_identity_posterior,
+    recalibrate_payload,
+    recalibrate_property,
+    register_freshness_survival,
+)
+
+
+def _base_prop(**overrides):
+    prop = {
+        "listing_id": "openrent-9999999",
+        "address": "Oakfield Road, L6",
+        "determined_address": "12 Oakfield Road",
+        "determined_postcode": "L6 1AA",
+        "determined_postcode_type": "exact_door",
+        "postcode_outward": "L6",
+        "council": "Liverpool",
+        "register_snapshot_date": "2026-11-17T00:00:00",
+        "register_age_days": 0,
+        "bedrooms": 6,
+        "rent_pcm": 500.0,
+        "agent_name": "Test Landlord",
+        "max_p_joint": 0.92,
+        "top_p_identity": 1.0,
+        "top_p_breach": 0.92,
+        "severity": "strong",
+        "flag_kinds": ["no_licence_mandatory"],
+        "street_alternative_status": "stronger_match",
+        "street_alternative_note": "Checked all 120 building(s) on oakfield rd. 0 buildings satisfy.",
+        "reasons_parsed": [{"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.92}],
+        "has_closer_non_epc_uprn": False,
+        "sv_verification": None,
+        "refuted_flags": None,
+    }
+    prop.update(overrides)
+    return prop
+
+
+def test_exponential_survival_freshness_and_180_day_hard_gate():
+    s0, st0 = register_freshness_survival("Liverpool", "2026-11-17", 0)
+    assert s0 == 1.0 and st0 == "fresh"
+
+    s30, st30 = register_freshness_survival("Liverpool", "2026-10-18", 30)
+    assert st30 == "fresh" and abs(s30 - math.exp(-FRESHNESS_LAMBDA_PER_DAY * 30)) < 1e-3
+
+    s90, st90 = register_freshness_survival("Manchester", "2026-08-19", 90)
+    assert st90 == "aging" and 0.84 < s90 < 0.86
+
+    s180, st180 = register_freshness_survival("Lambeth", "2026-05-21", 180)
+    assert st180 == "old" and 0.71 < s180 < 0.74
+
+    assert register_freshness_survival("Stockport", "2026-04-10", 221) == (0.0, "stale")
+    assert register_freshness_survival("Unresolved", None, None) == (0.0, "missing")
+
+
+def test_bayesian_street_identity_posterior_bounds_and_monotonicity():
+    # N=0 vacuous sweep must not promote
+    p_vac, st_vac = bayesian_street_identity_posterior(0.55, 0, 0)
+    assert p_vac == 0.55 and st_vac == "neutral"
+
+    # K=0 scales smoothly with N via N/(N+1), never promoting provisional checks
+    p_small, st_s = bayesian_street_identity_posterior(0.50, 3, 0)
+    p_large, st_l = bayesian_street_identity_posterior(0.50, 120, 0)
+    assert st_s == "stronger_match" and st_l == "stronger_match"
+    assert abs(p_small - 0.75) < 1e-3
+    assert p_large > 0.98
+
+    p_prov, _ = bayesian_street_identity_posterior(0.60, 50, 0, is_provisional=True)
+    assert p_prov < 0.60
+
+    # K>=1 shrinks monotonically as compliant alternatives increase
+    p_k1, st1 = bayesian_street_identity_posterior(0.80, 20, 1, scope="licence")
+    p_k4, st4 = bayesian_street_identity_posterior(0.80, 20, 4, scope="licence")
+    assert st1 == "weaker_match" and st4 == "weaker_match"
+    assert p_k4 < p_k1 < 0.80
+
+
+def test_raycast_only_sv_refutation_clears_door_flag_and_reverts_address():
+    # Reproduces bug where has_exterior_photo=False caused SV refutation to be ignored
+    prop = _base_prop(
+        listing_id="openrent-2992050",
+        address="Spring Bank House, LS6",
+        determined_address="Flat 1, 53 Headingley Lane",
+        council="Leeds",
+        register_snapshot_date=None,
+        register_age_days=None,
+        max_p_joint=0.644,
+        top_p_identity=0.92,
+        top_p_breach=0.70,
+        flag_kinds=["room_count_inflation"],
+        reasons_parsed=[{"kind": "room_count_inflation", "qualifier": "geo", "score": 0.64}],
+        sv_verification={
+            "status": "refuted_wrong_uprn",
+            "has_exterior_photo": False,
+            "sv_reverse_address": "Flat 1, 53 Headingley Lane",
+            "p_identity_before": 0.50,
+            "p_identity_after": 0.225,
+        },
+    )
+    res = recalibrate_property(prop, "2026-11-17")
+    assert res["verdict_tier"] == "downgraded"
+    assert res["sv_refutation_fixed"] is True
+    assert res["determined_address"] == "Spring Bank House, LS6"
+    assert res["determined_postcode_type"] == "street_district"
+    assert res["flag_kinds"] == []
+    assert len(res["refuted_flags"]) == 1
+
+
+def test_sv_refuted_preserves_street_wide_mandatory_licence_impossibility():
+    prop = _base_prop(
+        listing_id="openrent-3049097",
+        address="Hunters Lane, L15",
+        determined_address="127 Hunters Ln",
+        flag_kinds=["no_licence_mandatory", "room_count_inflation"],
+        reasons_parsed=[
+            {"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.92},
+            {"kind": "room_count_inflation", "qualifier": "geo", "score": 0.60},
+        ],
+        sv_verification={
+            "status": "refuted_wrong_uprn",
+            "has_exterior_photo": True,
+            "sv_reverse_address": "127 Hunters Ln",
+        },
+    )
+    res = recalibrate_property(prop, "2026-11-17")
+    assert res["verdict_tier"] == "likely_illegal"
+    assert res["flag_kinds"] == ["no_licence_mandatory"]
+    assert res["determined_address"] == "Hunters Lane, L15"
+    assert len(res["refuted_flags"]) == 1
+    assert res["refuted_flags"][0]["kind"] == "room_count_inflation"
+
+
+def test_grouped_noisy_or_prevents_double_counting_overlapping_licence_schemes():
+    prop = _base_prop(
+        top_p_identity=1.0,
+        top_p_breach=0.60,
+        max_p_joint=0.60,
+        flag_kinds=["no_licence_mandatory", "no_licence_additional", "no_licence_selective"],
+        reasons_parsed=[
+            {"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.60},
+            {"kind": "no_licence_additional", "qualifier": "street-level", "score": 0.60},
+            {"kind": "no_licence_selective", "qualifier": "street-level", "score": 0.60},
+        ],
+    )
+    res = recalibrate_property(prop, "2026-11-17")
+    # Same legal family ('licence') should take max (~0.60), NOT 1 - 0.4^3 = 0.936
+    assert res["p_statutory"] < 0.65
+
+
+def test_recalibrate_real_docs_snapshot_invariants():
+    raw_path = Path(__file__).resolve().parents[1] / "docs" / "data.json"
+    if not raw_path.exists():
+        return
+    raw = json.loads(raw_path.read_text(encoding="utf-8"))
+    out = recalibrate_payload(raw)
+    assert out["stats"]["flagged_properties"] == len(out["properties"])
+    assert sum(out["stats"]["tier_counts"].values()) == len(out["properties"])
+    assert out["stats"]["sv_stats"]["exterior_compared"] == out["stats"]["sv_verified_count"]
+    for lid in ("openrent-2992050", "openrent-2858828", "openrent-2890649", "openrent-3024615"):
+        match = next(p for p in out["properties"] if p["listing_id"] == lid)
+        assert match["verdict_tier"] in ("needs_review", "downgraded"), lid
