@@ -95,6 +95,10 @@ def main() -> int:
     parser.add_argument("--delay", type=float, default=0.35)
     parser.add_argument("--limit", type=int, default=0, help="0 = process all high-priority & likely-illegal")
     parser.add_argument("--refresh-all", action="store_true", help="Re-run even if already verified with assets")
+    parser.add_argument("--unsettled-addresses", action="store_true",
+                        help="Target every listing (any tier) with an address-dependent finding whose address isn't "
+                             "settled (street has compliant alternatives, or only a map pin) and that has never had "
+                             "a Street View check. A confirmed match locks the address; a compliant door clears it.")
     parser.add_argument("--only-unverified", action="store_true",
                         help="Only listings with no Street View verification at all (ignore missing-asset re-runs)")
     args = parser.parse_args()
@@ -104,7 +108,17 @@ def main() -> int:
 
     raw_by_id = {str(p["listing_id"]): p for p in raw_data.get("properties") or []}
     targets: list[dict[str, Any]] = []
+    catalog = calibrated.get("rule_catalog") or raw_data.get("rule_catalog") or {}
+    address_kinds = {k for k, v in catalog.items() if v.get("scope") in ("licence", "door")}
     for p in calibrated.get("properties") or []:
+        if args.unsettled_addresses:
+            sv0 = p.get("sv_verification") or {}
+            kinds = {f.get("kind") for f in p.get("calibrated_flags") or [] if f.get("status") != "paused"}
+            if (sv0.get("status") or not (kinds & address_kinds)
+                    or p.get("street_alternative_status") not in ("weaker_match", "neutral")):
+                continue
+            targets.append(p)
+            continue
         if p.get("verdict_tier") not in ("definitely_illegal", "likely_illegal", "high_priority"):
             continue
         lid = str(p["listing_id"])

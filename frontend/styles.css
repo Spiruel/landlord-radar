@@ -1331,6 +1331,18 @@ a {
   color: var(--text-0);
 }
 
+.address-basis {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: var(--bg-subtle);
+}
+.address-basis p { margin: 6px 0 0; font-size: 0.76rem; line-height: 1.5; color: var(--text-0); }
+.address-basis-confirmed, .address-basis-street, .address-basis-epc, .address-basis-few, .address-basis-advert-number { border-left-color: var(--ok); background: var(--ok-bg); }
+.address-basis-links { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.address-basis-unsettled, .address-basis-pin { border-left-color: var(--priority); background: var(--priority-bg); }
+
 .landlord-prior-box {
   background: var(--purple-bg);
   border: 1px solid var(--purple-border);
@@ -1535,4 +1547,12 @@ a {
 .lr-toast.show {
   opacity: 1;
   transform: translate(-50%, 0);
+}
+
+.explainer-diagram-card ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 0.74rem;
+  line-height: 1.5;
+  color: var(--text-1);
 }

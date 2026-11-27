@@ -108,6 +108,98 @@
     return Boolean(sv && sv.status && sv.has_exterior_photo && sv.target_similarity != null);
   }
 
+  // How the address is known. We only treat a house as identified when there
+  // is evidence for its address (explicit: a Street View photo match or an
+  // EPC record; implicit: every building on the street fails the same test),
+  // so a landlord is never accused on a guessed door.
+  function addressBasis(p) {
+    const catalog = (state.data && state.data.rule_catalog) || {};
+    const active = (p.calibrated_flags || []).filter((f) => f.status !== "paused");
+    const addrFlags = active.filter((f) => ["licence", "door"].includes((catalog[f.kind] || {}).scope));
+    const sv = p.sv_verification || {};
+    const street = String(p.address || "").split(",")[0].trim() || "this street";
+    const note = p.street_alternative_note || "";
+    const counts = parseStreetCounts(note);
+    const kMatch = /(\d+) address\(es\) on this street satisfy/i.exec(note);
+    const doorMatch = /door\(s\) ([^)]+)\)/i.exec(note);
+    const simPct = (v) => (v != null ? `${Math.round(v * 100)}%` : null);
+    const pIdAddr = addrFlags.reduce((m, f) => Math.max(m, Number(f.p_identity) || 0), 0);
+    const lp = p.landlord_prior;
+    const landlordLine = lp && lp.boosted
+      ? ` This landlord also has ${lp.other_strong_properties} other flagged ${lp.other_strong_properties === 1 ? "home" : "homes"} on other streets, which raises confidence in the breach itself.`
+      : "";
+    // Only mention a ruled-out door when Street View actually compared photos.
+    const ruledOut = svWasCompared(p) && sv.status === "refuted_wrong_uprn"
+      ? "Street View ruled out the first candidate house. " : "";
+
+    // (c) Findings about the advert itself.
+    if (active.length && !addrFlags.length) {
+      return {
+        key: "advert", label: "Address not needed", cls: "missing",
+        text: `${ruledOut}Every finding here is about the advert itself (its wording or the pattern of the listing), so it holds whichever house this is. We don't claim a specific address.`,
+      };
+    }
+    // (d) Street View locked the address to one house.
+    if (isSvConfirmed(p)) {
+      const door = sv.sv_reverse_address || p.determined_address || "the house";
+      const sims = simPct(sv.target_similarity) && simPct(sv.contrast_similarity)
+        ? ` (${simPct(sv.target_similarity)} similar, against ${simPct(sv.contrast_similarity)} for a neighbouring house)` : "";
+      const links = [];
+      if (p.epc_url && String(p.epc_url).includes("/energy-certificate/")) links.push(["EPC for this house", p.epc_url]);
+      if (p.streetview_url) links.push(["Street View of this house", p.streetview_url]);
+      return {
+        key: "confirmed", label: "Address locked by Street View", cls: "fresh",
+        text: `The advert's photo of the outside matches Google Street View of ${door}${sims}. That pins the finding to one specific house, so it can be checked directly against that house's licence and EPC records.`,
+        links,
+      };
+    }
+    // (a) No compatible legitimate address on the street.
+    if (p.street_alternative_status === "stronger_match") {
+      const nTxt = counts.n ? `all ${counts.n} buildings` : "every building";
+      return {
+        key: "street", label: "Address doesn't matter", cls: "fresh",
+        text: `${ruledOut}The advert names the street but not the door. We checked ${nTxt} on ${street} and none of them could make this legal (for example by holding a matching HMO licence). So the finding holds whichever house it is; we don't need, or claim, the exact door.${landlordLine}`,
+      };
+    }
+    if (p.street_alternative_status === "weaker_match") {
+      const k = kMatch ? Number(kMatch[1]) : null;
+      const doors = doorMatch ? ` (e.g. door ${doorMatch[1]})` : "";
+      const kTxt = k ? `${k} building${k === 1 ? "" : "s"}` : "Some buildings";
+      // (b) Only a few compatible addresses: probability still clears the bar.
+      if (pIdAddr >= 0.85) {
+        return {
+          key: "few", label: "Few legal options on this street", cls: "fresh",
+          text: `${ruledOut}Only ${kTxt.toLowerCase()} on ${street}${doors} could make this legal, so there is still a ${Math.round(pIdAddr * 100)}% chance the advert is one of the non-compliant houses. A Street View match would lock in the exact house.${landlordLine}`,
+        };
+      }
+      const tried = svWasCompared(p) && sv.status === "ambiguous_terrace"
+        ? " Street View has been tried, but the houses here look too alike to tell apart." : "";
+      return {
+        key: "unsettled", label: "Address not settled", cls: "aging",
+        text: `${ruledOut}${kTxt} on ${street}${doors} could make this legal, and we can't yet tell which house the advert is, so findings that depend on the address carry reduced confidence (${Math.round(pIdAddr * 100)}% chance it's a non-compliant one). Street View settles cases like this: if it matches the advert to a different house that isn't licensed, the finding stands; if it lands on a compliant house, the listing is cleared.${tried}${landlordLine}`,
+      };
+    }
+    // (c) Other routes to an address.
+    if (/^\s*\d+[a-z]?\s/i.test(String(p.address || ""))) {
+      return {
+        key: "advert-number", label: "House number in advert", cls: "fresh",
+        text: `${ruledOut}The advert itself gives the house number (${String(p.address).split(",")[0]}).${landlordLine}`,
+      };
+    }
+    if (p.epc_match_label === "Confirmed Door Match" && p.determined_postcode_type === "exact_door" && p.determined_address) {
+      const closer = p.has_closer_non_epc_uprn
+        ? ` Another building without an EPC sits ${p.closer_uprn_dist_m != null ? p.closer_uprn_dist_m + " m" : "slightly"} closer to the map pin, so this match is less certain.` : "";
+      return {
+        key: "epc", label: "Address from EPC record", cls: "fresh",
+        text: `${ruledOut}Matched to ${p.determined_address} through its official energy certificate (EPC): the advert's details or map pin point to that building's record.${closer}${landlordLine}`,
+      };
+    }
+    return {
+      key: "pin", label: "Located from map pin", cls: "aging",
+      text: `${ruledOut}Located from the advert's map pin${p.uncertainty_radius_m ? ` to within about ${Math.round(p.uncertainty_radius_m)} m` : ""}. The exact door isn't confirmed, so findings that depend on the address carry reduced confidence.${landlordLine}`,
+    };
+  }
+
   function isSvConfirmed(p) {
     const sv = p.sv_verification;
     return Boolean(sv && sv.has_exterior_photo && sv.status === "confirmed_match");
@@ -268,7 +360,7 @@
       <div class="explainer-diagram-card">
         <h4>1. Street-Wide Check (No False Door Guesses)</h4>
         ${svgStreet}
-        <p>When adverts hide the door number, we check every building on the street. If any house holds a matching licence, we assume innocence rather than guessing which door it is.</p>
+        <p>When adverts hide the door number, we check every building on the street. If none could make the listing legal, the finding holds whichever door it is. If some could, confidence is reduced until the address is confirmed, rather than guessing which door it is.</p>
       </div>
       <div class="explainer-diagram-card">
         <h4>2. Three-Factor Certainty &amp; Landlord Prior</h4>
@@ -277,9 +369,20 @@
         <p>When the same landlord has other flagged homes on other streets, we apply an empirical-Bayes landlord prior. It is calculated leave-one-out (the home being scored is excluded from its own prior) and expressed as a Bayes factor that raises the rule-breach certainty only; how sure we are about which house it is stays unchanged.</p>
       </div>
       <div class="explainer-diagram-card">
+        <h4>How we know the address</h4>
+        <p>We never accuse a landlord on a guessed door. Every property says which of these applies:</p>
+        <ul>
+          <li><strong>Address doesn't matter:</strong> no building on the street could make the advert legal, so it's illegal whichever house it is.</li>
+          <li><strong>Few legal options:</strong> only a handful of buildings could make it legal, so the chance it's an illegal one is still high (85%+).</li>
+          <li><strong>Address locked by Street View:</strong> the advert's photo matches one house, which can then be checked directly.</li>
+          <li><strong>Other evidence:</strong> the house number is in the advert, or an EPC record matches. Findings about the advert itself don't need an address.</li>
+          <li><strong>Not settled:</strong> otherwise, address-dependent findings carry reduced confidence until Street View settles them.</li>
+        </ul>
+      </div>
+      <div class="explainer-diagram-card">
         <h4>3. Street View &amp; Vision Confirmation</h4>
         ${svgSv}
-        <p>For flagged listings, Google Street View camera rays and CLIP + DINOv2 compare the advert frontage against the target door and a neighbouring house down the street.</p>
+        <p>Street View settles the remaining cases, where some houses on a street are licensed and the advert doesn't say which one it is. Camera rays and CLIP + DINOv2 compare the advert's photo of the outside with the candidate door and a neighbouring house. If the match is a different house that isn't licensed, the finding stands; if it lands on a compliant house, the listing is cleared.</p>
       </div>
     `;
   }
@@ -361,8 +464,8 @@
           <div class="street-svg-caption">If 0 houses on the street hold an HMO licence, any door advertised is unlicensed — without guessing a house number.</div>
         </div>`,
       items: [
-        ["Street-wide false-accusation safeguard", "If even one house on the street holds a valid HMO licence, the advert gets the benefit of the doubt."],
-        ["Side-by-side Street View photos", "Where exterior photos exist, click any thumbnail inside a property record to compare advert vs Street View vs neighbour."],
+        ["Street-wide false-accusation safeguard", "If even one house on the street could make the advert legal, it gets the benefit of the doubt until Street View confirms which house it is."],
+        ["How we know the address", "Each property says how its address is known: confirmed by Street View or an EPC record, implied because every building on the street fails the same test, or not yet settled (shown with reduced confidence)."],
         ["Cross-property portfolio prior", "Repeated illegal properties by the same landlord across different streets raise confidence statistically without guessing addresses."],
       ],
     },
@@ -684,7 +787,7 @@
           <span>${p.bedrooms ? p.bedrooms + " beds" : "Room let"}</span>
           <span>Landlord: <strong>${esc(p.agent_name)}</strong>${portCount > 1 ? ` (${portCount})` : ""}</span>
         </div>
-        <div class="chips-row">${svBadgeHtml}${priorBadgeHtml}${simBadgeHtml}${chips}</div>
+        <div class="chips-row">${(() => { const ab = addressBasis(p); return `<span class="chip ${ab.cls}" title="${esc(ab.text)}">${esc(ab.label)}</span>`; })()}${svBadgeHtml}${priorBadgeHtml}${simBadgeHtml}${chips}</div>
         <div class="card-time">
           <span>${tier === "likely_illegal" ? "Classified" : "Flagged"} ${fmtDate(p.detected_at)} (${detectedDays}d ago)</span>
           <span class="chip ${regBadgeCls}">${esc(regText)}</span>
@@ -926,6 +1029,7 @@
 
     // 2. Street View Verification Section (Prominent, matching original webapp)
     const svSectionHtml = buildStreetViewSectionHtml(p, dispAddr);
+    const addr = addressBasis(p);
 
     // 3. When This Was Checked & Evidence Dates
     const regStatusLabel = {
@@ -1014,6 +1118,15 @@
         </div>
         <p>${esc((state.data.tier_meta && state.data.tier_meta[tier] && state.data.tier_meta[tier].detail) || "")}</p>
         <div class="verdict-date-note">${evidenceDateLines.map((l) => `<div>${esc(l)}</div>`).join("")}</div>
+      </div>
+
+      <div class="section-block">
+        <span class="section-label">How We Know the Address</span>
+        <div class="address-basis address-basis-${addr.key}">
+          <div class="address-basis-head"><span class="chip ${addr.cls}">${esc(addr.label)}</span></div>
+          <p>${esc(addr.text)}</p>
+          ${addr.links && addr.links.length ? `<div class="address-basis-links">${addr.links.map(([t, u]) => `<a class="btn btn-sm" href="${esc(u)}" target="_blank" rel="noopener">${esc(t)} ↗</a>`).join("")}</div>` : ""}
+        </div>
       </div>
 
       <div class="section-block">
