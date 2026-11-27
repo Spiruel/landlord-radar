@@ -235,7 +235,9 @@
     const activeFlags = p.calibrated_flags || [];
     if (activeFlags.length === 0) return false;
     const sv = p.sv_verification || {};
-    if (sv.status === "refuted_wrong_uprn" && (p.p_statutory || 0) < 0.50) {
+    // A Shadow HMO model lead is about the advert and is shown at street level only.
+    const isShadowLead = activeFlags.some((f) => f.shadow_lead);
+    if (sv.status === "refuted_wrong_uprn" && (p.p_statutory || 0) < 0.50 && !isShadowLead) {
       return false;
     }
     return true;
@@ -761,8 +763,8 @@
         if (f.status === "paused") {
           return `<span class="chip missing">${esc(f.label)} (Paused)</span>`;
         }
-        if (f.ml_discovery) {
-          return `<span class="chip purple">ML Shadow HMO</span>`;
+        if (f.shadow_lead) {
+          return `<span class="chip purple">Shadow HMO model lead</span>`;
         }
         return `<span class="chip ${f.category === "statutory" ? "statutory" : "indicative"}">${esc(f.label)}</span>`;
       }).join("");
@@ -934,21 +936,26 @@
       const chipCls = isPaused ? "missing" : (f.category === "statutory" ? "statutory" : "indicative");
       const badgeTxt = isPaused
         ? "Paused (old/missing register)"
-        : `${f.category === "statutory" ? "Likely Law Breach" : (f.ml_discovery ? "ML Pattern Signal" : "Warning Sign")} · ${pct(f.p_joint)} confident`;
+        : `${f.category === "statutory" ? "Likely Law Breach" : (f.shadow_lead ? "Model Lead" : "Warning Sign")} · ${pct(f.p_joint)} confident`;
+      const ruleDesc = isPaused && f.refuted_reason
+        ? f.refuted_reason
+        : (f.shadow_lead
+          ? "The usual checks couldn't settle this property, so we scored the advert with a model trained on adverts we have already confirmed. It rates this one as a likely unlicensed HMO."
+          : (meta.plain_desc || ""));
       return `
         <div class="rule-card ${cls}">
           <div class="rule-card-head">
             <span>${esc(f.label)}</span>
             <span class="chip ${chipCls}">${badgeTxt}</span>
           </div>
-          <div class="rule-desc">${esc(isPaused && f.refuted_reason ? f.refuted_reason : (meta.plain_desc || ""))}</div>
+          <div class="rule-desc">${esc(ruleDesc)}</div>
           ${f.statute && f.kind !== "shadow_hmo_indicator" ? `<div class="rule-statute">Rule: ${esc(f.statute)}</div>` : ""}
         </div>
       `;
     }).join("");
 
     const topFlag = (p.calibrated_flags || [])[0];
-    const eqBarHtml = topFlag ? `
+    const eqBarHtml = topFlag && !topFlag.shadow_lead ? `
       <div class="prob-eq-bar">
         <div class="prob-eq-step"><span>Right House</span><strong>${pct(topFlag.p_identity)}</strong></div>
         <div class="prob-eq-step"><span>Rule Breach</span><strong>${pct(topFlag.p_breach)}</strong></div>
@@ -969,13 +976,45 @@
 
     const shadowEval = (state.data && state.data.stats && state.data.stats.shadow_model_eval) || {};
     const shadowSignals = p.shadow_model_signals || [];
-    const mlBoxHtml = p.shadow_model_prob != null && shadowSignals.length ? `
-      <div class="ml-shadow-box">
-        <strong>Trained Shadow HMO Model (${pct(p.shadow_model_prob)} pattern score):</strong>
-        Non-HMO operational indicators: ${esc(shadowSignals.join(" · "))}
-        ${shadowEval.grouped_cv ? `<div class="card-sub" style="margin-top:3px;">5-fold Landlord-Grouped CV PR-AUC ${shadowEval.grouped_cv.pr_auc} vs ${shadowEval.heuristic_baseline ? shadowEval.heuristic_baseline.pr_auc : "—"} baseline (zero HMO-definition leakage).</div>` : ""}
-      </div>
-    ` : "";
+    const SHADOW_LEAD_REASON_TEXT = {
+      address: "We couldn't pin down which house this is, so the licence check couldn't be completed.",
+      register: "Our copy of the licence register is missing or older than the advert, so it can't settle this.",
+      features: "The advert doesn't spell out how many people share, which the licence rules depend on.",
+    };
+    const shadowSignalsLine = shadowSignals.length ? `<div style="margin-top:4px;">What the model picked up: ${esc(shadowSignals.join(" · "))}</div>` : "";
+    let mlBoxHtml = "";
+    if (p.shadow_hmo_role === "lead") {
+      const reasons = (p.shadow_lead_reasons || []).map((r) => SHADOW_LEAD_REASON_TEXT[r]).filter(Boolean);
+      const nAbove = shadowEval.n_labelled_above_threshold;
+      const precAbove = shadowEval.precision_at_operating_threshold;
+      const testLine = nAbove && precAbove != null
+        ? `In testing, ${Math.round(precAbove * nAbove)} of ${nAbove} already-checked adverts scoring this high turned out to be unlicensed HMOs. That is a small sample.`
+        : "";
+      mlBoxHtml = `
+        <div class="ml-shadow-box">
+          <strong>Why this is listed: Shadow HMO model lead (${pct(p.shadow_model_prob)})</strong>
+          <div style="margin-top:4px;">Our usual checks couldn't settle this one:</div>
+          <ul class="ev-list">${reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+          <div>So we scored the advert with the trained Shadow HMO model. It looks only at how the advert is written and priced, never at the address or the licence register. ${esc(testLine)}</div>
+          ${shadowSignalsLine}
+          <div style="margin-top:4px;">This is a lead for the council to check, not a finding about a particular house.</div>
+        </div>
+      `;
+    } else if (p.shadow_hmo_role === "not_counted") {
+      mlBoxHtml = `
+        <div class="ml-shadow-box">
+          <strong>Shadow HMO pattern: also present, not counted.</strong>
+          The evidence above already decides this property, so the advert's Shadow HMO pattern${p.shadow_model_prob != null ? ` (model score ${pct(p.shadow_model_prob)})` : ""} is not added on top of it.
+        </div>
+      `;
+    } else if (p.shadow_model_prob != null && shadowSignals.length) {
+      mlBoxHtml = `
+        <div class="ml-shadow-box">
+          <strong>Shadow HMO model score: ${pct(p.shadow_model_prob)}</strong>
+          ${shadowSignalsLine}
+        </div>
+      `;
+    }
 
     const sim = p.simultaneous_room_cluster;
     const simHtml = sim && sim.simultaneous_room_count >= 3 ? `
@@ -1096,7 +1135,7 @@
     const probRows = (p.calibrated_flags || []).map((f) => `
       <tr>
         <td>${esc(f.label)}</td>
-        <td>${pct(f.p_identity)}</td>
+        <td>${f.scope === "advert" ? "n/a (advert)" : pct(f.p_identity)}</td>
         <td>${pct(f.p_breach)}</td>
         <td>${pct(f.freshness_factor)}</td>
         <td><strong>${pct(f.p_joint)}</strong></td>
@@ -1219,7 +1258,7 @@
               <tbody>${probRows}</tbody>
             </table>
           ` : ""}
-          ${p.evasion_signals && p.evasion_signals.length ? `<div><strong>Hidden-HMO clues (${p.evasion_score}/100):</strong><ul class="ev-list">${p.evasion_signals.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
+          ${p.evasion_signals && p.evasion_signals.length ? `<div><strong>Hidden-HMO clues (${p.evasion_score}/100${p.shadow_hmo_role === "not_counted" ? ", not counted" : ""}):</strong><ul class="ev-list">${p.evasion_signals.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
           ${evListHtml ? `<div><strong>Full check notes:</strong><ul class="ev-list">${evListHtml}</ul></div>` : ""}
           <div style="font-size:0.68rem;color:var(--text-2);">ID: <code>${esc(p.listing_id)}</code> · Coords: ${p.lat}, ${p.lng} · Pin accuracy: ±${p.uncertainty_radius_m || "?"}m</div>
         </div>
@@ -1438,6 +1477,7 @@
     if (shadow.status === "trained_and_evaluated") {
       metricsEl.innerHTML = `
         <div><strong>Zero-Leakage Shadow HMO Model Validation (${shadow.n_labelled} checked listings across ${shadow.n_unique_landlord_groups} landlord groups):</strong></div>
+        <div style="margin:4px 0 6px;">The Shadow HMO pattern never adds to other evidence. Where the usual checks already decide a property, it is shown but not counted. It only puts a property on the list when those checks got stuck (the house couldn't be pinned down, the register is missing or older than the advert, or the advert doesn't say how many people share) and the model scores the advert at ${pct(shadow.operating_threshold)} or more. The model reads only the advert's wording, price and terms; place names and postcodes are removed first.</div>
         <div class="model-bench-grid">
           <div class="sv-metric-pill"><span>Grouped CV PR-AUC</span><strong>${gcv.pr_auc} (vs ${base.pr_auc} baseline)</strong></div>
           <div class="sv-metric-pill"><span>Grouped CV ROC-AUC</span><strong>${gcv.roc_auc} (vs ${base.roc_auc} baseline)</strong></div>
