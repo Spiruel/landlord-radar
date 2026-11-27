@@ -1463,6 +1463,29 @@ def find_contrasting_street_houses(
 # ---------------------------------------------------------------------------
 
 
+def classify_frontage_comparison(
+    *,
+    has_exterior: bool,
+    target_sim: float | None,
+    contrast_margin: float | None,
+    is_confirmed_frontage: bool,
+) -> tuple[bool, bool]:
+    """Classify non-confirmed exterior frontage comparison results.
+
+    Returns ``(is_frontage_mismatch, is_partial_terrace_match)``.
+    Positive-margin partial similarities (0.55 <= target_sim < 0.78 and
+    contrast_margin >= -0.02) remain ambiguous terrace candidates rather than
+    being marked as refuted wrong buildings.
+    """
+    if not has_exterior or target_sim is None or is_confirmed_frontage:
+        return False, False
+    is_mismatch = bool(
+        target_sim < 0.55
+        or (contrast_margin is not None and contrast_margin < -0.02)
+    )
+    return is_mismatch, not is_mismatch
+
+
 def verify_listing_via_streetview(
     conn: duckdb.DuckDBPyConnection,
     *,
@@ -1850,11 +1873,11 @@ def verify_listing_via_streetview(
             and stored_primary_number == resolved_door
         )
 
-        is_frontage_mismatch = bool(
-            has_exterior
-            and target_sim is not None
-            and not is_confirmed_frontage
-            and ((contrast_margin is not None and contrast_margin < 0.18) or target_sim < 0.72)
+        is_frontage_mismatch, is_partial_terrace_match = classify_frontage_comparison(
+            has_exterior=has_exterior,
+            target_sim=target_sim,
+            contrast_margin=contrast_margin,
+            is_confirmed_frontage=is_confirmed_frontage,
         )
 
         if is_confirmed_frontage:
@@ -1892,9 +1915,10 @@ def verify_listing_via_streetview(
         elif is_frontage_mismatch:
             status = "refuted_wrong_uprn"
             p_after = round(max(0.20, p_identity_before * 0.50), 4)
+            margin_note = f", margin={contrast_margin:+.3f}" if contrast_margin is not None else ""
             ev_parts.append(
                 f"FRONTAGE MISMATCH: OpenRent exterior photo does not match target Street View "
-                f"frontage (S={target_sim:.3f}, margin={contrast_margin:+.3f} < +0.200 threshold)."
+                f"frontage (S={target_sim:.3f}{margin_note})."
             )
         elif top_ray is not None and top_ray.has_epc and top_ray.epc_rating and top_ray.epc_rating.upper() not in ("F", "G") and "mees_breach" in flag_ev_str:
             status = "refuted_wrong_uprn"
@@ -1910,6 +1934,13 @@ def verify_listing_via_streetview(
                 "REFUTED EPC IMPUTATION: Street View camera ray & pin align with closer "
                 f"building {top_ray.uprn if top_ray else ''} ({pano_graph.reverse_address or 'unlinked door'}), "
                 "not the nearest Band F/G EPC neighbour."
+            )
+        elif is_partial_terrace_match:
+            status = "ambiguous_terrace"
+            p_after = p_identity_before
+            ev_parts.append(
+                "PARTIAL FRONTAGE MATCH (TERRACE/ANGLE UNCERTAINTY): OpenRent exterior photo resembles "
+                "target Street View frontage more than neighbour control, but falls below the strict 0.78 confirmation threshold."
             )
         elif top_ray is not None and top_ray.lateral_offset_m <= 5.0 and top_ray.dist_from_pin_m <= 8.0:
             status = "confirmed_match" if is_confirmed_frontage else "ray_confirmed_no_exterior_photo"

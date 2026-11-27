@@ -1,0 +1,11 @@
+{
+  "n_ftt_decisions": 1200,
+  "n_unique_ftt_postcodes": 1112,
+  "n_unique_ftt_streets": 1119,
+  "matched_street_listings": 1,
+  "matched_postcode_listings": 0,
+  "mean_prob_ftt_street": 0.0078,
+  "mean_prob_other": 0.1322,
+  "top_decile_enrichment": 0.0,
+  "street_roc_auc": 0.4231
+}

@@ -594,3 +594,38 @@ def test_select_facade_heading_falls_back_to_profile_and_pin_bearing_without_upr
         conn.close()
 
 
+def test_classify_frontage_comparison_thresholds() -> None:
+    """Positive-margin partial terrace matches should not trigger wrong-UPRN refutation."""
+    from landlord_radar.streetview import classify_frontage_comparison
+
+    # Positive margin on a terrace/angle-shifted view -> partial match, NOT mismatch
+    mismatch, partial = classify_frontage_comparison(
+        has_exterior=True,
+        target_sim=0.7098,
+        contrast_margin=0.2131,
+        is_confirmed_frontage=False,
+    )
+    assert mismatch is False
+    assert partial is True
+
+    # Low similarity or negative contrast margin -> genuine frontage mismatch
+    mismatch_low, partial_low = classify_frontage_comparison(
+        has_exterior=True,
+        target_sim=0.45,
+        contrast_margin=0.05,
+        is_confirmed_frontage=False,
+    )
+    assert mismatch_low is True
+    assert partial_low is False
+
+    mismatch_neg, partial_neg = classify_frontage_comparison(
+        has_exterior=True,
+        target_sim=0.62,
+        contrast_margin=-0.07,
+        is_confirmed_frontage=False,
+    )
+    assert mismatch_neg is True
+    assert partial_neg is False
+
+
+

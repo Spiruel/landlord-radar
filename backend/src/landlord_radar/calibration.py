@@ -12,40 +12,46 @@ import hashlib
 import json
 import math
 import re
+import urllib.parse
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from uidgen.data import adjectives as _UIDGEN_ADJECTIVES, nouns as _UIDGEN_NOUNS
+
 PRS_EXEMPTIONS_URL = "https://www.view-energy-efficiency-exemptions.service.gov.uk/"
+EPC_TYPE_OF_PROPERTY_URL = "https://find-energy-certificate.service.gov.uk/find-a-certificate/type-of-property"
+FULL_UK_POSTCODE_RE = re.compile(r"^[A-Z]{1,2}\d[A-Z\d]?\s+\d[A-Z]{2}$", re.I)
+
+
+def extract_full_postcode(*candidates: Any) -> str | None:
+    """Return the first normalised full UK postcode (e.g. ``'L7 8XB'``), else ``None``."""
+    for raw in candidates:
+        if not raw:
+            continue
+        cleaned = " ".join(str(raw).strip().upper().split())
+        if FULL_UK_POSTCODE_RE.match(cleaned):
+            return cleaned
+    return None
+
+
+def build_epc_postcode_search_url(full_postcode: str | None) -> str:
+    """Build a GOV.UK EPC search URL prefilled with a validated full UK postcode."""
+    pc = extract_full_postcode(full_postcode)
+    if pc:
+        return (
+            "https://find-energy-certificate.service.gov.uk/find-a-certificate/"
+            f"search-by-postcode?postcode={urllib.parse.quote_plus(pc)}"
+        )
+    return EPC_TYPE_OF_PROPERTY_URL
 
 # Statutory local housing authorities across England (296 lower-tier/unitary) and Wales (22 unitary).
 ENGLAND_HOUSING_AUTHORITIES = 296
 WALES_HOUSING_AUTHORITIES = 22
 TOTAL_EW_HOUSING_AUTHORITIES = ENGLAND_HOUSING_AUTHORITIES + WALES_HOUSING_AUTHORITIES
 
-_ANON_ADJECTIVES: tuple[str, ...] = (
-    "Amber", "Azure", "Blue", "Bold", "Boreal", "Brazen", "Bright", "Brisk",
-    "Bronze", "Calm", "Candid", "Clear", "Cobalt", "Copper", "Crisp", "Dawn",
-    "Deep", "Dusk", "Fair", "Flint", "Frost", "Gale", "Golden", "Grand",
-    "Green", "Iron", "Ivory", "Jade", "Mild", "Misty", "Mossy", "North",
-    "Oaken", "Ochre", "Olive", "Opal", "Pale", "Plain", "Proud", "Quiet",
-    "Red", "Royal", "Russet", "Sage", "Sandy", "Scarlet", "Shady", "Silken",
-    "Silver", "Slate", "Soft", "Solar", "Sonic", "South", "Stark", "Stone",
-    "Swift", "Tawny", "Teal", "Velvet", "Verdant", "Warm", "West", "Wild",
-)
-
-_ANON_NOUNS: tuple[str, ...] = (
-    "Acorn", "Badger", "Barley", "Beacon", "Birch", "Bittern", "Blackbird", "Brook",
-    "Bunting", "Cedar", "Chaffinch", "Clover", "Copse", "Cove", "Curlew", "Cygnet",
-    "Dale", "Dell", "Dipper", "Downs", "Dunnock", "Egret", "Falcon", "Fallow",
-    "Feather", "Fennel", "Field", "Finch", "Firth", "Gannet", "Glen", "Goldcrest",
-    "Gorse", "Granite", "Harbour", "Harrier", "Hawthorn", "Hazel", "Heath", "Heron",
-    "Hollow", "Kestrel", "Kingfisher", "Lapwing", "Larch", "Lark", "Linnet", "Mallard",
-    "Maple", "Marsh", "Meadow", "Merlin", "Moor", "Osprey", "Otter", "Owlet",
-    "Pebble", "Plover", "Puffin", "Quartz", "Reed", "Robin", "Rowan", "Sedge",
-    "Shingle", "Skylark", "Sorrel", "Sparrow", "Spruce", "Starling", "Swift", "Tern",
-    "Thistle", "Thrush", "Timber", "Upland", "Valley", "Vole", "Wagtail", "Wren",
-)
+_UIDGEN_ADJECTIVE_LIST: tuple[str, ...] = tuple(_UIDGEN_ADJECTIVES)
+_UIDGEN_NOUN_LIST: tuple[str, ...] = tuple(_UIDGEN_NOUNS)
 
 # Exponential hazard rate for council-register snapshot decay (per day).
 # S(0)=1.00, S(30)=0.947, S(90)=0.850, S(180)=0.723; >180d hard-gated to 0.0.
@@ -165,9 +171,13 @@ COUNCIL_REGISTER_URLS: dict[str, str] = {
     "Barking and Dagenham": "https://www.lbbd.gov.uk/housing/private-landlords-and-letting-agents/property-licensing-register",
     "Birmingham": "https://www.birmingham.gov.uk/info/20175/private_housing/1025/houses_in_multiple_occupation_hmos/3",
     "Bristol, City of": "https://www.bristol.gov.uk/residents/housing/private-tenants/check-if-a-property-has-a-licence",
+    "Cheltenham": "https://www.cheltenham.gov.uk/info/43/housing/415/houses_in_multiple_occupation_hmo",
     "Coventry": "https://www.coventry.gov.uk/housing-enforcement-1/hmo-public-register",
     "Enfield": "https://www.enfield.gov.uk/services/housing/property-licensing/public-registers",
+    "Greenwich": "https://www.royalgreenwich.gov.uk/info/200257/landlord_licensing/1910/check_if_a_property_is_licensed",
+    "Hackney": "https://hackney.gov.uk/hmo-licensing",
     "Havering": "https://www.havering.gov.uk/info/20030/private_housing/460/property_licensing",
+    "Kensington and Chelsea": "https://www.rbkc.gov.uk/housing/houses-multiple-occupation-hmos",
     "Lambeth": "https://www.lambeth.gov.uk/housing/private-housing/houses-multiple-occupation-hmo-register",
     "Leeds": "https://www.leeds.gov.uk/housing/information-for-landlords/hmo-licensing",
     "Liverpool": "https://www.liverpool.gov.uk/housing/landlord-licensing/check-if-a-property-is-licensed/",
@@ -185,6 +195,7 @@ COUNCIL_REGISTER_URLS: dict[str, str] = {
     "Tower Hamlets": "https://www.towerhamlets.gov.uk/lgnl/housing/private_housing/Landlord_licensing/Public_register_of_licensed_properties.aspx",
     "Waltham Forest": "https://www.walthamforest.gov.uk/housing/private-rented-sector-licensing/check-if-property-licensed",
     "Wandsworth": "https://www.wandsworth.gov.uk/housing/private-housing/property-licensing/",
+    "Westminster": "https://www.westminster.gov.uk/housing/private-sector-housing/hmo-licensing-and-registers",
     "Wirral": "https://www.wirral.gov.uk/housing/private-landlords/selective-licensing",
 }
 
@@ -405,7 +416,28 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
         paused_reason: str | None = None
         flag_freshness = 1.0
 
-        if scope == "advert":
+        exemption_code = p.get("hmo_exemption_code")
+        exemption_reason = p.get("hmo_exemption_reason")
+        if exemption_code == "pbsa_or_social_landlord" and kind in (
+            "no_licence_mandatory",
+            "no_licence_additional",
+            "no_licence_selective",
+        ):
+            refuted_reason = str(
+                exemption_reason
+                or "Excluded under Housing Act 2004 Schedule 14 (PBSA or registered social landlord)."
+            )
+            p_id_eff = 0.0
+        elif exemption_code == "single_family_only" and kind in (
+            "no_licence_mandatory",
+            "no_licence_additional",
+        ):
+            refuted_reason = str(
+                exemption_reason
+                or "Excluded under Housing Act 2004 s.254 (single-family household, no sharers)."
+            )
+            p_id_eff = 0.0
+        elif scope == "advert":
             p_id_eff = 1.0
             if kind == "shadow_hmo_indicator" and sv_status == "refuted_wrong_uprn":
                 p_breach = round(p_breach * 0.72, 4)
@@ -423,6 +455,10 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
                     )
                 else:
                     p_id_eff = max(top_p_id, 0.92)
+                if sv_status == "refuted_wrong_uprn":
+                    # Candidate frontage did not match; cap at 0.85 to reflect residual
+                    # geocoding risk that the OpenRent pin fell near an adjacent street.
+                    p_id_eff = min(p_id_eff, 0.85)
             elif sv_status == "confirmed_match":
                 p_id_eff = max(top_p_id, 0.95)
             elif sv_status == "refuted_wrong_uprn":
@@ -489,13 +525,18 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
             "ml_discovery": bool(entry.get("ml_discovery")),
         }
 
-        if refuted_reason and sv_status == "refuted_wrong_uprn":
+        if refuted_reason and (sv_status == "refuted_wrong_uprn" or exemption_code):
             already_listed = any(rf.get("kind") == kind for rf in invalidated_flags)
             if not already_listed:
+                is_exempt = bool(exemption_code)
                 invalidated_flags.append({
                     "kind": kind,
-                    "title": f"{meta['label']} — Refuted by Street View",
-                    "badge": "Refuted via Door Verification",
+                    "title": (
+                        f"{meta['label']} — Statutory Exemption"
+                        if is_exempt
+                        else f"{meta['label']} — Refuted by Street View"
+                    ),
+                    "badge": "Statutory Exemption" if is_exempt else "Refuted via Door Verification",
                     "reason": refuted_reason,
                     "p_joint_before": round(raw_score, 4),
                 })
@@ -572,6 +613,19 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
     p["register_status"] = register_status
     p["council_register_url"] = resolve_council_register_url(council)
     p["prs_exemptions_url"] = PRS_EXEMPTIONS_URL
+    if sv_status == "confirmed_match":
+        p["location_basis"] = "confirmed_door"
+    elif street_alt == "stronger_match":
+        p["location_basis"] = "street_wide_zero_licences"
+    else:
+        p["location_basis"] = "pin_candidate"
+    full_pc = extract_full_postcode(p.get("full_postcode"), p.get("epc_postcode"), p.get("determined_postcode"))
+    if full_pc:
+        p["full_postcode"] = full_pc
+        p["epc_search_url"] = build_epc_postcode_search_url(full_pc)
+    elif p.get("epc_search_url"):
+        # Replace any legacy outward-only search URL with GOV.UK landing page.
+        p["epc_search_url"] = EPC_TYPE_OF_PROPERTY_URL
     if sv:
         p["sv_verification"] = sv
 
@@ -897,8 +951,12 @@ def anonymise_landlord_name(
     real_name: str | None,
     name_map: dict[str, str],
     used_aliases: set[str],
+    *,
+    salt: str = "landlord-radar-uidgen-v1",
 ) -> str:
-    """Deterministically map a landlord/agent string to a unique `<Adjective> <Noun>` label."""
+    """Deterministically map a landlord/agent string to a unique ``uidgen``-style
+    ``adjective-noun-number`` pseudonym.
+    """
     cleaned = str(real_name or "").strip()
     if not cleaned or cleaned == "Unattributed Agent":
         return "Unattributed Agent"
@@ -906,14 +964,19 @@ def anonymise_landlord_name(
     if norm in name_map:
         return name_map[norm]
 
-    digest = hashlib.sha256(norm.encode("utf-8")).digest()
-    n_adj = len(_ANON_ADJECTIVES)
-    n_noun = len(_ANON_NOUNS)
-    total = n_adj * n_noun
-    idx = int.from_bytes(digest[:4], "big") % total
+    digest = hashlib.sha256(f"{salt}:{norm}".encode("utf-8")).digest()
+    n_adj = len(_UIDGEN_ADJECTIVE_LIST)
+    n_noun = len(_UIDGEN_NOUN_LIST)
+    n_digits = 10
+    total = n_adj * n_noun * n_digits
+    idx = int.from_bytes(digest[:6], "big") % total
     for offset in range(total):
-        cand_idx = (idx + offset) % total
-        alias = f"{_ANON_ADJECTIVES[cand_idx // n_noun]} {_ANON_NOUNS[cand_idx % n_noun]}"
+        cand = (idx + offset) % total
+        digit = cand % n_digits
+        rem = cand // n_digits
+        adj = _UIDGEN_ADJECTIVE_LIST[(rem // n_noun) % n_adj]
+        noun = _UIDGEN_NOUN_LIST[rem % n_noun]
+        alias = f"{adj}-{noun}-{digit}"
         if alias not in used_aliases:
             used_aliases.add(alias)
             name_map[norm] = alias
@@ -1043,12 +1106,15 @@ def sanitise_public_payload(
             continue
 
         p.pop("refuted_flags", None)
+        full_pc = extract_full_postcode(p.get("full_postcode"), p.get("epc_postcode"), p.get("determined_postcode"))
         if p.get("sv_refutation_fixed"):
             sv.pop("rejected_epc_address", None)
             p["epc_address"] = None
             p["epc_postcode"] = None
             p["epc_lmk_key"] = None
-            p["epc_url"] = p.get("epc_search_url") or "https://www.gov.uk/find-energy-certificate"
+            p["epc_url"] = build_epc_postcode_search_url(full_pc or p.get("full_postcode"))
+        if full_pc and not p.get("full_postcode"):
+            p["full_postcode"] = full_pc
 
         p["agent_name"] = anonymise_landlord_name(p.get("agent_name"), name_map, used_aliases)
         if p.get("evidence"):

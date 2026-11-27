@@ -30,3 +30,6 @@ data/output_latest/
 data/liverpool_lar_cache/
 data/*.xls
 data/*_register.csv
+data/wdtk_*.csv
+data/parquet/*.parquet
+data/evidence_snapshots/

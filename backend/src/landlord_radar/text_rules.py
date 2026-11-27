@@ -248,6 +248,45 @@ ALL_TEXT_RULES = (
 )
 
 
+# Statutory HMO exemptions (Housing Act 2004 s.254 single household & Sch 14 PBSA / social housing)
+_SINGLE_FAMILY_EXCLUSION_RE = re.compile(
+    r"\b(?:single\s+family|family\s+only|families\s+only|no\s+sharers|not\s+suitable\s+for\s+sharers|ideal\s+for\s+(?:a\s+)?family|single\s+household)\b",
+    re.IGNORECASE,
+)
+_PBSA_SOCIAL_EXCLUSION_RE = re.compile(
+    r"\b(?:purpose[\s-]built\s+student|pbsa|student\s+halls|unite\s+students|iq\s+student|scape\s+student|vita\s+student|vitastudent|housing\s+association|registered\s+social\s+landlord|local\s+authority\s+housing|council\s+housing)\b",
+    re.IGNORECASE,
+)
+
+
+def detect_hmo_statutory_exemption(
+    *,
+    title: str = "",
+    description: str = "",
+    features: str = "",
+    agent_name: str = "",
+) -> tuple[str | None, str | None]:
+    """Return ``(exemption_code, plain_reason)`` when advert text or operator
+    indicates a statutory HMO exemption (single family household or Sch 14 PBSA/RSL).
+    """
+    combined = " ".join(x for x in (title, description, features, agent_name) if x).strip()
+    if not combined:
+        return None, None
+    m_pbsa = _PBSA_SOCIAL_EXCLUSION_RE.search(combined)
+    if m_pbsa:
+        return (
+            "pbsa_or_social_landlord",
+            f"Excluded under Housing Act 2004 Schedule 14: advert/operator matches exempt student hall or social housing ({m_pbsa.group(0)}).",
+        )
+    m_fam = _SINGLE_FAMILY_EXCLUSION_RE.search(combined)
+    if m_fam:
+        return (
+            "single_family_only",
+            f"Excluded under Housing Act 2004 s.254: advert specifies single-family/no-sharers household ({m_fam.group(0)}).",
+        )
+    return None, None
+
+
 def run_text_rules(listing: Listing) -> list[Flag]:
     flags: list[Flag] = []
     for rule in ALL_TEXT_RULES:

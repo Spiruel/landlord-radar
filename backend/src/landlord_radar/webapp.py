@@ -63,7 +63,14 @@ from types import SimpleNamespace
 
 from starlette.responses import JSONResponse
 
-from .calibration import bayesian_street_identity_posterior, recalibrate_payload
+from .calibration import (
+    EPC_TYPE_OF_PROPERTY_URL,
+    bayesian_street_identity_posterior,
+    build_epc_postcode_search_url,
+    extract_full_postcode,
+    recalibrate_payload,
+)
+from .text_rules import detect_hmo_statutory_exemption
 from .schema import Tenure
 from .store import (
     connect,
@@ -765,32 +772,38 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
 
         if not determined_postcode and p_out:
             determined_postcode = p_out
-        target_postcode = determined_postcode
-
-        # Clear EPC link text and search URLs based on determined address and postcode
-        encoded_pc = urllib.parse.quote(determined_postcode or p_out or "")
-        epc_search_url = (
-            f"https://find-energy-certificate.service.gov.uk/find-a-certificate/search-by-postcode?postcode={encoded_pc}"
-            if (determined_postcode or p_out)
-            else "https://find-energy-certificate.service.gov.uk/find-a-certificate/type-of-property"
+        full_postcode = extract_full_postcode(
+            epc_postcode, sv_extracted_pc, listing_pc, determined_postcode
         )
+        if full_postcode and determined_postcode_type == "exact_door":
+            determined_postcode = full_postcode
+        target_postcode = full_postcode or determined_postcode
+
+        # Clear EPC link text and search URLs based on determined address and validated full postcode
+        epc_search_url = build_epc_postcode_search_url(full_postcode)
+        pc_display = full_postcode or determined_postcode
         if epc_rank >= 2 and lmk_key:
             epc_link = f"https://find-energy-certificate.service.gov.uk/energy-certificate/{lmk_key}"
-            epc_link_text = f"Official GOV.UK EPC for {determined_address} ({determined_postcode}) ↗"
-            epc_btn_text = f"Official EPC ({determined_postcode}) ↗"
+            epc_link_text = f"Official GOV.UK EPC for {determined_address} ({pc_display}) ↗"
+            epc_btn_text = f"Official EPC ({pc_display}) ↗"
             epc_match_label = "Confirmed Door Match"
         elif lmk_key:
             epc_link = f"https://find-energy-certificate.service.gov.uk/energy-certificate/{lmk_key}"
-            epc_link_text = f"Sample Street EPC on {determined_address} ({determined_postcode}) ↗"
-            epc_btn_text = f"Sample Street EPC ({determined_postcode}) ↗"
+            epc_link_text = f"Sample Street EPC on {determined_address} ({pc_display}) ↗"
+            epc_btn_text = f"Sample Street EPC ({pc_display}) ↗"
             epc_match_label = "Street Level Sample"
-        elif determined_postcode:
+        elif full_postcode:
             epc_link = epc_search_url
-            epc_link_text = f"Search GOV.UK EPC Register for Postcode {determined_postcode} ↗"
-            epc_btn_text = f"Search EPCs ({determined_postcode}) ↗"
+            epc_link_text = f"Search GOV.UK EPC Register for Postcode {full_postcode} ↗"
+            epc_btn_text = f"Search EPCs ({full_postcode}) ↗"
             epc_match_label = "Postcode Search"
+        elif determined_postcode:
+            epc_link = EPC_TYPE_OF_PROPERTY_URL
+            epc_link_text = f"Search GOV.UK EPC Register ({determined_postcode}) ↗"
+            epc_btn_text = f"Search EPCs ({determined_postcode}) ↗"
+            epc_match_label = "Outward District Only"
         else:
-            epc_link = "https://find-energy-certificate.service.gov.uk/find-a-certificate/type-of-property"
+            epc_link = EPC_TYPE_OF_PROPERTY_URL
             epc_link_text = "Search GOV.UK EPC Register ↗"
             epc_btn_text = "Search EPCs ↗"
             epc_match_label = "Unresolved"
@@ -994,6 +1007,12 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                     sev = "strong"
                 ev_list.insert(0, f"CONFIRMATION: {street_alt_note}")
 
+        ex_code, ex_reason = detect_hmo_statutory_exemption(
+            title=str(row.get("address_raw") or ""),
+            description=desc_val,
+            agent_name=str(agent or ""),
+        )
+
         properties_list.append({
             "listing_id": lid,
             "address": str(row.get("address_raw") or lid),
@@ -1048,10 +1067,13 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             "epc_current_band": cur_band,
             "epc_address": epc_address_raw,
             "epc_postcode": epc_postcode or determined_postcode,
+            "full_postcode": full_postcode,
             "epc_url": epc_link,
             "epc_search_url": epc_search_url,
             "epc_link_text": epc_link_text,
             "epc_btn_text": epc_btn_text,
+            "hmo_exemption_code": ex_code,
+            "hmo_exemption_reason": ex_reason,
         })
 
     # Build landlord portfolio summaries (2+ properties in properties_list)

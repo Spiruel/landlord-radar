@@ -47,3 +47,23 @@ registers:
   council: Liverpool
   snapshot_date: '2026-11-17'
   wdtk_source: https://lar.liverpool.gov.uk/registers/index.html?fa=licence_register
+- path: hackney_hmo_register.xlsx
+  council: Hackney
+  snapshot_date: '2026-08-05'
+  wdtk_source: https://www.whatdotheyknow.com/request/hmo_licence_register_full_csvexc_3#incoming-3508817
+- path: wdtk_hmo_licence_register_full_csvexc.xlsx
+  council: Westminster
+  snapshot_date: '2026-07-24'
+  wdtk_source: https://www.whatdotheyknow.com/request/hmo_licence_register_full_csvexc#incoming-3495072
+- path: wdtk_hmo_licence_register_full_csvexc_2.csv
+  council: Greenwich
+  snapshot_date: '2026-07-17'
+  wdtk_source: https://www.whatdotheyknow.com/request/hmo_licence_register_full_csvexc_2#incoming-3486692
+- path: wdtk_hmo_licence_register_full_csvexc_6.csv
+  council: Kensington and Chelsea
+  snapshot_date: '2026-07-13'
+  wdtk_source: https://www.whatdotheyknow.com/request/hmo_licence_register_full_csvexc_6#incoming-3477304
+- path: wdtk_hmo_register_2026_2027.xlsx
+  council: Cheltenham
+  snapshot_date: '2026-10-06'
+  wdtk_source: https://www.whatdotheyknow.com/request/hmo_register_2026_2027#incoming-3584129

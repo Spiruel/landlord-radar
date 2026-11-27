@@ -6,105 +6,133 @@
     "Leave-One-Council-Out CV"
   ],
   "n_corpus": 13975,
-  "n_labelled": 1931,
-  "n_positives": 53,
-  "n_negatives": 1878,
-  "prevalence": 0.0274,
-  "n_unique_landlord_groups": 1209,
+  "n_labelled": 2229,
+  "n_positives": 354,
+  "n_negatives": 1875,
+  "prevalence": 0.1588,
+  "n_unique_landlord_groups": 1355,
   "grouped_cv": {
     "n_splits": 5,
-    "pr_auc": 0.3636,
-    "roc_auc": 0.8958,
-    "brier_score": 0.0213,
-    "ece": 0.0079,
-    "precision_at_20": 0.45,
-    "precision_at_50": 0.44,
-    "recall_at_p70": 0.0,
-    "lr_pr_auc": 0.3156,
-    "hgb_pr_auc": 0.3166
+    "pr_auc": 0.6492,
+    "roc_auc": 0.9156,
+    "brier_score": 0.0791,
+    "ece": 0.0174,
+    "precision_at_20": 0.85,
+    "precision_at_50": 0.72,
+    "recall_at_p70": 0.4124,
+    "lr_pr_auc": 0.6294,
+    "hgb_pr_auc": 0.5953
   },
   "heuristic_baseline": {
-    "pr_auc": 0.0977,
-    "roc_auc": 0.8437,
-    "brier_score": 0.0339,
-    "precision_at_20": 0.0,
-    "precision_at_50": 0.0
+    "pr_auc": 0.297,
+    "roc_auc": 0.7232,
+    "brier_score": 0.1215,
+    "precision_at_20": 0.1,
+    "precision_at_50": 0.04
   },
   "leave_one_council_out": {
-    "pr_auc": 0.0282,
-    "roc_auc": 0.1679,
+    "pr_auc": 0.441,
+    "roc_auc": 0.8421,
     "councils": [
       {
         "council": "Barking and Dagenham",
-        "n_pos": 1,
-        "n_total": 153,
-        "pr_auc": 0.0071,
-        "roc_auc": 0.0789
+        "n_pos": 123,
+        "n_total": 248,
+        "pr_auc": 0.7085,
+        "roc_auc": 0.7885
       },
       {
         "council": "Birmingham",
-        "n_pos": 2,
-        "n_total": 256,
-        "pr_auc": 0.0088,
-        "roc_auc": 0.3484
+        "n_pos": 43,
+        "n_total": 268,
+        "pr_auc": 0.5036,
+        "roc_auc": 0.8579
+      },
+      {
+        "council": "Hackney",
+        "n_pos": 4,
+        "n_total": 23,
+        "pr_auc": 1.0,
+        "roc_auc": 1.0
+      },
+      {
+        "council": "Lambeth",
+        "n_pos": 50,
+        "n_total": 321,
+        "pr_auc": 0.5226,
+        "roc_auc": 0.9127
       },
       {
         "council": "Liverpool",
-        "n_pos": 48,
-        "n_total": 221,
-        "pr_auc": 0.1731,
-        "roc_auc": 0.354
+        "n_pos": 56,
+        "n_total": 242,
+        "pr_auc": 0.7303,
+        "roc_auc": 0.9299
       },
       {
         "council": "Manchester",
-        "n_pos": 1,
-        "n_total": 305,
-        "pr_auc": 0.0075,
-        "roc_auc": 0.5658
+        "n_pos": 22,
+        "n_total": 299,
+        "pr_auc": 0.3747,
+        "roc_auc": 0.8668
       },
       {
         "council": "Nottingham",
-        "n_pos": 1,
-        "n_total": 141,
-        "pr_auc": 0.0105,
-        "roc_auc": 0.3286
+        "n_pos": 19,
+        "n_total": 168,
+        "pr_auc": 0.5862,
+        "roc_auc": 0.8379
+      },
+      {
+        "council": "Redbridge",
+        "n_pos": 18,
+        "n_total": 287,
+        "pr_auc": 0.3277,
+        "roc_auc": 0.879
+      },
+      {
+        "council": "Waltham Forest",
+        "n_pos": 19,
+        "n_total": 214,
+        "pr_auc": 0.3774,
+        "roc_auc": 0.9131
       }
     ]
   },
-  "operating_threshold": 0.75,
-  "n_discoveries_surfaced": 10,
+  "operating_threshold": 0.65,
+  "n_discoveries_surfaced": 30,
   "top_global_features": [
     {
-      "feature": "epc_not_required",
-      "weight": -1.831
+      "feature": "rent_per_bed_vs_outward_median",
+      "weight": -1.149
     },
     {
-      "feature": "bathrooms",
-      "weight": 1.317
-    },
-    {
-      "feature": "epc_declared_band_ord",
-      "weight": -1.295
-    },
-    {
-      "feature": "is_house",
-      "weight": 1.074
-    },
-    {
-      "feature": "available_immediately",
-      "weight": 1.052
-    },
-    {
-      "feature": "log_rent_pcm",
-      "weight": -0.944
+      "feature": "is_flat",
+      "weight": -1.01
     },
     {
       "feature": "furnishing_unfurnished",
-      "weight": -0.849
+      "weight": -0.688
+    },
+    {
+      "feature": "epc_declared_band_ord",
+      "weight": -0.667
+    },
+    {
+      "feature": "bathrooms",
+      "weight": 0.619
+    },
+    {
+      "feature": "is_house",
+      "weight": 0.487
+    },
+    {
+      "feature": "epc_not_required",
+      "weight": -0.454
     },
     {
       "feature": "beds_per_bathroom",
-      "weight": 0.672
+      "weight": 0.435
     }
   ]
 }

@@ -105,6 +105,30 @@
     return Boolean(sv && sv.has_exterior_photo && sv.status === "confirmed_match");
   }
 
+  function hasSvComparePhotos(p) {
+    const sv = p && p.sv_verification;
+    return Boolean(sv && sv.openrent_img_rel && sv.sv_target_img_rel);
+  }
+
+  function isFullUkPostcode(pc) {
+    return /^[A-Z]{1,2}\d[A-Z\d]?\s+\d[A-Z]{2}$/i.test(String(pc || "").trim());
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    let el = document.getElementById("lr-toast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "lr-toast";
+      el.className = "lr-toast";
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 4200);
+  }
+
   // Keep only non-refuted High Priority / Likely Illegal / Definitely Illegal properties.
   function isPublicAlertProperty(p) {
     if (!ALLOWED_TIERS.has(p.verdict_tier)) return false;
@@ -449,11 +473,11 @@
       if (state.tier !== "ALL" && p.verdict_tier !== state.tier) return false;
       if (state.council !== "ALL" && p.council !== state.council) return false;
       if (state.rule !== "ALL" && !(p.flag_kinds || []).includes(state.rule)) return false;
-      if (state.svOnly && !(p.sv_verification && p.sv_verification.has_exterior_photo && p.sv_verification.status !== "refuted_wrong_uprn")) return false;
+      if (state.svOnly && !hasSvComparePhotos(p)) return false;
       if (state.savedOnly && !state.savedSet.has(p.listing_id)) return false;
       if (q) {
         const svAddr = p.sv_refutation_fixed ? "" : ((p.sv_verification && p.sv_verification.sv_reverse_address) || "");
-        const hay = `${p.address} ${p.determined_address || ""} ${p.determined_postcode || ""} ${svAddr} ${p.agent_name} ${p.council} ${p.listing_id}`.toLowerCase();
+        const hay = `${p.address} ${p.determined_address || ""} ${p.full_postcode || ""} ${p.determined_postcode || ""} ${svAddr} ${p.agent_name} ${p.council} ${p.listing_id}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -461,9 +485,13 @@
 
     filtered.sort((a, b) => {
       if (state.sortBy === "sv_first") {
-        const sa = isSvConfirmed(a) ? 2 : (a.sv_verification && a.sv_verification.has_exterior_photo ? 1 : 0);
-        const sb = isSvConfirmed(b) ? 2 : (b.sv_verification && b.sv_verification.has_exterior_photo ? 1 : 0);
+        const rank = (x) => isSvConfirmed(x) ? 3 : (hasSvComparePhotos(x) ? 2 : (x.sv_verification && x.sv_verification.sv_target_img_rel ? 1 : 0));
+        const sa = rank(a);
+        const sb = rank(b);
         if (sa !== sb) return sb - sa;
+        const simA = (a.sv_verification && a.sv_verification.target_similarity) || 0;
+        const simB = (b.sv_verification && b.sv_verification.target_similarity) || 0;
+        if (simA !== simB) return simB - simA;
       } else if (state.sortBy === "freshest") {
         const ageA = a.register_age_days == null ? 9999 : a.register_age_days;
         const ageB = b.register_age_days == null ? 9999 : b.register_age_days;
@@ -489,12 +517,16 @@
   function renderTierCounts() {
     const props = (state.data && state.data.properties) || [];
     const counts = { likely_illegal: 0, high_priority: 0 };
+    let svCompareCount = 0;
     props.forEach((p) => {
       counts[p.verdict_tier] = (counts[p.verdict_tier] || 0) + 1;
+      if (hasSvComparePhotos(p)) svCompareCount += 1;
     });
     document.getElementById("cnt-all").textContent = props.length;
     document.getElementById("cnt-illegal").textContent = (counts.definitely_illegal || 0) + (counts.likely_illegal || 0);
     document.getElementById("cnt-priority").textContent = counts.high_priority || 0;
+    const svLbl = document.getElementById("lbl-sv-only");
+    if (svLbl) svLbl.textContent = `SV 3-Photo (${svCompareCount})`;
   }
 
   function renderFreshnessPill() {
@@ -544,11 +576,11 @@
         }).addTo(haloLayer);
       }
 
-      if (sv && sv.status !== "refuted_wrong_uprn") {
+      if (sv) {
         const svLat = sv.openrent_sv_lat != null ? sv.openrent_sv_lat : sv.sv_lat;
         const svLng = sv.openrent_sv_lng != null ? sv.openrent_sv_lng : sv.sv_lng;
         const svHeading = sv.openrent_sv_heading != null ? sv.openrent_sv_heading : sv.sv_heading;
-        if (svLat != null && svLng != null && svHeading != null && (sv.has_exterior_photo || isSelected)) {
+        if (svLat != null && svLng != null && svHeading != null && (hasSvComparePhotos(p) || (sv.has_exterior_photo && sv.status !== "refuted_wrong_uprn") || isSelected)) {
           const hdgRad = (svHeading * Math.PI) / 180.0;
           const rayLenDeg = 0.00024;
           const endLat = svLat + Math.cos(hdgRad) * rayLenDeg;
@@ -589,16 +621,24 @@
       const card = document.createElement("div");
       card.className = `prop-card tier-${tier}${svOk ? " sv-confirmed" : ""}${isSelected ? " selected" : ""}`;
 
+      const has3Photo = hasSvComparePhotos(p);
       const svBadgeHtml = svOk
-        ? `<span class="chip sv-confirmed">✓ SV Confirmed</span>`
-        : (sv && sv.has_exterior_photo && sv.status !== "refuted_wrong_uprn"
-          ? `<span class="chip sv-confirmed">SV Exterior Checked</span>`
-          : (sv && sv.status === "ray_confirmed_no_exterior_photo"
-            ? `<span class="chip">SV: Interior Only</span>`
-            : (sv && sv.status === "ambiguous_terrace" ? `<span class="chip aging">SV: Similar Terrace</span>` : "")));
+        ? `<span class="chip sv-confirmed">✓ SV 3-Photo Confirmed</span>`
+        : (has3Photo && sv.status !== "refuted_wrong_uprn"
+          ? `<span class="chip sv-confirmed">SV 3-Photo Compare</span>`
+          : (has3Photo && sv.status === "refuted_wrong_uprn"
+            ? `<span class="chip aging">SV 3-Photo Mismatch</span>`
+            : (sv && sv.has_exterior_photo && sv.status !== "refuted_wrong_uprn"
+              ? `<span class="chip sv-confirmed">SV Exterior Checked</span>`
+              : (sv && sv.sv_target_img_rel
+                ? `<span class="chip">SV Frontage Photo</span>`
+                : (sv && sv.status === "ambiguous_terrace" ? `<span class="chip aging">SV: Similar Terrace</span>` : "")))));
 
       const priorBadgeHtml = p.landlord_prior && p.landlord_prior.boosted
         ? `<span class="chip landlord-prior-pill" title="Same landlord has other flagged properties">Portfolio Prior ×${p.landlord_prior.bayes_factor}</span>`
+        : "";
+      const simBadgeHtml = p.simultaneous_room_cluster && p.simultaneous_room_cluster.simultaneous_room_count >= 3
+        ? `<span class="chip purple" title="Co-occurring separate room ads by same operator at same pin">${p.simultaneous_room_cluster.simultaneous_room_count} Simultaneous Rooms</span>`
         : "";
 
       const chips = (p.calibrated_flags || []).slice(0, 3).map((f) => {
@@ -622,7 +662,7 @@
         <div class="card-top">
           <div>
             <div class="card-title">${esc(dispAddr)}</div>
-            <div class="card-sub">${esc(p.council)} · ${esc(p.determined_postcode || p.postcode_outward || "")}</div>
+            <div class="card-sub">${esc(p.council)} · ${esc(p.full_postcode || p.determined_postcode || p.postcode_outward || "")}</div>
           </div>
           <span class="verdict-badge verdict-${tier}">${esc(tierLabel)} · ${pct(p.p_calibrated)}</span>
         </div>
@@ -631,7 +671,7 @@
           <span>${p.bedrooms ? p.bedrooms + " beds" : "Room let"}</span>
           <span>Alias: <strong>${esc(p.agent_name)}</strong>${portCount > 1 ? ` (${portCount})` : ""}</span>
         </div>
-        <div class="chips-row">${svBadgeHtml}${priorBadgeHtml}${chips}</div>
+        <div class="chips-row">${svBadgeHtml}${priorBadgeHtml}${simBadgeHtml}${chips}</div>
         <div class="card-time">
           <span>${tier === "likely_illegal" ? "Classified" : "Flagged"} ${fmtDate(p.detected_at)} (${detectedDays}d ago)</span>
           <span class="chip ${regBadgeCls}">${esc(regText)}</span>
@@ -681,25 +721,11 @@
     }
 
     const svDateStr = sv.verified_at ? `${fmtDate(sv.verified_at)} (${daysBetween(sv.verified_at)}d ago)` : null;
-    if (sv.status === "refuted_wrong_uprn") {
-      return `
-        <details class="expand-box sv-section-card" open>
-          <summary>
-            <span>Street View Frontage Check (Street-Wide Rule Applies)</span>
-            <span class="chip aging">Candidate Door Cleared</span>
-          </summary>
-          <div class="expand-body">
-            <p>Street View camera raycasting ruled out an initial candidate door number, so the location reverted strictly to street level (<strong>${esc(dispAddr)}</strong>). The active breach remains flagged because 0 buildings on this street hold a matching HMO licence.</p>
-            ${p.streetview_url ? `<div><a class="btn btn-sm" href="${esc(p.streetview_url)}" target="_blank" rel="noopener">Open Google Street View ↗</a></div>` : ""}
-          </div>
-        </details>
-      `;
-    }
-
     const svAddr = sv.sv_reverse_address || "Target Street Frontage";
     const statusMap = {
       confirmed_match: ["✓ Door Confirmed", "sv-confirmed"],
       ambiguous_terrace: ["Similar Terrace Houses", "aging"],
+      refuted_wrong_uprn: ["Frontage Mismatch (Street Rule Applies)", "aging"],
       ray_confirmed_no_exterior_photo: ["Indoor Photos Only", "missing"],
       no_streetview_coverage: ["No Street View Coverage", "missing"],
     };
@@ -754,9 +780,11 @@
       </div>
     `;
 
-    const summaryNote = sv.has_exterior_photo
-      ? (sv.evidence_summary ? `<div class="sv-summary-box">${esc(sv.evidence_summary)}</div>` : "")
-      : `<div class="sv-summary-box"><strong>Why exterior photo matching was skipped:</strong> CLIP examined all gallery photos and found indoor rooms only (no exterior facade). Visual comparison against the target Street View photo above was bypassed to avoid false facade matches.</div>`;
+    const summaryNote = sv.status === "refuted_wrong_uprn"
+      ? `<div class="sv-summary-box"><strong>Candidate Door Cleared (Street Rule Still Active):</strong> Street View visual matching ruled out the initial candidate door photo, so location remains strictly at street level (<strong>${esc(dispAddr)}</strong>). The active breach remains flagged because 0 buildings on this street hold a matching HMO licence.${sv.evidence_summary ? " " + esc(sv.evidence_summary) : ""}</div>`
+      : (sv.has_exterior_photo
+        ? (sv.evidence_summary ? `<div class="sv-summary-box">${esc(sv.evidence_summary)}</div>` : "")
+        : `<div class="sv-summary-box"><strong>Why exterior photo matching was skipped:</strong> CLIP examined all gallery photos and found indoor rooms only (no exterior facade). Visual comparison against the target Street View photo above was bypassed to avoid false facade matches.</div>`);
 
     return `
       <details class="expand-box sv-section-card ${sv.status === "confirmed_match" ? "sv-confirmed" : ""}" open>
@@ -841,6 +869,57 @@
       </div>
     ` : "";
 
+    const sim = p.simultaneous_room_cluster;
+    const simHtml = sim && sim.simultaneous_room_count >= 3 ? `
+      <div class="ml-shadow-box">
+        <strong>Co-Occurring Single-Room Cluster (${sim.simultaneous_room_count} rooms at same pin):</strong>
+        Operator posted <strong>${sim.simultaneous_room_count}</strong> separate room adverts at the same coordinate cell within ${sim.simultaneous_window_days} days (${sim.simultaneous_hmo_tier === "mandatory_5plus" ? "5+ rooms — Mandatory HMO threshold" : "3–4 rooms — Additional HMO threshold"}). Exempt student halls/social housing excluded.
+      </div>
+    ` : "";
+
+    const fa = p.floor_area_check;
+    const faHtml = fa && (fa.advert_sqm != null || fa.matched_epc_sqm != null) ? `
+      <div class="sv-summary-box">
+        <strong>EPC Floor-Area Cross-Check:</strong>
+        ${fa.matched_epc_sqm != null ? `Official EPC area <strong>${fa.matched_epc_sqm} m²</strong>` : ""}
+        ${fa.advert_sqm != null ? `${fa.matched_epc_sqm != null ? " · " : ""}Advert states <strong>${fa.advert_sqm} m²</strong>` : ""}
+        ${fa.area_per_bedroom_sqm != null ? ` · <strong>${fa.area_per_bedroom_sqm} m²/bedroom</strong> (${fa.overcrowding_risk === "statutory_below_6_51sqm" ? "below 6.51 m² statutory minimum!" : (fa.overcrowding_risk === "tight_subdivided_ratio" ? "compressed ratio incl. circulation" : "meets size floor")})` : ""}
+      </div>
+    ` : "";
+
+    const ftt = p.ftt_precedent;
+    const fttHtml = ftt && ftt.case_ref ? `
+      <div class="legal-defences-box">
+        <strong>Historical FTT Tribunal Precedent on ${esc(ftt.match_level === "postcode" ? "This Postcode" : "This Street")} (${esc(ftt.case_ref)})</strong>
+        <div>GOV.UK published a Rent Repayment Order tribunal decision at <a href="${esc(ftt.url)}" target="_blank" rel="noopener">${esc(ftt.title || ftt.case_ref)} ↗</a> (${esc(ftt.public_timestamp || "recorded")}). Note: Historical tribunal precedent on this street/postcode — does not prove the same landlord owns this advert.</div>
+      </div>
+    ` : "";
+
+    // Build explicit rule-specific falsification conditions ("What Could Still Make This Legal?")
+    const activeKinds = p.flag_kinds || [];
+    const legalDefences = [];
+    if (activeKinds.some((k) => k.startsWith("no_licence_"))) {
+      const snapLabel = p.register_snapshot_date ? fmtDate(p.register_snapshot_date) : "the register snapshot date";
+      legalDefences.push(`A pending ("duly made") HMO licence application submitted to ${esc(p.council)} or a new licence granted after ${snapLabel} (Housing Act 2004 s.72(4)(b)).`);
+      legalDefences.push("Let on a single joint AST to a single family household (parents, children, siblings) rather than 3+ unrelated sharers (Housing Act 2004 s.254).");
+      legalDefences.push("Exempt Schedule 14 accommodation such as an accredited purpose-built student hall (PBSA) or registered social landlord (Housing Act 2004 Sch. 14).");
+    }
+    if (activeKinds.includes("mees_breach")) {
+      legalDefences.push("A newer Energy Performance Certificate rated Band E or above lodged since the evidence date, or an active PRS MEES exemption registered on GOV.UK.");
+    }
+    if (activeKinds.includes("room_count_inflation") || activeKinds.includes("shadow_hmo_indicator")) {
+      legalDefences.push("Unrecorded internal conversion/extension increasing habitable room sizes above 6.51 m² with building-control sign-off, or bona fide single-household occupation.");
+    }
+    if (!legalDefences.length) {
+      legalDefences.push("Written exemption or updated official record issued after the verification date shown below.");
+    }
+    const legalDefencesHtml = `
+      <div class="legal-defences-box">
+        <strong>What Could Still Make This Legal? (Falsification Conditions)</strong>
+        <ul>${legalDefences.map((item) => `<li>${item}</li>`).join("")}</ul>
+      </div>
+    `;
+
     // 2. Street View Verification Section (Prominent, matching original webapp)
     const svSectionHtml = buildStreetViewSectionHtml(p, dispAddr);
 
@@ -869,11 +948,31 @@
 
     // 4. Check It Yourself
     const regUrl = p.council_register_url || "https://www.gov.uk/search-local-council";
-    const epcUrl = (p.sv_refutation_fixed ? p.epc_search_url : (p.epc_url || p.epc_search_url)) || "https://www.gov.uk/find-energy-certificate";
+    const fullPc = p.full_postcode || (isFullUkPostcode(p.epc_postcode) ? p.epc_postcode : (isFullUkPostcode(p.determined_postcode) ? p.determined_postcode : ""));
+    const hasExactCert = Boolean(!p.sv_refutation_fixed && p.epc_lmk_key && p.epc_url && String(p.epc_url).includes("/energy-certificate/"));
+    const epcPostcodeUrl = fullPc
+      ? `https://find-energy-certificate.service.gov.uk/find-a-certificate/search-by-postcode?postcode=${encodeURIComponent(fullPc)}`
+      : "https://find-energy-certificate.service.gov.uk/find-a-certificate/type-of-property";
     const prsUrl = p.prs_exemptions_url || "https://www.view-energy-efficiency-exemptions.service.gov.uk/";
-    const epcSub = (!p.sv_refutation_fixed && (p.epc_address || p.epc_match_label))
-      ? (p.epc_address || p.epc_match_label)
-      : "Search energy certificates on GOV.UK";
+    const epcPrimaryHtml = hasExactCert
+      ? `
+          <a class="verify-link" href="${esc(p.epc_url)}" target="_blank" rel="noopener">
+            <strong>Exact EPC Certificate (${esc(p.epc_current_band ? "Band " + p.epc_current_band : p.epc_lmk_key)}) ↗</strong>
+            <span>${esc(p.epc_address || fullPc || "Certificate")} · Cert #${esc(p.epc_lmk_key)}</span>
+          </a>
+          ${fullPc ? `
+            <a class="verify-link" href="${esc(epcPostcodeUrl)}" target="_blank" rel="noopener">
+              <strong>All EPCs at ${esc(fullPc)} ↗</strong>
+              <span>Prefilled GOV.UK postcode lookup</span>
+            </a>
+          ` : ""}
+        `
+      : `
+          <a class="verify-link" href="${esc(epcPostcodeUrl)}" target="_blank" rel="noopener">
+            <strong>Search EPCs (${esc(fullPc || "GOV.UK")}) ↗</strong>
+            <span>${fullPc ? `Prefilled GOV.UK postcode page for ${esc(fullPc)}` : "Search energy certificates on GOV.UK"}</span>
+          </a>
+        `;
 
     // 5. Detailed scores table
     const probRows = (p.calibrated_flags || []).map((f) => `
@@ -895,7 +994,7 @@
       <div class="dossier-header">
         <div>
           <h2>${esc(dispAddr)}</h2>
-          <div class="dossier-subtitle">${esc(p.council)} · Postcode <strong>${esc(p.determined_postcode || p.postcode_outward || "N/A")}</strong> · ${p.bedrooms || "?"} beds · ${monthly ? "£" + Math.round(monthly) + "/mo" : "Rent N/A"}</div>
+          <div class="dossier-subtitle">${esc(p.council)} · Postcode <strong>${esc(fullPc || p.determined_postcode || p.postcode_outward || "N/A")}</strong> · ${p.bedrooms || "?"} beds · ${monthly ? "£" + Math.round(monthly) + "/mo" : "Rent N/A"}</div>
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0;">
           <button type="button" class="btn btn-sm ${isSaved ? "active" : ""}" onclick="window.__toggleSave('${esc(p.listing_id)}')">${isSaved ? "★ Saved" : "☆ Save"}</button>
@@ -919,6 +1018,10 @@
         ${streetSvgHtml}
         ${landlordPriorHtml}
         ${mlBoxHtml}
+        ${simHtml}
+        ${faHtml}
+        ${fttHtml}
+        ${legalDefencesHtml}
       </div>
 
       ${svSectionHtml}
@@ -943,6 +1046,15 @@
               <div class="freshness-label">Landlord Alias (Public)</div>
               <div class="freshness-val">${esc(p.agent_name)}</div>
             </div>
+            ${p.evidence_sha256 ? `
+              <div style="grid-column:1 / -1;">
+                <div class="freshness-label">Archived Evidence Receipt (SHA-256)</div>
+                <div class="freshness-val" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                  <code style="font-size:0.71rem;">${esc(p.evidence_sha256.slice(0, 16))}…${esc(p.evidence_sha256.slice(-8))}</code>
+                  <button type="button" class="btn btn-xs" onclick="window.__copyHash('${esc(p.evidence_sha256)}')">Copy Full SHA-256</button>
+                </div>
+              </div>
+            ` : ""}
           </div>
           ${caveatHtml}
         </div>
@@ -955,13 +1067,10 @@
             <strong>OpenRent Advert #${esc(numId)} ↗</strong>
             <span>See original advert, photos &amp; rent</span>
           </a>
-          <a class="verify-link" href="${esc(epcUrl)}" target="_blank" rel="noopener">
-            <strong>Official EPC (${esc(!p.sv_refutation_fixed && p.epc_current_band ? "Band " + p.epc_current_band : (p.determined_postcode || p.postcode_outward || "Search"))}) ↗</strong>
-            <span>${esc(epcSub)}</span>
-          </a>
-          <a class="verify-link" href="${esc(prsUrl)}" target="_blank" rel="noopener">
-            <strong>EPC Exemptions Register ↗</strong>
-            <span>Check if an F/G exemption was registered</span>
+          ${epcPrimaryHtml}
+          <a class="verify-link" href="${esc(prsUrl)}" target="_blank" rel="noopener" onclick="window.__openPrsExemptions(event, '${esc(prsUrl)}', '${esc(fullPc)}')">
+            <strong>EPC Exemptions Register${fullPc ? ` (${esc(fullPc)})` : ""} ↗</strong>
+            <span>${fullPc ? `Copies ${esc(fullPc)} &amp; opens GOV.UK search` : "Check if an F/G exemption was registered"}</span>
           </a>
           <a class="verify-link" href="${esc(regUrl)}" target="_blank" rel="noopener">
             <strong>${esc(p.council === "Unresolved" ? "Find Council Register" : p.council + " HMO Register")} ↗</strong>
@@ -1209,7 +1318,9 @@
     document.getElementById("method-diagrams").innerHTML = buildMethodDiagramsHtml();
 
     const gcv = shadow.grouped_cv || {};
+    const loco = shadow.leave_one_council_out || shadow.loco_cv || {};
     const base = shadow.heuristic_baseline || {};
+    const fttVal = stats.ftt_validation || {};
     const metricsEl = document.getElementById("method-model-metrics");
     if (shadow.status === "trained_and_evaluated") {
       metricsEl.innerHTML = `
@@ -1217,10 +1328,12 @@
         <div class="model-bench-grid">
           <div class="sv-metric-pill"><span>Grouped CV PR-AUC</span><strong>${gcv.pr_auc} (vs ${base.pr_auc} baseline)</strong></div>
           <div class="sv-metric-pill"><span>Grouped CV ROC-AUC</span><strong>${gcv.roc_auc} (vs ${base.roc_auc} baseline)</strong></div>
+          <div class="sv-metric-pill"><span>LOCO Council PR-AUC</span><strong>${loco.pr_auc ?? "—"}</strong></div>
           <div class="sv-metric-pill"><span>Precision@20 / @50</span><strong>${pct(gcv.precision_at_20)} / ${pct(gcv.precision_at_50)}</strong></div>
           <div class="sv-metric-pill"><span>Calibrated Brier / ECE</span><strong>${gcv.brier_score} / ${gcv.ece}</strong></div>
           <div class="sv-metric-pill"><span>Landlord Prior Boosts</span><strong>${lp.n_boosted || 0} properties (${lp.n_promoted_tier || 0} promoted)</strong></div>
           <div class="sv-metric-pill"><span>Prior LOO Brier</span><strong>${lp.loo_brier_before ?? "—"} → ${lp.loo_brier_after ?? "—"}</strong></div>
+          ${fttVal.n_ftt_decisions ? `<div class="sv-metric-pill"><span>FTT RRO Streets (${fttVal.n_ftt_decisions} cases)</span><strong>${fttVal.matched_street_listings} matches (${fttVal.top_decile_enrichment ?? "—"}× lift)</strong></div>` : ""}
         </div>
       `;
     } else {
@@ -1265,6 +1378,17 @@
     if (!p) return;
     updateUrlParams(p.listing_id, p.agent_name);
     if (navigator.clipboard) navigator.clipboard.writeText(window.location.href).catch(() => {});
+    showToast("Share link copied to clipboard");
+  };
+  window.__openPrsExemptions = (_e, _url, fullPc) => {
+    if (fullPc) {
+      if (navigator.clipboard) navigator.clipboard.writeText(fullPc).catch(() => {});
+      showToast(`Copied postcode "${fullPc}" — paste into GOV.UK PRS Exemptions search`);
+    }
+  };
+  window.__copyHash = (hash) => {
+    if (navigator.clipboard) navigator.clipboard.writeText(hash).catch(() => {});
+    showToast("Full SHA-256 evidence digest copied");
   };
   window.__filterLandlord = (name) => {
     state.search = name;

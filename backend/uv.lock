@@ -892,6 +892,7 @@ dependencies = [
     { name = "scipy" },
     { name = "torch" },
     { name = "transformers" },
+    { name = "uidgen" },
     { name = "uk-address-matcher" },
     { name = "xlrd" },
 ]
@@ -922,6 +923,7 @@ requires-dist = [
     { name = "scipy", specifier = ">=1.14" },
     { name = "torch", specifier = ">=2.0.0" },
     { name = "transformers", specifier = ">=4.40.0" },
+    { name = "uidgen", specifier = ">=1.0.2" },
     { name = "uk-address-matcher", specifier = ">=1.5.1" },
     { name = "xlrd", specifier = ">=2.0.2" },
 ]
@@ -2562,6 +2564,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/92/ff/5a28bdfd8c3ebec42564ac7d0e54ca3db65044a9314a97f9564fa7a1e926/tzdata-2026.3.tar.gz", hash = "sha256:4a1518b8993086a7982523e071643f3c0e5f213e75b21318e78bcabfff9d1415", size = 198674, upload-time = "2026-07-10T08:50:37.887Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e5/6d/b53b99a9f2766d095985947a5782f1702cabb129a34f7a802d7197af832f/tzdata-2026.3-py2.py3-none-any.whl", hash = "sha256:dc096730c87af6cab1b171c9d532be840741ff5d459015e7f6947bd7d7e54931", size = 348168, upload-time = "2026-07-10T08:50:36.46Z" },
+]
+
+[[package]]
+name = "uidgen"
+version = "1.0.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/b6/90/4cbaff7ed1c883997f8e4d5f91691b5aa57586c23983aea430d728661b03/uidgen-1.0.2.tar.gz", hash = "sha256:f8ffd65aa4ca9189b7fe1bb12bc34abd230ba398f9ee337b1a7ed63582fc6d0a", size = 14084, upload-time = "2024-05-02T01:14:02.983Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3e/26/2017cc2619465851ae3c6d9b323795ff72852b55a1b89b9a41e522780652/uidgen-1.0.2-py3-none-any.whl", hash = "sha256:fc7c311ff3ba36c8f413147120f0bff49b4eac1b186a06e9e6ed99f342bb3ae5", size = 15203, upload-time = "2024-05-02T01:13:59.461Z" },
 ]
 
 [[package]]

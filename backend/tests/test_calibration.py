@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from pathlib import Path
 
 from landlord_radar.calibration import (
@@ -214,7 +215,11 @@ def test_sanitise_public_payload_anonymises_removes_foi_and_filters_tiers():
     alias_1 = pub["properties"][0]["agent_name"]
     alias_2 = pub["properties"][1]["agent_name"]
     assert alias_1 == alias_2
-    assert alias_1 != "Jane Doe" and "Jane" not in alias_1 and len(alias_1.split()) == 2
+    assert alias_1 != "Jane Doe" and "Jane" not in alias_1
+    assert re.match(r"^[A-Za-z]+(?:-[A-Za-z]+)+-[0-9]$", alias_1), f"Expected uidgen format, got {alias_1!r}"
+    # Different landlords map to distinct uidgen aliases
+    other_alias = anonymise_landlord_name("John Smith", {}, set())
+    assert other_alias != alias_1 and re.match(r"^[A-Za-z]+(?:-[A-Za-z]+)+-[0-9]$", other_alias)
     assert anonymise_landlord_name("Unattributed Agent", {}, set()) == "Unattributed Agent"
 
     serialised = json.dumps(pub)
@@ -284,3 +289,35 @@ def test_landlord_correlation_prior_boosts_cross_street_only_and_preserves_ident
     # p_identity must remain untouched by landlord correlation
     assert b_res["calibrated_flags"][0]["p_identity"] >= 0.90
     assert "landlord_prior" not in c_res
+
+
+def test_statutory_exemption_and_sv_mismatch_cap():
+    from landlord_radar.text_rules import detect_hmo_statutory_exemption
+
+    code_fam, reason_fam = detect_hmo_statutory_exemption(
+        title="5 bed family home", description="Ideal for a family, no sharers."
+    )
+    assert code_fam == "single_family_only" and reason_fam
+
+    code_pbsa, _ = detect_hmo_statutory_exemption(
+        title="Student studio block", agent_name="Unite Students Ltd"
+    )
+    assert code_pbsa == "pbsa_or_social_landlord"
+
+    # Exemption invalidates mandatory/additional licence flags
+    exempt_prop = _base_prop(
+        hmo_exemption_code="single_family_only",
+        hmo_exemption_reason=reason_fam,
+    )
+    res_ex = recalibrate_property(exempt_prop, "2026-11-17")
+    assert res_ex["flag_kinds"] == []
+    assert res_ex["verdict_tier"] == "downgraded"
+    assert len(res_ex["refuted_flags"]) == 1
+
+    # SV mismatch on a street-wide zero-licence sweep caps identity conservatively at 0.85
+    sv_miss_prop = _base_prop(
+        sv_verification={"status": "refuted_wrong_uprn", "has_exterior_photo": True, "sv_reverse_address": "12 Oakfield"}
+    )
+    res_miss = recalibrate_property(sv_miss_prop, "2026-11-17")
+    assert res_miss["location_basis"] == "street_wide_zero_licences"
+    assert res_miss["calibrated_flags"][0]["p_identity"] == 0.85

@@ -33,6 +33,7 @@ from scipy import sparse
 
 from .normalise import normalise_address
 from .openrent import extract_listing_id, parse_price
+from .room_aggregation import aggregate_simultaneous_room_ads
 from .schema import Listing
 from .triage import compute_shadow_hmo_evasion_score
 
@@ -240,7 +241,10 @@ def extract_shadow_features(
     records: list[dict[str, float]] = []
     scrubbed_texts: list[str] = []
 
-    for row in df.to_dict("records"):
+    sim_agg = aggregate_simultaneous_room_ads(df, window_days=45, grid_decimals=4, min_rooms=3)
+    sim_counts = [int(x or 0) for x in sim_agg["simultaneous_room_count"].tolist()]
+
+    for row_idx, row in enumerate(df.to_dict("records")):
         ow = _extract_outward(row.get("url"), row.get("location"))
         fdict = parse_listing_features_json(row.get("features"))
         rent = parse_price(row.get("price"))
@@ -334,6 +338,8 @@ def extract_shadow_features(
             "title_len": float(len(scrub_title)),
             "upper_ratio": min(1.0, upper_ratio),
             "digit_ratio": min(1.0, digit_ratio),
+            "simultaneous_room_count": min(20.0, float(sim_counts[row_idx])),
+            "has_simultaneous_room_cluster": 1.0 if sim_counts[row_idx] >= 3 else 0.0,
         }
         for fname, pat in _TEXT_PATTERNS:
             feat_row[fname] = 1.0 if pat.search(full_scrub) else 0.0
@@ -386,6 +392,8 @@ _FEATURE_PLAIN_DESCRIPTIONS: dict[str, tuple[str, bool]] = {
     "agent_outward_count": ("Advertises across multiple postcode districts", True),
     "local_listing_density_250m": ("Located in high-density HMO corridor", True),
     "furnishing_furnished": ("Furnished let operational profile", True),
+    "simultaneous_room_count": ("Multiple simultaneous room ads at same building pin", True),
+    "has_simultaneous_room_cluster": ("Co-occurring single-room adverts by same operator", True),
 }
 
 
@@ -578,7 +586,31 @@ def train_evaluate_and_score_shadow_model(
                 k in ("no_licence_mandatory", "no_licence_additional", "no_licence_selective", "mees_breach", "lapsed_licence", "over_occupancy", "discriminatory_terms")
                 for k in flag_kinds
             )
-            if (tier in ("likely_illegal", "high_priority") and has_stat and p_stat >= 0.55) or (has_stat and p_stat >= 0.70):
+            has_hmo_or_mees = any(
+                k in ("no_licence_mandatory", "no_licence_additional", "mees_breach", "lapsed_licence", "over_occupancy")
+                for k in flag_kinds
+            )
+            reg_age = rec.get("register_age_days")
+            active_reg = reg_age is None or int(reg_age) <= 180
+            max_hmo_score = max(
+                (
+                    float(r.get("score") or 0.0)
+                    for r in (rec.get("reasons_parsed") or [])
+                    if r.get("kind") in ("no_licence_mandatory", "no_licence_additional", "mees_breach")
+                ),
+                default=0.0,
+            )
+            if (
+                (tier in ("likely_illegal", "high_priority") and has_stat and p_stat >= 0.55)
+                or (has_stat and p_stat >= 0.70)
+                or (
+                    active_reg
+                    and has_hmo_or_mees
+                    and council_clean != "Sheffield"
+                    and rec.get("street_alternative_status") != "weaker_match"
+                    and max_hmo_score >= 0.30
+                )
+            ):
                 y = 1
             elif p_stat == 0.0 and tier in ("downgraded", "needs_review"):
                 y = 0
