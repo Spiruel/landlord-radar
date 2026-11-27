@@ -1,0 +1,32 @@
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.venv/
+
+# Local run artefacts and raw acquisitions - not fixtures, not meant for
+# history. Parsing code reads these from the snapshot store; the files
+# themselves are re-fetched or re-derived locally (see CLAUDE.md
+# invariant 7).
+data/*.duckdb
+data/*.pdf
+data/*.xlsx
+data/epc/
+data/osopenuprn_*/
+data/oprn/
+
+# OpenRent scraper (own pyproject.toml). Its code is tracked; its scraped
+# output, backups, logs and sample pages are local run artefacts.
+openrent_hmo_scraper/*.db
+openrent_hmo_scraper/*.db.bak.*
+openrent_hmo_scraper/*.csv
+openrent_hmo_scraper/*.json
+openrent_hmo_scraper/*.log
+openrent_hmo_scraper/sample.html
+.sesskey
+data/streetview_cache/
+data/output_latest/
+.env
+data/liverpool_lar_cache/
+data/*.xls
+data/*_register.csv

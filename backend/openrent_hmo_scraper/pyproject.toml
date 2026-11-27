@@ -1,0 +1,19 @@
+[project]
+name = "openrent-hmo-scraper"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "beautifulsoup4>=4.15.0",
+    "duckdb>=1.5.5",
+    "requests>=2.34.2",
+    "tenacity>=9.1.4",
+]
+
+[project.scripts]
+openrent-hmo-scraper = "openrent_hmo_scraper:main"
+
+[build-system]
+requires = ["uv_build>=0.12.10,<0.13.0"]
+build-backend = "uv_build"
