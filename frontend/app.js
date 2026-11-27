@@ -310,9 +310,11 @@
           </div>
         </div>`,
       items: [
-        ["Strong alerts only", "Downgraded, cleared, refuted, and low-confidence listings are excluded so only High Priority and Likely Illegal properties appear."],
-        ["Illegal properties first", "Large shared homes with zero licensed houses anywhere on their street are ranked first."],
-        ["Re-open anytime", "Click Quick Tour in the top right whenever you want to revisit this guide."],
+        ["Whole-street licence check", "Every building on the advertised street is checked against the council HMO register, so no single door number has to be guessed."],
+        ["Energy certificate cross-check", "Official EPC records are compared with the advert for band F/G cold homes and bedroom counts that exceed the certified layout."],
+        ["Street View frontage matching", "Where the advert shows the outside of the house, image matching compares it with Street View of the target door and a neighbouring control house."],
+        ["Calibrated confidence scores", "Each alert carries a calibrated probability, and only High Priority and Likely Illegal listings are shown."],
+        ["Anonymous landlord aliases", "Landlord names are replaced with consistent two-word aliases, so repeat operators can be traced without being named."],
       ],
     },
     {
@@ -326,7 +328,7 @@
           <span class="chip">Search street, postcode, alias…</span>
         </div>`,
       items: [
-        ["Street View map sightlines", "Green map pins and camera sightlines mark homes where Google Street View frontage checks were run."],
+        ["Street View map sightlines", "Green map pins mark homes where Google Street View frontage checks were run. Expand the Street View section of a property to show its camera sightline on the map."],
         ["Saved shortlist", "Star any property to save it locally in your browser under Saved (★)."],
         ["Privacy-safe landlord aliases", "Landlord names on the public site use consistent anonymous two-word aliases (such as Tawny Fallow)."],
       ],
@@ -453,7 +455,7 @@
     }
   });
 
-  // Map setup — original OpenStreetMap tiles + camera sightline/uncertainty halo layer
+  // Map setup — original OpenStreetMap tiles + uncertainty halo + Street View sightline layers
   const map = L.map("map", { zoomControl: true }).setView([53.1, -1.7], 6);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
@@ -463,7 +465,31 @@
   const haloLayer = L.layerGroup().addTo(map);
   const markerLayer = L.layerGroup().addTo(map);
   const arcLayer = L.layerGroup().addTo(map);
+  const svRayLayer = L.layerGroup().addTo(map);
   let markerById = {};
+
+  // Street View camera sightline: only for the selected property, and only
+  // while its Street View section in the dossier is expanded.
+  function syncSvRay() {
+    svRayLayer.clearLayers();
+    if (!state.selectedId || !markerById[state.selectedId]) return;
+    const details = document.querySelector("#dossier-panel .sv-section-card");
+    if (!details || !details.open) return;
+    const p = ((state.data && state.data.properties) || []).find((x) => x.listing_id === state.selectedId);
+    const sv = p && p.sv_verification;
+    if (!sv) return;
+    const svLat = sv.openrent_sv_lat != null ? sv.openrent_sv_lat : sv.sv_lat;
+    const svLng = sv.openrent_sv_lng != null ? sv.openrent_sv_lng : sv.sv_lng;
+    const svHeading = sv.openrent_sv_heading != null ? sv.openrent_sv_heading : sv.sv_heading;
+    if (svLat == null || svLng == null || svHeading == null) return;
+    const hdgRad = (svHeading * Math.PI) / 180.0;
+    const rayLenDeg = 0.00024;
+    const endLat = svLat + Math.cos(hdgRad) * rayLenDeg;
+    const endLng = svLng + (Math.sin(hdgRad) * rayLenDeg) / Math.cos((svLat * Math.PI) / 180.0);
+    L.polyline([[svLat, svLng], [endLat, endLng]], { color: "#047857", weight: 3.2, opacity: 0.9 })
+      .bindTooltip(`Street View Camera Angle (${Math.round(svHeading)}° → ${sv.sv_reverse_address || "Target"})`, { sticky: true })
+      .addTo(svRayLayer);
+  }
 
   function getFilteredProperties() {
     const props = (state.data && state.data.properties) || [];
@@ -550,6 +576,7 @@
 
     if (!list.length) {
       listEl.innerHTML = `<div class="loading-state">No alerts match your current filters. Try clicking Reset or choosing another council.</div>`;
+      syncSvRay();
       return;
     }
 
@@ -563,7 +590,7 @@
       const isSelected = state.selectedId === p.listing_id;
       const fillColor = svOk ? "#047857" : (TIER_COLORS[tier] || "#b45309");
 
-      // Draw uncertainty halo on selected property and Street View camera sightlines on map
+      // Draw uncertainty halo on selected property
       if (isSelected && p.lat && p.lng) {
         const rad = Number(p.uncertainty_radius_m) || (svOk ? 9 : 24);
         L.circle([p.lat, p.lng], {
@@ -574,29 +601,6 @@
           weight: 1.6,
           dashArray: "4 4",
         }).addTo(haloLayer);
-      }
-
-      if (sv) {
-        const svLat = sv.openrent_sv_lat != null ? sv.openrent_sv_lat : sv.sv_lat;
-        const svLng = sv.openrent_sv_lng != null ? sv.openrent_sv_lng : sv.sv_lng;
-        const svHeading = sv.openrent_sv_heading != null ? sv.openrent_sv_heading : sv.sv_heading;
-        if (svLat != null && svLng != null && svHeading != null && (hasSvComparePhotos(p) || (sv.has_exterior_photo && sv.status !== "refuted_wrong_uprn") || isSelected)) {
-          const hdgRad = (svHeading * Math.PI) / 180.0;
-          const rayLenDeg = 0.00024;
-          const endLat = svLat + Math.cos(hdgRad) * rayLenDeg;
-          const endLng = svLng + (Math.sin(hdgRad) * rayLenDeg) / Math.cos((svLat * Math.PI) / 180.0);
-          const rayLine = L.polyline([[svLat, svLng], [endLat, endLng]], {
-            color: "#047857",
-            weight: isSelected ? 3.2 : 2.4,
-            opacity: 0.9,
-          });
-          rayLine.bindTooltip(`Street View Camera Angle (${Math.round(svHeading)}° → ${sv.sv_reverse_address || "Target"})`, { sticky: true });
-          rayLine.on("click", (e) => {
-            L.DomEvent.stopPropagation(e);
-            selectProperty(p.listing_id, false, true);
-          });
-          rayLine.addTo(haloLayer);
-        }
       }
 
       const marker = L.circleMarker([p.lat, p.lng], {
@@ -684,6 +688,7 @@
 
     listEl.appendChild(frag);
     drawSelectedPortfolioArcs();
+    syncSvRay();
   }
 
   function drawSelectedPortfolioArcs() {
@@ -1117,6 +1122,9 @@
         </div>
       </details>
     `;
+    const svDetails = panel.querySelector(".sv-section-card");
+    if (svDetails) svDetails.addEventListener("toggle", syncSvRay);
+    syncSvRay();
   }
 
   function selectProperty(listingId, flyTo, switchMobile) {
