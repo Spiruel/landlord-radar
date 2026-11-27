@@ -1233,7 +1233,22 @@ def sanitise_public_payload(
         )
         stats["landlord_benchmarks"]["repeat_landlords"] = len(rebuilt_landlords)
 
-    return data
+    return _nonfinite_to_none(data)
+
+
+def _nonfinite_to_none(obj: Any) -> Any:
+    """Replace NaN/inf floats with None so the public payload is strict JSON.
+
+    Browsers' ``JSON.parse`` rejects bare ``NaN``; a missing value is exported
+    as ``null`` (never imputed).
+    """
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return None
+    if isinstance(obj, dict):
+        return {k: _nonfinite_to_none(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_nonfinite_to_none(v) for v in obj]
+    return obj
 
 
 def main() -> int:
@@ -1254,7 +1269,10 @@ def main() -> int:
     if args.public_frontend:
         calibrated = sanitise_public_payload(calibrated)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(calibrated, separators=(",", ":")), encoding="utf-8")
+    args.output.write_text(
+        json.dumps(calibrated, separators=(",", ":"), allow_nan=not args.public_frontend),
+        encoding="utf-8",
+    )
 
     s = calibrated["stats"]
     print(f"Calibrated {s['flagged_properties']} properties -> {args.output}")

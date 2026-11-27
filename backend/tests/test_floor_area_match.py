@@ -29,3 +29,21 @@ def test_match_floor_area_to_epcs_and_overcrowding_risk() -> None:
 
     res_stat = match_floor_area_to_epcs(advert_sqm=35.0, bedrooms=6, epc_candidates=candidates)
     assert res_stat["overcrowding_risk"] == "statutory_below_6_51sqm"
+
+
+def test_match_floor_area_skips_nan_epc_floor_area() -> None:
+    candidates = [
+        {"lmk_key": "epc-nan", "address_raw": "1 Elm Rd", "total_floor_area": float("nan")},
+        {"lmk_key": "epc-ok", "address_raw": "3 Elm Rd", "total_floor_area": 80.0},
+    ]
+    res = match_floor_area_to_epcs(advert_sqm=None, bedrooms=4, epc_candidates=candidates)
+    assert res["matched_epc_sqm"] == 80.0
+    assert res["matched_lmk_keys"] == ["epc-ok"]
+    assert res["area_per_bedroom_sqm"] == 20.0
+
+    only_nan = match_floor_area_to_epcs(
+        advert_sqm=float("nan"), bedrooms=4, epc_candidates=candidates[:1]
+    )
+    assert only_nan["matched_epc_sqm"] is None
+    assert only_nan["area_per_bedroom_sqm"] is None
+    assert only_nan["matched_lmk_keys"] == []

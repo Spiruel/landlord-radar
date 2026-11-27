@@ -142,7 +142,7 @@ def main() -> int:
         print("All high-priority and likely-illegal properties already have Street View verifications.")
         cal_final = recalibrate_payload(raw_data)
         pub_final = sanitise_public_payload(cal_final)
-        args.output_public.write_text(json.dumps(pub_final, separators=(",", ":")), encoding="utf-8")
+        args.output_public.write_text(json.dumps(pub_final, separators=(",", ":"), allow_nan=False), encoding="utf-8")
         return 0
 
     est_per_item = 5.5
@@ -240,7 +240,7 @@ def main() -> int:
     corpus_counts = None
     cal_final = recalibrate_payload(raw_data, corpus_counts_by_agent=corpus_counts)
     pub_final = sanitise_public_payload(cal_final)
-    args.output_public.write_text(json.dumps(pub_final, separators=(",", ":")), encoding="utf-8")
+    args.output_public.write_text(json.dumps(pub_final, separators=(",", ":"), allow_nan=False), encoding="utf-8")
 
     total_elapsed = time.perf_counter() - t_start
     print(f"\nCompleted {len(durations)} listing(s) in {_fmt_secs(total_elapsed)} (avg {total_elapsed / max(1, len(durations)):.2f}s/item).")

@@ -314,7 +314,7 @@
         ["Energy certificate cross-check", "Official EPC records are compared with the advert for band F/G cold homes and bedroom counts that exceed the certified layout."],
         ["Street View frontage matching", "Where the advert shows the outside of the house, image matching compares it with Street View of the target door and a neighbouring control house."],
         ["Calibrated confidence scores", "Each alert carries a calibrated probability, and only High Priority and Likely Illegal listings are shown."],
-        ["Anonymous landlord aliases", "Landlord names are replaced with consistent two-word aliases, so repeat operators can be traced without being named."],
+        ["Anonymous landlord aliases", "Landlord names are replaced with consistent anonymous aliases (such as altruistic-hat-7), so repeat operators can be traced without being named."],
       ],
     },
     {
@@ -330,7 +330,7 @@
       items: [
         ["Street View map sightlines", "Green map pins mark homes where Google Street View frontage checks were run. Expand the Street View section of a property to show its camera sightline on the map."],
         ["Saved shortlist", "Star any property to save it locally in your browser under Saved (★)."],
-        ["Privacy-safe landlord aliases", "Landlord names on the public site use consistent anonymous two-word aliases (such as Tawny Fallow)."],
+        ["Privacy-safe landlord aliases", "Landlord names on the public site use consistent anonymous aliases (such as altruistic-hat-7)."],
       ],
     },
     {

@@ -237,6 +237,16 @@ def test_sanitise_public_payload_anonymises_removes_foi_and_filters_tiers():
     assert cov["unindexed_councils_in_audit"] == ["Leeds"]
 
 
+def test_sanitise_public_payload_emits_strict_json_for_missing_floats():
+    prop = _base_prop(listing_id="openrent-1", agent_name="Jane Doe")
+    prop["floor_area_check"] = {"advert_sqm": None, "matched_epc_sqm": float("nan"), "area_per_bedroom_sqm": float("inf")}
+    raw = {"generated_at": "2026-11-17T00:00:00", "properties": [prop], "landlords": [], "registers": []}
+    pub = sanitise_public_payload(recalibrate_payload(raw))
+    fa = pub["properties"][0]["floor_area_check"]
+    assert fa["matched_epc_sqm"] is None and fa["area_per_bedroom_sqm"] is None
+    json.dumps(pub, allow_nan=False)  # raises if any NaN/inf survived
+
+
 def test_landlord_correlation_prior_boosts_cross_street_only_and_preserves_identity():
     p_street_a = _base_prop(
         listing_id="openrent-a1",

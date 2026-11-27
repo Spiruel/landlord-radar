@@ -8,6 +8,7 @@ standard (Licensing of HMOs (Mandatory Conditions) Regulations 2018).
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -49,6 +50,8 @@ def match_floor_area_to_epcs(
     rel_tol: float = 0.08,
 ) -> dict[str, Any]:
     """Compare advert/EPC floor area against candidate EPC records and bedroom count."""
+    if advert_sqm is not None and not math.isfinite(advert_sqm):
+        advert_sqm = None
     valid_cands: list[tuple[float, dict[str, Any]]] = []
     for cand in epc_candidates:
         raw_tfa = cand.get("total_floor_area")
@@ -56,7 +59,8 @@ def match_floor_area_to_epcs(
             tfa = float(raw_tfa) if raw_tfa is not None else None
         except (TypeError, ValueError):
             tfa = None
-        if tfa is None or tfa <= 0:
+        # NaN/inf floor areas (missing EPC values) are not usable areas; drop them.
+        if tfa is None or not math.isfinite(tfa) or tfa <= 0:
             continue
         if advert_sqm is not None and advert_sqm > 0:
             rel_err = abs(tfa - advert_sqm) / advert_sqm
