@@ -135,3 +135,16 @@ def test_grouped_cv_shadow_model_trains_and_discovers_unindexed() -> None:
     assert rep["leave_one_council_out"]["pr_auc"] is not None
     assert "openrent-9999999" in artifacts.prob_by_listing_id
     assert artifacts.prob_by_listing_id["openrent-9999999"] > 0.50
+
+
+def test_scrub_location_terms_removes_the_adverts_own_place_names() -> None:
+    from landlord_radar.shadow_model import scrub_location_terms
+
+    out = scrub_location_terms(
+        "Room in a Shared House, Prescot Street, L7 0AB near Liverpool uni, weekly cleaner",
+        "Prescot Street, L7",
+        "https://www.openrent.co.uk/property-to-rent/liverpool/room-l7/123",
+    ).lower()
+    for place in ("prescot", "street", "l7", "0ab", "liverpool"):
+        assert place not in out
+    assert "weekly cleaner" in out

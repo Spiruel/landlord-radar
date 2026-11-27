@@ -95,6 +95,37 @@ def scrub_hmo_definition_terms(text: str | None) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+_POSTCODE_TOKEN_RE = re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]?(?:\s*\d[A-Z]{2})?\b", re.IGNORECASE)
+_URL_PLACE_RE = re.compile(r"/property-to-rent/([a-z0-9-]+)/", re.IGNORECASE)
+
+
+def scrub_location_terms(text: str, location: str | None, url: str | None) -> str:
+    """Strip the advert's own place names and postcodes from its text.
+
+    Town, street and postcode words describe where a listing is, not how it is let, and
+    the register-derived labels are concentrated in a few councils. Left in, the model
+    learns "Liverpool" or "L7" as a reason to suspect a house, which is not something
+    we can show anyone as evidence about that property.
+    """
+    if not text:
+        return ""
+    words: set[str] = set()
+    for src in (location or "",):
+        words.update(w.lower() for w in re.findall(r"[A-Za-z]{2,}", src))
+    m = _URL_PLACE_RE.search(url or "")
+    if m:
+        words.update(w.lower() for w in m.group(1).split("-") if len(w) >= 2)
+    out = _POSTCODE_TOKEN_RE.sub(" ", text)
+    if words:
+        out = re.sub(
+            r"\b(?:" + "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True)) + r")\b",
+            " ",
+            out,
+            flags=re.IGNORECASE,
+        )
+    return re.sub(r"\s+", " ", out).strip()
+
+
 def _extract_outward(url: str | None, location: str | None) -> str:
     for src in (location or "", (url or "").replace("-", " ")):
         m = _OUTWARD_RE.findall(src.upper())
@@ -295,8 +326,10 @@ def extract_shadow_features(
 
         raw_title = str(row.get("title") or "")
         raw_desc = str(row.get("description") or "")
-        scrub_title = scrub_hmo_definition_terms(raw_title)
-        scrub_desc = scrub_hmo_definition_terms(raw_desc)
+        loc_raw = _clean_str(row.get("location"))
+        url_raw = _clean_str(row.get("url"))
+        scrub_title = scrub_location_terms(scrub_hmo_definition_terms(raw_title), loc_raw, url_raw)
+        scrub_desc = scrub_location_terms(scrub_hmo_definition_terms(raw_desc), loc_raw, url_raw)
         full_scrub = f"{scrub_title} {scrub_desc}".strip()
         scrubbed_texts.append(full_scrub)
 
@@ -528,7 +561,9 @@ def _explain_lr_contributions(
         if c > 0.05 and j in vocab_rev:
             text_terms.append((c, f"Operational text clue: '{vocab_rev[j]}'"))
     text_terms.sort(reverse=True)
-    explanations.extend(text_terms[:2])
+    # Single advert words ("beautiful", "high") still feed the model, but they are not an
+    # explanation a reader can check, so only structured reasons are published.
+    del text_terms
     explanations.sort(key=lambda x: -x[0])
     return [lbl for _, lbl in explanations[:top_k]]
 
@@ -702,6 +737,11 @@ def train_evaluate_and_score_shadow_model(
     platt = LogisticRegression(C=1.0, max_iter=500)
     platt.fit(oof_logits, y_arr)
     oof_cal = platt.predict_proba(oof_logits)[:, 1]
+    # Labelled listings are scored out-of-fold: the final model has seen their labels,
+    # so its in-sample score would just echo the verdict it was trained on.
+    oof_by_lid = {
+        str(df_lab.iloc[i]["listing_id"]): round(float(oof_cal[i]), 4) for i in range(len(oof_cal))
+    }
 
     # 2. Leave-One-Council-Out CV across councils having both positives & negatives
     logo = LeaveOneGroupOut()
@@ -792,7 +832,7 @@ def train_evaluate_and_score_shadow_model(
 
     for idx, row in enumerate(df.to_dict("records")):
         lid = str(row["listing_id"])
-        p_val = round(float(cal_probs_all[idx]), 4)
+        p_val = oof_by_lid.get(lid, round(float(cal_probs_all[idx]), 4))
         prob_by_lid[lid] = p_val
         signals = _explain_lr_contributions(
             final_lr,
@@ -836,6 +876,9 @@ def train_evaluate_and_score_shadow_model(
     scored_discoveries.sort(key=lambda x: -x["shadow_model_prob"])
     scored_discoveries = scored_discoveries[:max_discoveries]
 
+    at_thr = oof_cal >= operating_thresh
+    precision_at_thr = round(float(np.mean(y_arr[at_thr])), 4) if np.any(at_thr) else None
+
     eval_report = {
         "status": "trained_and_evaluated",
         "model_family": "Platt-calibrated HistGradientBoosting + Leak-Scrubbed Logistic Regression + TF-IDF",
@@ -871,6 +914,8 @@ def train_evaluate_and_score_shadow_model(
             "councils": per_council_loco,
         },
         "operating_threshold": round(operating_thresh, 3),
+        "precision_at_operating_threshold": precision_at_thr,
+        "n_labelled_above_threshold": int(np.sum(at_thr)),
         "n_discoveries_surfaced": len(scored_discoveries),
         "top_global_features": top_global_features,
     }
@@ -885,3 +930,34 @@ def train_evaluate_and_score_shadow_model(
         prob_by_listing_id=prob_by_lid,
         signals_by_listing_id=signals_by_lid,
     )
+
+
+def apply_shadow_model_to_payload(
+    payload: dict[str, Any],
+    scraper_df: pd.DataFrame,
+    *,
+    eval_out_path: Path | None = None,
+) -> dict[str, Any]:
+    """Train on this payload's verdicts and attach each property's Shadow HMO model score.
+
+    Labels come from councils with a current register. Every property gets
+    `shadow_model_prob` (out-of-fold for labelled ones), `shadow_model_signals` and the
+    operating threshold, and the evaluation goes to `stats.shadow_model_eval`.
+    Calibration decides what the score is allowed to do.
+    """
+    props = payload.get("properties") or []
+    active = {str(r["council"]) for r in payload.get("registers") or [] if r.get("council") and not r.get("is_stale")}
+    art = train_evaluate_and_score_shadow_model(
+        scraper_df, props, active_councils=active, eval_out_path=eval_out_path
+    )
+    payload.setdefault("stats", {})["shadow_model_eval"] = art.eval_report
+    if art.eval_report.get("status") != "trained_and_evaluated":
+        return payload
+    thr = float(art.eval_report["operating_threshold"])
+    for p in props:
+        lid = str(p.get("listing_id"))
+        if lid in art.prob_by_listing_id:
+            p["shadow_model_prob"] = art.prob_by_listing_id[lid]
+            p["shadow_model_signals"] = art.signals_by_listing_id.get(lid) or []
+            p["shadow_model_threshold"] = thr
+    return payload

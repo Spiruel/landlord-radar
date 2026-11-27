@@ -386,9 +386,11 @@ def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     return 2.0 * r * math.asin(math.sqrt(max(0.0, min(1.0, a))))
 
 
-def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
+def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool = True) -> dict[str, Any]:
     """Extract and structure the complete map, landlord-cluster, FOI,
     and Street View dataset from DuckDB for the FastHTML frontend.
+
+    `calibrate=False` returns the payload before `recalibrate_payload`.
     """
     runs_df = list_pipeline_runs(conn)
     if runs_df.empty:
@@ -1227,7 +1229,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         if r.get("has_exterior_photo") and r.get("status") in ("confirmed_match", "refuted_wrong_uprn", "ambiguous_terrace")
     )
 
-    return recalibrate_payload({
+    raw_payload = {
         "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "run_id": base_run,
         "stats": {
@@ -1256,7 +1258,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
         "registers": registers_list,
         "foi_requests": foi_list,
         "glossary": GLOSSARY_ITEMS,
-    })
+    }
+    return recalibrate_payload(raw_payload) if calibrate else raw_payload
 
 
 # ---------------------------------------------------------------------------
@@ -5387,9 +5390,13 @@ def export_static_site(
     out_dir: str | Path,
     *,
     streetview_cache_dir: str | Path | None = None,
+    scraper_db: str | Path | None = None,
 ) -> Path:
     """Export the FastHTML application and embedded DuckDB payload to a
     self-contained static directory suitable for GitHub Pages (`spiruel.github.io`).
+
+    With `scraper_db` (the OpenRent scraper's DuckDB file), the Shadow HMO model is
+    trained on this export's verdicts and each property gets its model score.
     """
     import shutil
 
@@ -5397,9 +5404,36 @@ def export_static_site(
     out.mkdir(parents=True, exist_ok=True)
     conn = connect(Path(store_path))
     try:
-        payload = build_frontend_payload(conn)
+        raw_payload = build_frontend_payload(conn, calibrate=False)
     finally:
         conn.close()
+    payload = recalibrate_payload(raw_payload)
+
+    if scraper_db is not None and Path(scraper_db).exists():
+        import duckdb
+
+        from .shadow_model import apply_shadow_model_to_payload
+
+        sconn = duckdb.connect(str(scraper_db), read_only=True)
+        try:
+            scraper_df = sconn.execute("SELECT * EXCLUDE (is_hmo) FROM properties").fetchdf()
+        finally:
+            sconn.close()
+        # Train on the calibrated verdicts, then copy the scores onto the raw records so the
+        # published payload is calibrated exactly once.
+        scored = apply_shadow_model_to_payload(
+            payload,
+            scraper_df,
+            eval_out_path=Path(store_path).parent / "shadow_model_eval.json",
+        )
+        score_keys = ("shadow_model_prob", "shadow_model_signals", "shadow_model_threshold")
+        scores_by_id = {
+            p["listing_id"]: {k: p[k] for k in score_keys if k in p} for p in scored["properties"]
+        }
+        for p in raw_payload["properties"]:
+            p.update(scores_by_id.get(p["listing_id"], {}))
+        raw_payload["stats"]["shadow_model_eval"] = scored["stats"]["shadow_model_eval"]
+        payload = recalibrate_payload(raw_payload)
 
     # Copy any cached Street View comparison images into out_dir/sv_assets/<listing_id>/
     if streetview_cache_dir is not None and Path(streetview_cache_dir).exists():

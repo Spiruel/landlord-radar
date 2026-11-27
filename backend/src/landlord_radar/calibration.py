@@ -382,7 +382,8 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
         p_breach = _recover_flag_p_breach(
             kind, qualifier, raw_score, top_p_id, top_p_br, max_p_joint, evasion_score
         )
-        if kind == "shadow_hmo_indicator" and entry.get("ml_discovery") and p.get("shadow_model_prob"):
+        if kind == "shadow_hmo_indicator" and p.get("shadow_model_prob") is not None:
+            # The trained model's calibrated score replaces the hand-set score bands.
             p_breach = round(_clamp(float(p["shadow_model_prob"]), 0.05, 0.95), 4)
 
         refuted_reason: str | None = None
@@ -529,6 +530,10 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
         if sv_refuted_any:
             p["sv_refutation_fixed"] = True
 
+    # The Shadow HMO signature is judged after the conventional verdict, never alongside it.
+    shadow_flag = next((f for f in active_flags if f["kind"] == "shadow_hmo_indicator"), None)
+    if shadow_flag is not None:
+        active_flags.remove(shadow_flag)
     active_flags.sort(key=lambda f: (-f["p_joint"], 0 if f["category"] == "statutory" else 1))
 
     # Grouped Noisy-OR across independent statutory legal families
@@ -547,24 +552,67 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
     else:
         p_statutory = 0.0
 
-    p_indicative = round(
-        max((f["p_joint"] for f in active_flags if f["category"] == "indicative"), default=0.0),
-        4,
-    )
+    def _p_indicative() -> float:
+        return round(
+            max((f["p_joint"] for f in active_flags if f["category"] == "indicative"), default=0.0),
+            4,
+        )
+
+    p_indicative = _p_indicative()
     p_calibrated = round(max(p_statutory, p_indicative), 4)
-
     top_active = active_flags[0] if active_flags else None
-    p_id_top_active = top_active["p_identity"] if top_active else 0.0
-    p_br_top_active = top_active["p_breach"] if top_active else 0.0
-
     verdict_tier = _verdict_tier_for_property(
         p_statutory=p_statutory,
         p_indicative=p_indicative,
         p_calibrated=p_calibrated,
         active_flags=active_flags,
         street_alt=street_alt,
-        p_id_top_active=p_id_top_active,
+        p_id_top_active=top_active["p_identity"] if top_active else 0.0,
     )
+
+    shadow_role, lead_reasons = _shadow_role(
+        p,
+        conventional_tier=verdict_tier,
+        shadow_flag=shadow_flag,
+        sv_status=sv_status,
+        street_alt=street_alt,
+        register_status=register_status,
+        active_flags=active_flags,
+        invalidated_flags=invalidated_flags,
+    )
+    if shadow_role == "lead":
+        model_p = float(p["shadow_model_prob"])
+        active_flags.insert(0, {
+            "kind": "shadow_hmo_indicator",
+            "label": "Shadow HMO Model Lead",
+            "category": "indicative",
+            "family": "indicative_evasion",
+            "scope": "advert",
+            "statute": RULE_CATALOG["shadow_hmo_indicator"]["statute"],
+            "qualifier": "model lead",
+            "p_identity": 1.0,
+            "p_breach": round(model_p, 4),
+            "freshness_factor": 1.0,
+            "p_joint": round(_clamp(model_p, 0.0, 0.98), 4),
+            "raw_score": round(model_p, 4),
+            "status": "active",
+            "refuted_reason": None,
+            "ml_discovery": True,
+            "shadow_lead": True,
+        })
+        verdict_tier = "high_priority"
+    elif shadow_role == "indicative" and shadow_flag is not None:
+        active_flags.append(shadow_flag)
+        if verdict_tier == "downgraded" and shadow_flag["p_joint"] >= 0.20:
+            verdict_tier = "needs_review"
+    p["shadow_hmo_role"] = shadow_role
+    p["shadow_lead_reasons"] = lead_reasons
+
+    p_indicative = _p_indicative()
+    p_calibrated = round(max(p_statutory, p_indicative), 4)
+    top_active = active_flags[0] if active_flags else None
+    p_id_top_active = top_active["p_identity"] if top_active else 0.0
+    p_br_top_active = top_active["p_breach"] if top_active else 0.0
 
     p["raw_max_p_joint"] = max_p_joint
     p["raw_severity"] = prop.get("severity")
@@ -605,6 +653,63 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
     return p
 
 
+SHADOW_LEAD_REASONS: dict[str, str] = {
+    "address": "We couldn't pin down which house this is, so the licence check couldn't be completed.",
+    "register": "Our copy of the licence register is missing or older than the advert, so it can't settle this.",
+    "features": "The advert doesn't spell out how many people share, which the licence rules depend on.",
+}
+
+
+def _shadow_role(
+    p: dict[str, Any],
+    *,
+    conventional_tier: str,
+    shadow_flag: dict[str, Any] | None,
+    sv_status: str | None,
+    street_alt: str,
+    register_status: str,
+    active_flags: list[dict[str, Any]],
+    invalidated_flags: list[dict[str, Any]],
+) -> tuple[str | None, list[str]]:
+    """Decide what the Shadow HMO signature may do for this property.
+
+    - "not_counted": the other evidence already makes the property publishable, so the
+      signature adds nothing and must not stack on top of it.
+    - "lead": the usual checks were inconclusive for a stated reason and the trained model
+      scores the advert at or above its operating threshold. The model alone sets the
+      probability; nothing is multiplied together.
+    - "indicative": the signature stays as an unpublished warning sign.
+    """
+    model_p = p.get("shadow_model_prob")
+    thr = p.get("shadow_model_threshold")
+    model_high = model_p is not None and thr is not None and float(model_p) >= float(thr)
+    if shadow_flag is None and not model_high:
+        return None, []
+    if conventional_tier in ("likely_illegal", "high_priority"):
+        return "not_counted", []
+    if p.get("hmo_exemption_code"):
+        return ("indicative" if shadow_flag is not None else None), []
+
+    reasons: list[str] = []
+    if sv_status != "confirmed_match" and street_alt != "stronger_match":
+        reasons.append("address")
+    if (
+        register_status in ("missing", "stale")
+        or any(f["status"] == "paused" for f in active_flags)
+        or any("provisional" in str(f.get("qualifier") or "").lower() for f in active_flags if f["scope"] == "licence")
+    ):
+        reasons.append("register")
+    licence_kinds = {"no_licence_mandatory", "no_licence_additional", "no_licence_selective", "lapsed_licence"}
+    seen_kinds = {f["kind"] for f in active_flags} | {f.get("kind") for f in invalidated_flags}
+    beds = p.get("bedrooms")
+    if not (seen_kinds & licence_kinds) and (beds is None or int(beds) < 5):
+        reasons.append("features")
+
+    if model_high and reasons:
+        return "lead", reasons
+    return ("indicative" if shadow_flag is not None else None), reasons
+
+
 def _verdict_tier_for_property(
     *,
     p_statutory: float,
@@ -615,6 +720,10 @@ def _verdict_tier_for_property(
     p_id_top_active: float,
 ) -> str:
     non_paused_active = [f for f in active_flags if f["status"] == "active" and f["p_joint"] > 0]
+    # The Shadow HMO signature never counts as corroboration for another flag.
+    conventional = [f for f in non_paused_active if f["kind"] != "shadow_hmo_indicator"]
+    p_ind_conv = max((f["p_joint"] for f in conventional if f["category"] == "indicative"), default=0.0)
+    p_id_conv = conventional[0]["p_identity"] if conventional else 0.0
     active_licence_strong = any(
         f["category"] == "statutory"
         and f["scope"] == "licence"
@@ -636,8 +745,8 @@ def _verdict_tier_for_property(
         return "likely_illegal"
     if (
         p_statutory >= 0.50
-        or (p_indicative >= 0.60 and p_id_top_active >= 0.85 and len(non_paused_active) >= 2)
-        or any(f.get("kind") == "shadow_hmo_indicator" and f.get("ml_discovery") and f["p_joint"] >= 0.60 for f in active_flags)
+        or (p_ind_conv >= 0.60 and p_id_conv >= 0.85 and len(conventional) >= 2)
+        or any(f.get("shadow_lead") for f in active_flags)
     ):
         return "high_priority"
     if p_calibrated >= 0.20 and len(non_paused_active) >= 1:
@@ -737,6 +846,9 @@ def apply_landlord_correlation_prior(
             if abs(lr - 1.0) > 1e-3 and sv_status != "refuted_wrong_uprn":
                 for f in active_flags:
                     if f.get("status") == "paused" or float(f.get("freshness_factor") or 0.0) <= 0.0:
+                        continue
+                    if f.get("kind") == "shadow_hmo_indicator":
+                        # The model already sees the landlord's portfolio; don't count it twice.
                         continue
                     p_br0 = _clamp(float(f.get("p_breach") or 0.5), 0.02, 0.98)
                     o_post = (p_br0 / (1.0 - p_br0)) * lr
@@ -1094,7 +1206,10 @@ def sanitise_public_payload(
         sv = p.get("sv_verification") or {}
         if not active_flags:
             continue
-        if sv.get("status") == "refuted_wrong_uprn" and float(p.get("p_statutory") or 0.0) < 0.50:
+        is_shadow_lead = any(f.get("shadow_lead") for f in active_flags)
+        # A refuted house can't carry a house-specific finding, but a Shadow HMO model lead is
+        # about the advert, and the address is shown only at street level.
+        if sv.get("status") == "refuted_wrong_uprn" and float(p.get("p_statutory") or 0.0) < 0.50 and not is_shadow_lead:
             continue
         if p.get("verdict_tier") not in keep_tiers:
             continue

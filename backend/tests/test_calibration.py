@@ -350,3 +350,100 @@ def test_needs_streetview_check_only_for_unsettled_unchecked_address_findings():
     assert not needs_streetview_check({**base, "street_alternative_status": "stronger_match"})
     assert not needs_streetview_check({**base, "calibrated_flags": [{"kind": "discriminatory_terms", "status": "active"}]})
     assert not needs_streetview_check({**base, "calibrated_flags": [{"kind": "no_licence_mandatory", "status": "paused"}]})
+
+
+def _shadow_reason(score: int = 85) -> dict:
+    return {"kind": "shadow_hmo_indicator", "qualifier": f"{score}/100 High Risk", "score": round(0.40 + score / 200.0, 2)}
+
+
+def test_shadow_signature_is_not_counted_when_other_evidence_decides():
+    prop = _base_prop(
+        flag_kinds=["no_licence_mandatory", "shadow_hmo_indicator"],
+        reasons_parsed=[
+            {"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.92},
+            _shadow_reason(),
+        ],
+        evasion_score=85,
+        shadow_model_prob=0.9,
+        shadow_model_threshold=0.7,
+    )
+    res = recalibrate_property(prop, "2026-11-17")
+    assert res["verdict_tier"] == "likely_illegal"
+    assert res["shadow_hmo_role"] == "not_counted"
+    assert "shadow_hmo_indicator" not in res["flag_kinds"]
+
+
+def test_shadow_signature_never_corroborates_a_second_flag():
+    # A strong room-count warning plus the shadow signature used to make two flags,
+    # which published the property. The signature must not be the second flag.
+    prop = _base_prop(
+        flag_kinds=["room_count_inflation", "shadow_hmo_indicator"],
+        reasons_parsed=[
+            {"kind": "room_count_inflation", "qualifier": "geo", "score": 0.70},
+            _shadow_reason(),
+        ],
+        max_p_joint=0.70,
+        top_p_breach=0.70,
+        street_alternative_status="neutral",
+        street_alternative_note=None,
+        evasion_score=85,
+    )
+    res = recalibrate_property(prop, "2026-11-17")
+    assert res["verdict_tier"] == "needs_review"
+    assert res["shadow_hmo_role"] == "indicative"
+
+
+def test_shadow_model_lead_only_where_usual_checks_got_stuck():
+    stuck = _base_prop(
+        flag_kinds=["shadow_hmo_indicator"],
+        reasons_parsed=[_shadow_reason()],
+        max_p_joint=0.82,
+        street_alternative_status="weaker_match",
+        street_alternative_note=None,
+        sv_verification={"status": "refuted_wrong_uprn", "has_exterior_photo": True},
+        evasion_score=85,
+        shadow_model_prob=0.80,
+        shadow_model_threshold=0.70,
+    )
+    res = recalibrate_property(stuck, "2026-11-17")
+    assert res["shadow_hmo_role"] == "lead"
+    assert res["shadow_lead_reasons"] == ["address"]
+    assert res["verdict_tier"] == "high_priority"
+    assert res["p_calibrated"] == 0.80  # the model's own score, nothing multiplied in
+
+    below = recalibrate_property({**stuck, "shadow_model_prob": 0.55}, "2026-11-17")
+    assert below["shadow_hmo_role"] == "indicative"
+    assert below["verdict_tier"] == "needs_review"
+
+    # House confirmed by Street View, current register, advert shows 6 bedrooms and no
+    # licence finding: the usual checks concluded, so the model can't put it on the list.
+    settled = recalibrate_property(
+        {
+            **stuck,
+            "street_alternative_status": "exempt_sv_confirmed",
+            "sv_verification": {"status": "confirmed_match", "has_exterior_photo": True},
+        },
+        "2026-11-17",
+    )
+    assert settled["shadow_hmo_role"] == "indicative"
+    assert settled["shadow_lead_reasons"] == []
+    assert settled["verdict_tier"] == "needs_review"
+
+
+def test_sanitise_keeps_a_street_level_model_lead_after_street_view_refutation():
+    lead = recalibrate_property(
+        _base_prop(
+            flag_kinds=["shadow_hmo_indicator"],
+            reasons_parsed=[_shadow_reason()],
+            street_alternative_status="weaker_match",
+            street_alternative_note=None,
+            sv_verification={"status": "refuted_wrong_uprn", "has_exterior_photo": True},
+            evasion_score=85,
+            shadow_model_prob=0.80,
+            shadow_model_threshold=0.70,
+        ),
+        "2026-11-17",
+    )
+    pub = sanitise_public_payload({"properties": [lead], "registers": [], "landlords": [], "clusters": [], "stats": {}})
+    assert [p["listing_id"] for p in pub["properties"]] == ["openrent-9999999"]
+    assert pub["properties"][0]["determined_address"] == "Oakfield Road, L6"
