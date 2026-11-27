@@ -1196,6 +1196,13 @@ a {
   font-size: 0.76rem;
 }
 
+.sv-compare-explainer {
+  margin: 0 0 6px;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: var(--text-1);
+}
+
 .sv-compare-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

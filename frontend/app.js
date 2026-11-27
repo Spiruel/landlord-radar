@@ -306,7 +306,7 @@
           <div style="display:flex;gap:5px;flex-wrap:wrap;">
             <span class="verdict-badge verdict-likely_illegal">Likely Illegal</span>
             <span class="verdict-badge verdict-high_priority">High Priority</span>
-            <span class="chip sv-confirmed">✓ SV Confirmed</span>
+            <span class="chip sv-confirmed">✓ Photo matches Street View</span>
           </div>
         </div>`,
       items: [
@@ -319,12 +319,12 @@
     },
     {
       title: "1. Browse & Filter Alerts",
-      lead: "Filter between Likely Illegal, High Priority, Street View Exterior-checked alerts, specific councils, or your Saved shortlist.",
+      lead: "Filter between Likely Illegal, High Priority, homes with a Street View photo comparison, specific councils, or your Saved shortlist.",
       graphic: `
         <div class="tut-schematic-row">
           <span class="verdict-badge verdict-likely_illegal">Likely Illegal</span>
           <span class="verdict-badge verdict-high_priority">High Priority</span>
-          <span class="chip sv-confirmed">SV Exterior</span>
+          <span class="chip sv-confirmed">Photo comparison</span>
           <span class="chip">Search street, postcode, alias…</span>
         </div>`,
       items: [
@@ -552,7 +552,7 @@
     document.getElementById("cnt-illegal").textContent = (counts.definitely_illegal || 0) + (counts.likely_illegal || 0);
     document.getElementById("cnt-priority").textContent = counts.high_priority || 0;
     const svLbl = document.getElementById("lbl-sv-only");
-    if (svLbl) svLbl.textContent = `SV 3-Photo (${svCompareCount})`;
+    if (svLbl) svLbl.textContent = `Photo comparison (${svCompareCount})`;
   }
 
   function renderFreshnessPill() {
@@ -615,7 +615,7 @@
       marker.bindPopup(
         `<div style="font-size:12px;line-height:1.4;">
           <strong>${esc(dispAddr)}</strong><br>
-          <span>${esc(tierLabel)} (${pct(p.p_calibrated)})${svOk ? " · ✓ SV Confirmed" : ""} · ${esc(p.council)}</span><br>
+          <span>${esc(tierLabel)} (${pct(p.p_calibrated)})${svOk ? " · ✓ Photo matches Street View" : ""} · ${esc(p.council)}</span><br>
           <a href="#" onclick="event.preventDefault();window.__selectProp('${esc(p.listing_id)}',false);">Open details →</a>
         </div>`
       );
@@ -627,16 +627,16 @@
 
       const has3Photo = hasSvComparePhotos(p);
       const svBadgeHtml = svOk
-        ? `<span class="chip sv-confirmed">✓ SV 3-Photo Confirmed</span>`
+        ? `<span class="chip sv-confirmed" title="The advert's photo of the outside of the house matches Google Street View of this address more closely than a neighbouring house.">✓ Photo matches Street View</span>`
         : (has3Photo && sv.status !== "refuted_wrong_uprn"
-          ? `<span class="chip sv-confirmed">SV 3-Photo Compare</span>`
+          ? `<span class="chip sv-confirmed" title="Open this property to see the advert photo, Street View of the address and a neighbouring house side by side.">Photo comparison</span>`
           : (has3Photo && sv.status === "refuted_wrong_uprn"
-            ? `<span class="chip aging">SV 3-Photo Mismatch</span>`
+            ? `<span class="chip aging" title="The advert's photo of the outside does not match Street View of the suggested house, so the location is only known to street level.">Photo doesn't match house</span>`
             : (sv && sv.has_exterior_photo && sv.status !== "refuted_wrong_uprn"
-              ? `<span class="chip sv-confirmed">SV Exterior Checked</span>`
+              ? `<span class="chip sv-confirmed" title="The advert's photo of the outside of the house was checked against Google Street View.">Outside of house checked</span>`
               : (sv && sv.sv_target_img_rel
-                ? `<span class="chip">SV Frontage Photo</span>`
-                : (sv && sv.status === "ambiguous_terrace" ? `<span class="chip aging">SV: Similar Terrace</span>` : "")))));
+                ? `<span class="chip" title="A Google Street View photo of the likely house is available.">Street View photo</span>`
+                : (sv && sv.status === "ambiguous_terrace" ? `<span class="chip aging" title="Houses on this street look too alike for photos to tell them apart.">Look-alike houses</span>` : "")))));
 
       const priorBadgeHtml = p.landlord_prior && p.landlord_prior.boosted
         ? `<span class="chip landlord-prior-pill" title="Same landlord has other flagged properties">Portfolio Prior ×${p.landlord_prior.bayes_factor}</span>`
@@ -740,27 +740,30 @@
     if (sv.openrent_img_rel) {
       imgs.push({
         src: `./${sv.openrent_img_rel}`,
-        cap: "OpenRent Advert Photo",
+        cap: "1. Photo from the advert",
         detail: "Advert exterior photo selected by CLIP zero-shot classifier.",
       });
     }
     if (sv.sv_target_img_rel) {
       imgs.push({
         src: `./${sv.sv_target_img_rel}`,
-        cap: `Street View (${svAddr})`,
+        cap: `2. Street View of ${svAddr}`,
         detail: "Google Street View perspective aimed at the candidate property frontage.",
       });
     }
     if (sv.sv_contrast_img_rel) {
       imgs.push({
         src: `./${sv.sv_contrast_img_rel}`,
-        cap: `Neighbour Control (${sv.contrast_address || "Same Street"})`,
+        cap: `3. Neighbouring house for comparison (${sv.contrast_address || "same street"})`,
         detail: "Contrasting house further down the same street used as a negative control.",
       });
     }
 
     const galleryHtml = imgs.length
-      ? `<div class="sv-compare-grid">${imgs.map((im) => `
+      ? `<p class="sv-compare-explainer">${imgs.length >= 3
+          ? "We compare three photos: the outside of the house in the advert, Google Street View of the house we think it is, and a neighbouring house on the same street. If the advert looks more like our house than the neighbour, the address is probably right. Click a photo to enlarge it."
+          : "Compare the photos below. Click a photo to enlarge it."}</p>
+        <div class="sv-compare-grid">${imgs.map((im) => `
           <div class="sv-img-card" onclick="window.__openLightbox('${esc(im.src)}','${esc(im.cap + " — " + im.detail)}')">
             <img src="${esc(im.src)}" alt="${esc(im.cap)}" loading="lazy">
             <div class="sv-img-cap"><span>${esc(im.cap)}</span><span>⤢</span></div>
