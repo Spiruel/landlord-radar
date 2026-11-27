@@ -41,3 +41,6 @@ data/bristol_unresolved_uprns.csv
 data/manual_sources/
 data/*_manual_*.csv
 data/inbox/
+
+# Registers dropped in by hand before ingest_inbox.py loads them.
+data/inbox/

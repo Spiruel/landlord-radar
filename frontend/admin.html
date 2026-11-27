@@ -10,34 +10,57 @@
       try { if (localStorage.getItem("lr_theme_v2") === "dark") document.documentElement.setAttribute("data-theme", "dark"); } catch {}
     </script>
     <style>
-      body { background: var(--bg-0); color: var(--text-0); margin: 0; }
-      .adm { max-width: 1040px; margin: 0 auto; padding: 20px 16px 64px; }
+      /* The map app locks the page to the viewport; this page is a normal scrolling document. */
+      html, body { height: auto; min-height: 100%; overflow: visible; }
+      body { display: block; background: var(--bg-0); color: var(--text-0); margin: 0; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+      .adm { max-width: 1040px; margin: 0 auto; padding: 20px 16px 80px; }
       .adm-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
-      .adm-top h1 { font-size: 1.25rem; margin: 0; letter-spacing: 0.02em; }
-      .adm-lead { color: var(--text-1); font-size: 0.86rem; line-height: 1.55; margin: 6px 0 22px; max-width: 760px; }
-      .adm h2 { font-size: 0.98rem; margin: 28px 0 10px; }
-      .adm h3 { font-size: 0.86rem; margin: 0 0 6px; }
-      .adm p, .adm li { font-size: 0.82rem; line-height: 1.55; color: var(--text-1); }
-      .adm ol, .adm ul { padding-left: 20px; margin: 6px 0; }
-      .steps { display: grid; gap: 10px; }
-      .step { background: var(--bg-1); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
-      .step-n { display: inline-flex; width: 22px; height: 22px; border-radius: 50%; align-items: center; justify-content: center;
-                background: var(--accent); color: #fff; font-size: 0.72rem; font-weight: 700; margin-right: 8px; }
-      pre.cmd { background: var(--bg-2); border: 1px solid var(--border); border-radius: 6px; padding: 9px 64px 9px 10px; margin: 8px 0 0;
-                font-size: 0.74rem; line-height: 1.5; white-space: pre-wrap; word-break: break-word; color: var(--text-0); position: relative; }
-      .copy { position: absolute; top: 6px; right: 6px; }
-      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
-      .card { background: var(--bg-1); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
-      .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-      .why { font-size: 0.76rem; color: var(--text-2); }
-      .links a { font-size: 0.78rem; display: block; word-break: break-all; }
+      .adm-top h1 { font-size: 1.25rem; margin: 0; }
+      .adm-lead { color: var(--text-1); font-size: 0.88rem; line-height: 1.55; margin: 6px 0 18px; max-width: 760px; }
+      .adm h2 { font-size: 1rem; margin: 30px 0 10px; }
+      .adm h3 { font-size: 0.92rem; margin: 0; }
+      .adm p, .adm li { font-size: 0.85rem; line-height: 1.55; color: var(--text-1); }
+      .adm ol, .adm ul { padding-left: 20px; margin: 4px 0; }
+      .how { background: var(--bg-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: grid; gap: 12px; }
+      .how-step { display: grid; grid-template-columns: 28px 1fr; gap: 10px; align-items: start; }
+      .step-n { width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+                background: var(--accent); color: #fff; font-size: 0.8rem; font-weight: 700; }
+      .how-step p { margin: 2px 0 0; }
+      .cmd { display: flex; align-items: stretch; gap: 6px; margin-top: 6px; }
+      .cmd code { flex: 1; min-width: 0; background: var(--bg-2); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px;
+                  font-size: 0.78rem; line-height: 1.45; white-space: pre-wrap; word-break: break-all; color: var(--text-0); }
+      .cmd button { flex: 0 0 auto; min-width: 64px; }
+      .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 12px; }
+      .toolbar input { flex: 1 1 220px; min-width: 0; padding: 10px 12px; font-size: 16px; border-radius: 8px; border: 1px solid var(--border);
+                       background: var(--bg-1); color: var(--text-0); }
+      .seg { display: flex; flex-wrap: wrap; gap: 6px; }
+      .seg button { padding: 8px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-1); color: var(--text-1);
+                    font-size: 0.8rem; cursor: pointer; }
+      .seg button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px; }
+      .card { background: var(--bg-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+      .card.due { border-color: #d97706; }
+      .card.paused { border-color: #dc2626; }
+      .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+      .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+      .why { font-size: 0.8rem; color: var(--text-2); }
+      .label { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-2); margin-top: 2px; }
+      .links { display: flex; flex-direction: column; gap: 6px; }
+      .links a { display: block; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-2);
+                 font-size: 0.8rem; word-break: break-all; text-decoration: none; }
+      .actions { display: flex; flex-wrap: wrap; gap: 6px; }
       .auto-row { display: flex; flex-wrap: wrap; gap: 6px; }
       table.fresh { width: 100%; border-collapse: collapse; background: var(--bg-1); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-      table.fresh th, table.fresh td { text-align: left; font-size: 0.78rem; padding: 7px 10px; border-bottom: 1px solid var(--border); }
+      table.fresh th, table.fresh td { text-align: left; font-size: 0.8rem; padding: 8px 10px; border-bottom: 1px solid var(--border); }
       table.fresh th { background: var(--bg-2); font-weight: 700; }
-      .table-wrap { overflow-x: auto; }
-      .note { background: var(--accent-soft); border: 1px solid var(--accent-border); border-radius: 8px; padding: 10px 12px; font-size: 0.8rem; color: var(--text-0); }
-      @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+      .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+      .note { background: var(--accent-soft); border: 1px solid var(--accent-border); border-radius: 8px; padding: 10px 12px; font-size: 0.82rem; color: var(--text-0); }
+      .empty { color: var(--text-2); font-size: 0.85rem; padding: 10px 0; }
+      @media (max-width: 720px) {
+        .grid { grid-template-columns: 1fr; }
+        .adm { padding: 14px 12px 80px; }
+        .btn, .seg button { min-height: 40px; }
+      }
     </style>
   </head>
   <body>
@@ -47,75 +70,65 @@
         <a class="btn btn-sm" href="./index.html">← Back to Landlord Radar</a>
       </div>
       <p class="adm-lead">
-        Some councils can't be refreshed by a script: their site blocks automated access, they only publish a PDF,
-        or there's no public register at all. This page lists what to do for each one, where to get the data, and
-        how to hand it to the pipeline once you have it. Registers older than 180 days stop counting as evidence of a
-        missing licence, so the freshness table below shows what's due.
+        These councils can't be refreshed by a script: their site blocks automated access (bot checks, CAPTCHA),
+        they only publish a PDF, or there's no public register at all. Each card says where to get the data. A
+        register older than 180 days stops counting as evidence of a missing licence, so the most urgent councils
+        are listed first.
       </p>
 
-      <h2>How to hand a register to the system</h2>
-      <div class="steps">
-        <div class="step">
-          <h3><span class="step-n">1</span>Get the file</h3>
-          <p>CSV, XLSX/XLS or PDF all work. Note the date the council's data was true (the export or "as at" date on
-            the file, or the date in its filename). That is the snapshot date, not the day you downloaded it.</p>
-        </div>
-        <div class="step">
-          <h3><span class="step-n">2</span>Register it (from <code>backend/</code>)</h3>
-          <p>This parses the file the way the pipeline will, tells you how many licences it found, and only records it if
-            some parse. Several files for one council can go in one call.</p>
-          <pre class="cmd" id="cmd-add">uv run python scripts/add_manual_register.py --council "COUNCIL" --file ~/Downloads/FILE.xlsx --snapshot-date YYYY-MM-DD --source "where it came from"<button class="btn btn-xs copy" data-copy="cmd-add">Copy</button></pre>
-        </div>
-        <div class="step">
-          <h3><span class="step-n">3</span>Load it into the store</h3>
-          <pre class="cmd" id="cmd-load">uv run python scripts/sync_wdtk_registers.py --councils "COUNCIL" --no-mcp<button class="btn btn-xs copy" data-copy="cmd-load">Copy</button></pre>
-        </div>
-        <div class="step">
-          <h3><span class="step-n">4</span>Rebuild and publish</h3>
-          <p>Ask Claude to "re-run the export with the new register and update the site". The export, Street View
-            checks and the public anonymisation run together, and the frontend redeploys when <code>frontend/</code>
-            changes on <code>master</code>.</p>
-          <p><strong>Short on time?</strong> Put the file(s) in <code>backend/data/inbox/</code> and ask Claude to
-            ingest them. It will run steps 2 to 4 and tell you if a file needs a custom parser.</p>
+      <h2>Adding a register: three steps</h2>
+      <div class="how">
+        <div class="how-step"><span class="step-n">1</span><div>
+          <strong>Get the file(s)</strong> using the council's card below: download them in your browser, or send the
+          request email (each card has a copy button with the council's name filled in). CSV, Excel or PDF all work.
+        </div></div>
+        <div class="how-step"><span class="step-n">2</span><div>
+          <strong>Save them into the council's inbox folder</strong>, shown on its card, e.g.
+          <code>backend/data/inbox/liverpool/</code>. Several files for one council go in the same folder.
+          <p>The snapshot date is the date the council's data was true, not the day you downloaded it. If a filename
+            contains the date, it's picked up automatically. Otherwise you'll be asked for it, or you can put the date
+            (YYYY-MM-DD) in a <code>snapshot.txt</code> in the folder.</p>
+        </div></div>
+        <div class="how-step"><span class="step-n">3</span><div>
+          <strong>Run one command</strong> from <code>backend/</code>. It parses every folder, tells you how many
+          licences it found, loads them, and moves the files to <code>data/inbox/_done/</code>. Anything it can't read
+          is left in place with the reason.
+          <div class="cmd"><code id="cmd-ingest">uv run python scripts/ingest_inbox.py</code><button class="btn btn-sm" data-copy-id="cmd-ingest">Copy</button></div>
+          <p>Then ask Claude to "rebuild the export and publish the site". If a file won't parse, just send it to Claude.</p>
+        </div></div>
+      </div>
+
+      <h2 id="manual-h">Councils you refresh by hand</h2>
+      <div class="note">
+        Councils must keep their HMO register open to inspection and supply a copy on request
+        (Housing Act 2004 s.232; a reasonable fee may be charged). Where a portal blocks scripts, asking for a CSV is
+        usually quicker than searching it by hand.
+      </div>
+      <div class="toolbar">
+        <input id="q" type="search" placeholder="Find a council…" autocomplete="off">
+        <div class="seg" id="seg">
+          <button data-f="all" class="on">All</button>
+          <button data-f="urgent">Due or paused</button>
+          <button data-f="download">Download</button>
+          <button data-f="request">Request</button>
         </div>
       </div>
+      <div class="grid" id="cards"></div>
 
       <h2>Refreshed automatically (no action needed)</h2>
       <p>The Raspberry Pi refreshes these monthly from the council's own publication
-        (<code>scripts/sync_pi.sh registers-cron</code>; bring them back with <code>scripts/sync_pi.sh pull-registers</code>).</p>
+        (<code>scripts/sync_pi.sh registers-cron</code>; bring them back with <code>scripts/sync_pi.sh pull-registers</code>).
+        Bristol runs on the Mac (see its tooltip).</p>
       <div class="auto-row" id="auto-row"></div>
 
-      <h2>Needs you</h2>
-      <div class="note">
-        Councils must keep their HMO register open to inspection and supply a copy or extract on request
-        (Housing Act 2004 s.232; a reasonable fee may be charged). Where a portal blocks scripts, asking for a
-        CSV extract is usually quicker than searching it by hand. Use the email template at the bottom.
-      </div>
-      <div id="groups"></div>
-
       <h2>Register freshness (published data)</h2>
-      <p>From the live site's data. "Pauses on" is when the 180-day limit stops a register counting as evidence of a missing licence.</p>
+      <p>"Pauses on" is when the 180-day limit stops a register counting as evidence of a missing licence.</p>
       <div class="table-wrap">
         <table class="fresh">
-          <thead><tr><th>Council</th><th>Snapshot</th><th>Age</th><th>Pauses on</th><th>How it's refreshed</th></tr></thead>
+          <thead><tr><th>Council</th><th>Snapshot</th><th>Age</th><th>Pauses on</th><th>Refreshed</th></tr></thead>
           <tbody id="fresh-body"><tr><td colspan="5">Loading…</td></tr></tbody>
         </table>
       </div>
-
-      <h2>Email template for a bulk extract</h2>
-      <pre class="cmd" id="cmd-email">Subject: Request for a copy of the HMO licensing register (Housing Act 2004 s.232)
-
-Dear Private Sector Housing team,
-
-Under section 232 of the Housing Act 2004, please could you supply a copy of your public register of
-licensed HMOs (and any additional or selective licences), ideally as a CSV or Excel file. The fields we
-need are: licence number, licence type, property address and postcode, licence start and expiry dates,
-licence status, and maximum permitted occupants and households where recorded.
-
-Please tell me if a fee applies before preparing it. Many thanks.
-
-Kind regards,
-[Your name]<button class="btn btn-xs copy" data-copy="cmd-email">Copy</button></pre>
     </main>
 
     <script>
@@ -125,111 +138,186 @@ Kind regards,
         { council: "Leicester", source: "Open-data CSV" },
         { council: "Sheffield", source: "Dated XLSX on the council site" },
         { council: "Bath and North East Somerset", source: "Live council API" },
-        { council: "Bristol, City of", host: "Mac", source: "Live map layers (UPRNs, no addresses). Run on the Mac, not the Pi (needs the national EPC and UPRN files): uv run python scripts/acquire_council_registers.py bristol. Addresses come from energy certificates; licences with no published address are placed on every nearby street, so those streets are never called licence-free." },
+        { council: "Bristol, City of", host: "Mac", source: "Live map layers (UPRNs, no addresses). Run on the Mac, not the Pi (needs the national EPC and UPRN files): uv run python scripts/acquire_council_registers.py bristol" },
       ];
 
-      const GROUPS = [
-        {
-          title: "Download in your browser, then hand over",
-          blurb: "The file is public but the site blocks scripts, or it's a PDF a person should check first.",
-          items: [
-            { council: "Brighton and Hove", why: "Spreadsheets are public but the site blocks non-browser clients.",
-              steps: ["Open the register page and download the Mandatory, Additional and Selective spreadsheets.", "Snapshot date = the date in the filenames.", "Hand all three over in one call (step 2 accepts several files)."],
-              links: ["https://www.brighton-hove.gov.uk/housing/private-housing/private-landlords/property-licensing-register"], format: "XLSX ×3" },
-            { council: "York", why: "Published as a PDF list.",
-              steps: ["Download the complete licence list.", "Snapshot date = the date printed on the list.", "If step 2 parses 0 licences, send the PDF to Claude."],
-              links: ["https://www.york.gov.uk/downloads/file/9697/hmo-complete-licence-list"], format: "PDF" },
-            { council: "Newham", why: "Two very large PDFs; the online search is offline and the file link changes each release.",
-              steps: ["Download the HMO and selective PDFs from the licensing page.", "Hand both over in one call."],
-              links: ["https://www.newham.gov.uk/landlords-newham/rented-property-licensing/6"], format: "PDF ×2" },
-            { council: "Greenwich", why: "Monthly PDF (the Metastreet search portal also exists, see below).",
-              steps: ["Download the latest monthly register PDF.", "Snapshot date = the month-end it states."],
-              links: ["https://www.royalgreenwich.gov.uk/housing/letting-out-your-property/search-landlord-licence-public-register"], format: "PDF" },
-            { council: "County Durham", why: "Long PDF in a one-licence-per-block layout.",
-              steps: ["Download the PDF.", "It's hard to parse; if step 2 finds 0 licences, send it to Claude or request a CSV."],
-              links: ["https://durham.gov.uk/media/47961/HMO-Public-register-of-licences/pdf/HMO-RegisterOfLicences.pdf"], format: "PDF" },
-            { council: "Southampton", why: "Only a 'restricted copy' PDF behind bot protection; contents not yet checked.",
-              steps: ["Download it in a browser and check it isn't a scanned image.", "Hand over, or request a CSV."],
-              links: ["https://www.southampton.gov.uk/media/uzal42ap/hmo-public-register-restricted-copy.pdf"], format: "PDF" },
-          ],
-        },
-        {
-          title: "Search portals that block automation: request an extract",
-          blurb: "These portals answer scripts with bot checks or CAPTCHA fields, and searching them by hand means hundreds of postcode searches. Email for a CSV (template below).",
-          items: [
-            { council: "Liverpool", why: "LAR portal (Tascomi) now returns an AWS WAF challenge to scripts and its robots.txt disallows crawling. Last automated snapshot: 17 Nov 2026.",
-              steps: ["Email Liverpool's licensing team for a CSV extract of HMO and selective licences in force.", "Snapshot date = the extract date they give.", "Fallback: search the portal by licence type and postcode district in a browser and save each results page; send the saved pages to Claude, which already has a parser for them."],
-              links: ["https://lar.liverpool.gov.uk/registers/index.html?fa=licence_register"], format: "CSV (requested)" },
-            { council: "Coventry", why: "Same Tascomi portal and bot check as Liverpool.",
-              steps: ["Request a CSV extract (HMO mandatory, additional, s257)."],
-              links: ["https://planandregulatory.coventry.gov.uk/registers/index.html?fa=licence_register"], format: "CSV (requested)" },
-            { council: "Brent", why: "Same Tascomi portal and bot check as Liverpool.",
-              steps: ["Request a CSV extract (mandatory, additional, selective)."],
-              links: ["https://portal.brent.gov.uk/registers/index.html?fa=licence_register"], format: "CSV (requested)" },
-            { council: "Manchester", why: "Verint portal searched ward by ward; the main council site blocks scripts. Current copy came via FOI.",
-              steps: ["Request a CSV extract, or search each of the 32 wards in the HMO and selective consoles and export the results."],
-              links: ["https://manchester.portal.uk.empro.verintcloudservices.com/site/myaccount/request/wc_licence_console_hmo", "https://manchester.portal.uk.empro.verintcloudservices.com/site/myaccount/request/wc_selective_licence_console"], format: "CSV (requested)" },
-            { council: "Metastreet councils (17)", why: "Each register is searchable at /public-register, but the form carries reCAPTCHA fields and caps each search at 750 results.",
-              steps: ["Email each council (or Metastreet) for a CSV of its public register.", "Hand each over under its own council name."],
-              links: ["https://birmingham.metastreet.co.uk/public-register", "https://southwark.metastreet.co.uk/public-register", "https://hmolicensing.lambeth.gov.uk/public-register", "https://lbbd.metastreet.co.uk/public-register", "https://propertylicensing.walthamforest.gov.uk/public-register", "https://redbridge.metastreet.co.uk/public-register", "https://hmolicensing.portsmouth.gov.uk/public-register", "https://oxford.metastreet.co.uk/public-register", "https://propertylicensing.durham.gov.uk/public-register", "https://hmolicensing.reading.gov.uk/public-register", "https://propertylicensing.hackney.gov.uk/public-register", "https://propertylicensing.haringey.gov.uk/public-register", "https://lewisham.metastreet.co.uk/public-register", "https://landlordlicensing.croydon.gov.uk/public-register", "https://ealing.metastreet.co.uk/public-register", "https://enfield.metastreet.co.uk/public-register", "https://greenwich.metastreet.co.uk/public-register"], format: "CSV (requested)" },
-          ],
-        },
-        {
-          title: "No public register online: FOI or a direct request",
-          blurb: "Use the email template, or an FOI request on WhatDoTheyKnow (backend/scripts/submit_foi_requests.py frames them). Councils sometimes refuse FOI because the register is 'reasonably accessible'; cite s.232 instead.",
-          items: [
-            { council: "Leeds", why: "Open-data HMO datasets were withdrawn (404); no register linked on leeds.gov.uk.", steps: ["Request an extract."], links: [], format: "CSV (requested)" },
-            { council: "Stockport", why: "No online register found; current copy came via FOI.", steps: ["Request an extract or re-run FOI."], links: [], format: "CSV (requested)" },
-            { council: "Salford", why: "Only selective licences are published (map layer); the HMO PDFs were removed.", steps: ["Request the HMO register."], links: [], format: "CSV (requested)" },
-            { council: "Newcastle upon Tyne", why: "Its Metastreet register says it is currently unavailable.", steps: ["Request an extract."], links: [], format: "CSV (requested)" },
-            { council: "Tower Hamlets", why: "Its Metastreet register returns no results for any search.", steps: ["Request an extract."], links: [], format: "CSV (requested)" },
-            { council: "Plymouth", why: "No online register; the Idox licensing portal doesn't cover HMOs.", steps: ["Request an extract."], links: [], format: "CSV (requested)" },
-            { council: "Bradford", why: "Contact-the-council only.", steps: ["Request an extract."], links: [], format: "CSV (requested)" },
-            { council: "Kingston upon Hull", why: "Only offered as a paid copy (£55.50).", steps: ["Decide whether to buy it, then hand it over."], links: [], format: "Paid copy" },
-          ],
-        },
+      // method: "download" = public file a person can fetch in a browser;
+      //         "request"  = ask the council for a CSV (portal blocks scripts, or nothing online).
+      // last: where the copy currently loaded came from, if it wasn't the council's own page.
+      const WDTK = "https://www.whatdotheyknow.com/request/";
+      const MANUAL = [
+        { council: "Brighton and Hove", method: "download", format: "XLSX ×3",
+          why: "Spreadsheets are public, but the site blocks non-browser clients.",
+          steps: ["Download the Mandatory, Additional and Selective spreadsheets.", "Put all three in the same folder; the dates in the filenames are used."],
+          links: ["https://www.brighton-hove.gov.uk/housing/private-housing/private-landlords/property-licensing-register"] },
+        { council: "York", method: "download", format: "PDF",
+          why: "Published as a PDF list.", steps: ["Download the complete licence list.", "Snapshot date = the date printed on it."],
+          links: ["https://www.york.gov.uk/downloads/file/9697/hmo-complete-licence-list"] },
+        { council: "Newham", method: "download", format: "PDF ×2",
+          why: "Two large PDFs; the online search is offline and the file link changes each release.",
+          steps: ["Download the HMO and selective PDFs from the licensing page."],
+          links: ["https://www.newham.gov.uk/landlords-newham/rented-property-licensing/6"] },
+        { council: "Greenwich", method: "download", format: "PDF",
+          why: "Monthly PDF. The Metastreet search portal has reCAPTCHA.",
+          steps: ["Download the latest monthly register PDF.", "Snapshot date = the month-end it states."],
+          links: ["https://www.royalgreenwich.gov.uk/housing/letting-out-your-property/search-landlord-licence-public-register", "https://greenwich.metastreet.co.uk/public-register"],
+          last: WDTK + "hmo_licence_register_full_csvexc_2#incoming-3486692" },
+        { council: "County Durham", method: "download", format: "PDF",
+          why: "Long PDF with one licence per block; the Metastreet portal has reCAPTCHA.",
+          steps: ["Download the PDF. If it parses 0 licences, send it to Claude or request a CSV."],
+          links: ["https://durham.gov.uk/media/47961/HMO-Public-register-of-licences/pdf/HMO-RegisterOfLicences.pdf", "https://propertylicensing.durham.gov.uk/public-register"] },
+        { council: "Southampton", method: "download", format: "PDF",
+          why: "Only a 'restricted copy' PDF behind bot protection; contents not yet checked.",
+          steps: ["Download it in a browser and check it isn't a scanned image."],
+          links: ["https://www.southampton.gov.uk/media/uzal42ap/hmo-public-register-restricted-copy.pdf"] },
+
+        { council: "Liverpool", method: "request", format: "CSV",
+          why: "The Tascomi portal returns a bot check (AWS WAF) to scripts and its robots.txt disallows crawling.",
+          steps: ["Send the request email for HMO and selective licences in force.", "Fallback: search the portal in a browser by licence type and postcode district, save each results page, and send the pages to Claude (it has a parser for them)."],
+          links: ["https://lar.liverpool.gov.uk/registers/index.html?fa=licence_register"] },
+        { council: "Coventry", method: "request", format: "CSV", why: "Same Tascomi portal and bot check as Liverpool.",
+          steps: ["Request mandatory, additional and s257 licences."], links: ["https://planandregulatory.coventry.gov.uk/registers/index.html?fa=licence_register"] },
+        { council: "Brent", method: "request", format: "CSV", why: "Same Tascomi portal and bot check as Liverpool.",
+          steps: ["Request mandatory, additional and selective licences."], links: ["https://portal.brent.gov.uk/registers/index.html?fa=licence_register"] },
+        { council: "Manchester", method: "request", format: "CSV", why: "Verint portal searched ward by ward; the main site blocks scripts.",
+          steps: ["Request a CSV, or search each of the 32 wards in both consoles and export the results."],
+          links: ["https://manchester.portal.uk.empro.verintcloudservices.com/site/myaccount/request/wc_licence_console_hmo", "https://manchester.portal.uk.empro.verintcloudservices.com/site/myaccount/request/wc_selective_licence_console"],
+          last: WDTK + "freedom_of_information_request_h_378#incoming-3585870" },
+        ...[
+          ["Birmingham", "https://birmingham.metastreet.co.uk/public-register", "hmo_register_current_licences_wi#incoming-3606804"],
+          ["Southwark", "https://southwark.metastreet.co.uk/public-register", "foi_request_full_hmo_licensing_r_9#incoming-3399734"],
+          ["Lambeth", "https://hmolicensing.lambeth.gov.uk/public-register", "hmo_licence_register_full_csvexc_7#incoming-3500822"],
+          ["Barking and Dagenham", "https://lbbd.metastreet.co.uk/public-register", "hmo_licence_register_full_csvexc_4#incoming-3516690"],
+          ["Waltham Forest", "https://propertylicensing.walthamforest.gov.uk/public-register", null],
+          ["Redbridge", "https://redbridge.metastreet.co.uk/public-register", "foi_request_register_of_licensed_4#incoming-3621157"],
+          ["Hackney", "https://propertylicensing.hackney.gov.uk/public-register", "hmo_licence_register_full_csvexc_3#incoming-3508817"],
+          ["Haringey", "https://propertylicensing.haringey.gov.uk/public-register", null],
+          ["Enfield", "https://enfield.metastreet.co.uk/public-register", null],
+          ["Lewisham", "https://lewisham.metastreet.co.uk/public-register", null],
+          ["Croydon", "https://landlordlicensing.croydon.gov.uk/public-register", null],
+          ["Ealing", "https://ealing.metastreet.co.uk/public-register", null],
+          ["Portsmouth", "https://hmolicensing.portsmouth.gov.uk/public-register", null],
+          ["Oxford", "https://oxford.metastreet.co.uk/public-register", null],
+          ["Reading", "https://hmolicensing.reading.gov.uk/public-register", null],
+        ].map(([council, url, last]) => ({
+          council, method: "request", format: "CSV",
+          why: "Metastreet register: searchable in a browser, but the form has reCAPTCHA and caps each search at 750 results.",
+          steps: ["Send the request email (to the council or Metastreet)."],
+          links: [url], last: last ? WDTK + last : null,
+        })),
+        ...[
+          ["Kensington and Chelsea", "hmo_licence_register_full_csvexc_6#incoming-3477304"],
+          ["Westminster", "hmo_licence_register_full_csvexc#incoming-3495072"],
+          ["Cheltenham", "hmo_register_2026_2027#incoming-3584129"],
+        ].map(([council, last]) => ({
+          council, method: "request", format: "CSV",
+          why: "The current copy came from an FOI reply; no downloadable register is linked.",
+          steps: ["Send the request email, or reply on the earlier FOI thread asking for an updated copy."],
+          links: [], last: WDTK + last,
+        })),
+        { council: "Leeds", method: "request", format: "CSV", why: "Open-data HMO datasets were withdrawn (404); no register linked on leeds.gov.uk.", steps: ["Send the request email."], links: [] },
+        { council: "Stockport", method: "request", format: "CSV", why: "No online register.", steps: ["Send the request email or re-run FOI."], links: [], last: WDTK + "registered_hmo_9#incoming-3375184" },
+        { council: "Salford", method: "request", format: "CSV", why: "Only selective licences are published (map layer); the HMO PDFs were removed.", steps: ["Request the HMO register."], links: [] },
+        { council: "Newcastle upon Tyne", method: "request", format: "CSV", why: "Its Metastreet register says it is currently unavailable.", steps: ["Send the request email."], links: [] },
+        { council: "Tower Hamlets", method: "request", format: "CSV", why: "Its Metastreet register returns no results for any search.", steps: ["Send the request email."], links: [] },
+        { council: "Plymouth", method: "request", format: "CSV", why: "No online register; the Idox licensing portal doesn't cover HMOs.", steps: ["Send the request email."], links: [] },
+        { council: "Bradford", method: "request", format: "CSV", why: "Contact-the-council only.", steps: ["Send the request email."], links: [] },
+        { council: "Kingston upon Hull, City of", method: "request", format: "Paid copy", why: "Only offered as a paid copy (£55.50).", steps: ["Decide whether to buy it."], links: [] },
       ];
 
       const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const fmt = (d) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
       const AUTO_SET = new Set(AUTO.map((a) => a.council));
+      const emailFor = (council) => `Subject: Request for a copy of the HMO licensing register (Housing Act 2004 s.232)
+
+Dear ${council} Private Sector Housing team,
+
+Under section 232 of the Housing Act 2004, please could you supply a copy of your public register of licensed HMOs (and any additional or selective licences), ideally as a CSV or Excel file. The fields we need are: licence number, licence type, property address and postcode, licence start and expiry dates, licence status, and maximum permitted occupants and households where recorded.
+
+Please tell me if a fee applies before preparing it. Many thanks.
+
+Kind regards,
+[Your name]`;
+
+      function copyText(text, btn) {
+        const done = () => { const t = btn.textContent; btn.textContent = "Copied"; setTimeout(() => (btn.textContent = t), 1200); };
+        if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text).then(done).catch(() => fallback()); }
+        else fallback();
+        function fallback() {
+          const ta = document.createElement("textarea"); ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+          document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); done(); } catch {} ta.remove();
+        }
+      }
+
+      let regs = {};
+      let filter = "all";
+      function freshness(council) {
+        const r = regs[council];
+        if (!r) return { cls: "missing", label: "Not loaded yet", rank: 1, urgent: false };
+        const snap = new Date(r.snapshot_date);
+        const left = Math.floor((snap.getTime() + 180 * 86400000 - Date.now()) / 86400000);
+        if (left < 0) return { cls: "stale", label: `Paused ${-left}d ago`, rank: 0, urgent: true, left };
+        if (left <= 45) return { cls: "aging", label: `Pauses in ${left}d`, rank: 0.5, urgent: true, left };
+        return { cls: "fresh", label: `OK until ${fmt(new Date(snap.getTime() + 180 * 86400000))}`, rank: 2, urgent: false, left };
+      }
+
+      function render() {
+        const q = document.getElementById("q").value.trim().toLowerCase();
+        const items = MANUAL.map((m) => ({ ...m, f: freshness(m.council), folder: `backend/data/inbox/${slug(m.council)}/` }))
+          .filter((m) => !q || m.council.toLowerCase().includes(q))
+          .filter((m) => filter === "all" || (filter === "urgent" ? m.f.urgent : m.method === filter))
+          .sort((a, b) => a.f.rank - b.f.rank || (a.f.left ?? 9e9) - (b.f.left ?? 9e9) || a.council.localeCompare(b.council));
+        document.getElementById("cards").innerHTML = items.length ? items.map((m, i) => `
+          <div class="card ${m.f.cls === "stale" ? "paused" : (m.f.cls === "aging" ? "due" : "")}">
+            <div class="card-head"><h3>${esc(m.council)}</h3>
+              <div class="chips"><span class="chip ${m.f.cls}">${esc(m.f.label)}</span><span class="chip">${m.method === "download" ? "Download" : "Request"} · ${esc(m.format)}</span></div></div>
+            <div class="why">${esc(m.why)}</div>
+            <ol>${m.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
+            ${m.links.length ? `<div class="label">${m.method === "download" ? "Download from" : "Register"}</div><div class="links">${m.links.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\//, ""))} ↗</a>`).join("")}</div>` : ""}
+            ${m.last ? `<div class="label">Current copy came from</div><div class="links"><a href="${esc(m.last)}" target="_blank" rel="noopener">WhatDoTheyKnow reply ↗</a></div>` : ""}
+            <div class="label">Save files to</div>
+            <div class="cmd"><code>${esc(m.folder)}</code><button class="btn btn-sm" data-copy-text="${esc(m.folder)}">Copy</button></div>
+            <div class="actions">
+              ${m.method === "request" ? `<button class="btn btn-sm" data-copy-text="${esc(emailFor(m.council))}">Copy request email</button>` : ""}
+            </div>
+          </div>`).join("") : `<div class="empty">No councils match.</div>`;
+      }
+
+      document.addEventListener("click", (e) => {
+        const b = e.target.closest("button");
+        if (!b) return;
+        if (b.dataset.copyText != null) copyText(b.dataset.copyText, b);
+        if (b.dataset.copyId) copyText(document.getElementById(b.dataset.copyId).textContent.trim(), b);
+        if (b.dataset.f) {
+          filter = b.dataset.f;
+          document.querySelectorAll("#seg button").forEach((x) => x.classList.toggle("on", x === b));
+          render();
+        }
+      });
+      document.getElementById("q").addEventListener("input", render);
 
       document.getElementById("auto-row").innerHTML = AUTO.map((a) =>
-        `<span class="chip fresh" title="${esc(a.source)}">${esc(a.council)}</span>`).join("");
+        `<span class="chip fresh" title="${esc(a.source)}">${esc(a.council)}${a.host ? ` (${esc(a.host)})` : ""}</span>`).join("");
 
-      document.getElementById("groups").innerHTML = GROUPS.map((g) => `
-        <h2>${esc(g.title)}</h2>
-        <p>${esc(g.blurb)}</p>
-        <div class="grid">${g.items.map((it) => `
-          <div class="card">
-            <div class="card-head"><h3>${esc(it.council)}</h3><span class="chip">${esc(it.format)}</span></div>
-            <div class="why">${esc(it.why)}</div>
-            <ol>${it.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
-            ${it.links.length ? `<div class="links">${it.links.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\//, ""))} ↗</a>`).join("")}</div>` : ""}
-          </div>`).join("")}
-        </div>`).join("");
-
-      document.querySelectorAll("[data-copy]").forEach((btn) => btn.addEventListener("click", () => {
-        const pre = document.getElementById(btn.dataset.copy);
-        const text = [...pre.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("").trim();
-        if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => { btn.textContent = "Copied"; setTimeout(() => (btn.textContent = "Copy"), 1200); }).catch(() => {});
-      }));
-
-      const fmt = (d) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+      render();
       fetch("./data.json").then((r) => r.json()).then((data) => {
+        regs = Object.fromEntries((data.registers || []).map((r) => [r.council, r]));
+        render();
         const today = new Date();
         const rows = (data.registers || []).map((r) => {
           const snap = new Date(r.snapshot_date);
           const age = Math.floor((today - snap) / 86400000);
           const pause = new Date(snap.getTime() + 180 * 86400000);
           const left = Math.floor((pause - today) / 86400000);
-          const cls = left < 0 ? "stale" : (left <= 30 ? "aging" : "fresh");
+          const cls = left < 0 ? "stale" : (left <= 45 ? "aging" : "fresh");
           const label = left < 0 ? `Paused ${-left}d ago` : `${fmt(pause)} (${left}d)`;
           return { council: r.council, snap, age, cls, label, left };
         }).sort((a, b) => a.left - b.left);
         document.getElementById("fresh-body").innerHTML = rows.map((r) => `
           <tr><td>${esc(r.council)}</td><td>${fmt(r.snap)}</td><td>${r.age}d</td>
           <td><span class="chip ${r.cls}">${esc(r.label)}</span></td>
-          <td>${AUTO_SET.has(r.council) ? `Automatic (${esc((AUTO.find((a) => a.council === r.council) || {}).host || "Pi")})` : "Manual / FOI"}</td></tr>`).join("")
+          <td>${AUTO_SET.has(r.council) ? `Auto (${esc((AUTO.find((a) => a.council === r.council) || {}).host || "Pi")})` : "By hand"}</td></tr>`).join("")
           || `<tr><td colspan="5">No registers in the published data.</td></tr>`;
       }).catch(() => {
         document.getElementById("fresh-body").innerHTML = `<tr><td colspan="5">Couldn't load data.json.</td></tr>`;
