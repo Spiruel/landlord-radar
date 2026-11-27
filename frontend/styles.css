@@ -1559,3 +1559,6 @@ a {
 
 .chip.sv-pending { background: transparent; border: 1px dashed var(--priority, #b7791f); color: var(--priority, #b7791f); }
 .sv-pending-note { margin-top: 8px; font-size: 0.9em; }
+.sv-tech-log { margin-top: 8px; font-size: 0.75rem; color: var(--text-2); }
+.sv-tech-log summary { cursor: pointer; }
+.sv-tech-log div { margin-top: 4px; line-height: 1.5; word-break: break-word; }

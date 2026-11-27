@@ -838,11 +838,22 @@
     };
     const [badgeTxt, badgeCls] = statusMap[sv.status] || [sv.status.replace(/_/g, " "), "aging"];
 
-    // Photos are only shown when Street View confirmed the house: the advert
-    // photo, the matched Street View frontage and a neighbouring house, so the
-    // contrast that decided the match is visible.
+    // Show the three photos whenever the comparison ran with all of them (confirmed,
+    // ruled out, or look-alike terrace), so every Street View pill on the card has the
+    // photos and numbers behind it here.
     const simPct = (v) => (v != null ? `${Math.round(v * 100)}%` : null);
-    const showPhotos = isSvConfirmed(p) && sv.openrent_img_rel && sv.sv_target_img_rel && sv.sv_contrast_img_rel;
+    const showPhotos = Boolean(sv.openrent_img_rel && sv.sv_target_img_rel && sv.sv_contrast_img_rel);
+    const isRuledOut = sv.status === "refuted_wrong_uprn";
+    const isLookAlike = sv.status === "ambiguous_terrace";
+    const neighbour = sv.contrast_address || "a neighbouring house";
+    const targetCap = isSvConfirmed(p)
+      ? `2. Match: Street View of ${svAddr}`
+      : (isRuledOut ? `2. Ruled out: Street View of ${svAddr}` : `2. Suggested house: Street View of ${svAddr}`);
+    const targetDetail = isSvConfirmed(p)
+      ? "Google Street View of the house we matched the advert to."
+      : (isRuledOut
+        ? "Google Street View of the house first suggested for this advert. It doesn't match the advert photo, so it is not treated as this house."
+        : "Google Street View of the house first suggested for this advert.");
     const imgs = showPhotos ? [
       {
         src: `./${sv.openrent_img_rel}`,
@@ -851,8 +862,8 @@
       },
       {
         src: `./${sv.sv_target_img_rel}`,
-        cap: `2. Match: Street View of ${svAddr}${simPct(sv.target_similarity) ? ` (${simPct(sv.target_similarity)} similar)` : ""}`,
-        detail: "Google Street View of the house we matched the advert to.",
+        cap: `${targetCap}${simPct(sv.target_similarity) ? ` (${simPct(sv.target_similarity)} similar)` : ""}`,
+        detail: targetDetail,
       },
       {
         src: `./${sv.sv_contrast_img_rel}`,
@@ -861,9 +872,22 @@
       },
     ] : [];
 
-    const contrastLine = showPhotos && sv.target_similarity != null && sv.contrast_similarity != null
-      ? `The advert photo is ${simPct(sv.target_similarity)} similar to Street View of ${esc(svAddr)}, but only ${simPct(sv.contrast_similarity)} similar to a neighbouring house on the same street. That gap is why we're confident this is the right house.`
-      : "The advert photo matches Street View of this house more closely than a neighbouring house on the same street.";
+    const tSim = simPct(sv.target_similarity);
+    const cSim = simPct(sv.contrast_similarity);
+    let contrastLine = "";
+    if (showPhotos && isSvConfirmed(p)) {
+      contrastLine = tSim && cSim
+        ? `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)}, but only ${cSim} similar to a neighbouring house on the same street. That gap is why we're confident this is the right house.`
+        : "The advert photo matches Street View of this house more closely than a neighbouring house on the same street.";
+    } else if (showPhotos && isRuledOut) {
+      const looksMoreLikeNeighbour = sv.contrast_margin != null && sv.contrast_margin < -0.02;
+      contrastLine = looksMoreLikeNeighbour
+        ? `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)}, the house first suggested for this advert, and ${cSim} similar to ${esc(neighbour)}. It looks more like the neighbour than the suggested house, so ${esc(svAddr)} is ruled out.`
+        : `The advert photo is only ${tSim} similar to Street View of ${esc(svAddr)}, the house first suggested for this advert (${cSim} for ${esc(neighbour)}). A photo has to be at least 55% similar before we even consider it a possible match, and 78% with a clear lead over the neighbour to confirm it, so ${esc(svAddr)} is ruled out.`;
+      contrastLine += ` We don't name another house instead, so the location stays at street level.`;
+    } else if (showPhotos && isLookAlike) {
+      contrastLine = `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)} and ${cSim} similar to ${esc(neighbour)}. To confirm a house we need at least 78% similarity and a clear lead over the neighbour, so this isn't enough to say which house it is. The location stays at street level.`;
+    }
     const galleryHtml = imgs.length
       ? `<p class="sv-compare-explainer">${contrastLine} Click a photo to enlarge it.</p>
         <div class="sv-compare-grid">${imgs.map((im) => `
@@ -894,8 +918,11 @@
     const summaryNote = sv.status === "refuted_wrong_uprn"
       ? `<div class="sv-summary-box"><strong>Candidate door ruled out:</strong> Street View matching ruled out the first candidate door, so the location stays at street level (<strong>${esc(dispAddr)}</strong>). ${(p.flag_kinds || []).some((k) => k.startsWith("no_licence_"))
           ? "The licence alert still stands because no building on this street holds a matching HMO licence."
-          : "The remaining alert is about the advert itself, so it doesn't depend on which house it is."}${sv.evidence_summary ? " " + esc(sv.evidence_summary) : ""}</div>`
-      : (sv.evidence_summary ? `<div class="sv-summary-box">${esc(sv.evidence_summary)}</div>` : "");
+          : "The remaining alert is about the advert itself, so it doesn't depend on which house it is."}</div>`
+      : "";
+    const techLogHtml = sv.evidence_summary
+      ? `<details class="sv-tech-log"><summary>Technical check log</summary><div>${sv.evidence_summary.split(" | ").map((x) => esc(x)).join("<br>")}</div></details>`
+      : "";
 
     return `
       <details class="expand-box sv-section-card ${sv.status === "confirmed_match" ? "sv-confirmed" : ""}" open>
@@ -907,6 +934,7 @@
           ${metricsHtml}
           ${galleryHtml}
           ${summaryNote}
+          ${techLogHtml}
           ${p.streetview_url ? `<div><a class="btn btn-sm" href="${esc(p.streetview_url)}" target="_blank" rel="noopener">Open Google Street View ↗</a></div>` : ""}
         </div>
       </details>
