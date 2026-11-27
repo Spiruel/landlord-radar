@@ -834,6 +834,8 @@ def select_facade_heading(
     if profile_sv_heading is not None:
         candidates.append((profile_sv_heading + 360.0) % 360.0)
 
+    pin_bearing = _compass_bearing_deg(cam_lat, cam_lng, pin_lat, pin_lng)
+
     def _evaluate(h: float) -> tuple[float, RaycastUprnCandidate | None, list[RaycastUprnCandidate]]:
         cands = raycast_uprn_candidates(
             conn,
@@ -844,7 +846,9 @@ def select_facade_heading(
             pin_lng=pin_lng,
         )
         if not cands:
-            return 9999.0, None, []
+            if profile_sv_heading is not None and _angular_diff_deg(h, profile_sv_heading) <= 1.0:
+                return 8900.0, None, []
+            return 9000.0 + _angular_diff_deg(h, pin_bearing), None, []
         top = cands[0]
         in_cone = (1.5 <= top.forward_dist_m <= 40.0 and top.angle_diff_deg <= 48.0)
         cone_penalty = 0.0 if in_cone else 1000.0

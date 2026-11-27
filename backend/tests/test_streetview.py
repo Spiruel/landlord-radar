@@ -551,3 +551,46 @@ def test_scotland_green_road_regression_terrace_door_93_resolution(tmp_path: Pat
     finally:
         conn.close()
 
+
+def test_select_facade_heading_falls_back_to_profile_and_pin_bearing_without_uprns(tmp_path: Path) -> None:
+    """When `uprn_points` is empty, `select_facade_heading` should prefer `profile_sv_heading`
+    or the road perpendicular facing `(pin_lat, pin_lng)`, never blindly defaulting to `side_a`.
+    """
+    from landlord_radar.streetview import StreetViewNeighborPano
+
+    # North-South road (road_axis ~= 0 deg -> perpendiculars side_a=270 W, side_b=90 E)
+    pano = StreetViewPanoGraph(
+        panoid="test_empty_uprn_pano",
+        lat=53.4000,
+        lng=-2.9000,
+        reverse_address="12 Test Rd",
+        reverse_locality="Liverpool",
+        inferred_door_number=12,
+        default_heading_deg=0.0,
+        neighbors=[
+            StreetViewNeighborPano(
+                panoid="n1", lat=53.4002, lng=-2.9000, distance_m=22.0, bearing_from_target_deg=0.0
+            ),
+            StreetViewNeighborPano(
+                panoid="n2", lat=53.3998, lng=-2.9000, distance_m=22.0, bearing_from_target_deg=180.0
+            ),
+        ],
+    )
+    conn = connect(tmp_path / "empty_uprns.duckdb")
+    try:
+        # Pin lies East of road (lng -2.8997 > -2.9000 -> ~90 deg); side_b (90) must win over side_a (270)
+        h_pin, top_ray, _ = select_facade_heading(
+            conn, pano, pin_lat=53.4000, pin_lng=-2.8997, profile_sv_heading=None
+        )
+        assert top_ray is None
+        assert 80.0 <= h_pin <= 100.0, f"Expected East-facing perpendicular (~90°), got {h_pin}"
+
+        # Explicit OpenRent SV heading (~105 deg) must beat both bare perpendiculars
+        h_prof, _, _ = select_facade_heading(
+            conn, pano, pin_lat=53.4000, pin_lng=-2.8997, profile_sv_heading=105.0
+        )
+        assert abs(h_prof - 105.0) <= 1.0, f"Expected profile_sv_heading 105.0°, got {h_prof}"
+    finally:
+        conn.close()
+
+

@@ -398,6 +398,8 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
         p_breach = _recover_flag_p_breach(
             kind, qualifier, raw_score, top_p_id, top_p_br, max_p_joint, evasion_score
         )
+        if kind == "shadow_hmo_indicator" and entry.get("ml_discovery") and p.get("shadow_model_prob"):
+            p_breach = round(_clamp(float(p["shadow_model_prob"]), 0.05, 0.95), 4)
 
         refuted_reason: str | None = None
         paused_reason: str | None = None
@@ -484,6 +486,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
             "raw_score": round(raw_score, 4),
             "status": "paused" if paused_reason else "active",
             "refuted_reason": refuted_reason or paused_reason,
+            "ml_discovery": bool(entry.get("ml_discovery")),
         }
 
         if refuted_reason and sv_status == "refuted_wrong_uprn":
@@ -536,40 +539,18 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
     )
     p_calibrated = round(max(p_statutory, p_indicative), 4)
 
-    non_paused_active = [f for f in active_flags if f["status"] == "active" and f["p_joint"] > 0]
     top_active = active_flags[0] if active_flags else None
     p_id_top_active = top_active["p_identity"] if top_active else 0.0
     p_br_top_active = top_active["p_breach"] if top_active else 0.0
 
-    active_licence_strong = any(
-        f["category"] == "statutory"
-        and f["scope"] == "licence"
-        and f["freshness_factor"] > 0.0
-        and f["p_joint"] >= 0.75
-        for f in active_flags
+    verdict_tier = _verdict_tier_for_property(
+        p_statutory=p_statutory,
+        p_indicative=p_indicative,
+        p_calibrated=p_calibrated,
+        active_flags=active_flags,
+        street_alt=street_alt,
+        p_id_top_active=p_id_top_active,
     )
-    active_non_licence_statutory_strong = any(
-        f["category"] == "statutory"
-        and f["scope"] != "licence"
-        and f["p_joint"] >= 0.75
-        for f in active_flags
-    )
-
-    if (
-        p_statutory >= 0.75
-        and (active_licence_strong or active_non_licence_statutory_strong)
-        and street_alt in ("stronger_match", "exempt_sv_confirmed")
-    ):
-        verdict_tier = "likely_illegal"
-    elif (
-        p_statutory >= 0.50
-        or (p_indicative >= 0.60 and p_id_top_active >= 0.85 and len(non_paused_active) >= 2)
-    ):
-        verdict_tier = "high_priority"
-    elif p_calibrated >= 0.20 and len(non_paused_active) >= 1:
-        verdict_tier = "needs_review"
-    else:
-        verdict_tier = "downgraded"
 
     p["raw_max_p_joint"] = max_p_joint
     p["raw_severity"] = prop.get("severity")
@@ -597,12 +578,230 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
     return p
 
 
-def recalibrate_payload(raw_data: dict[str, Any]) -> dict[str, Any]:
+def _verdict_tier_for_property(
+    *,
+    p_statutory: float,
+    p_indicative: float,
+    p_calibrated: float,
+    active_flags: list[dict[str, Any]],
+    street_alt: str,
+    p_id_top_active: float,
+) -> str:
+    non_paused_active = [f for f in active_flags if f["status"] == "active" and f["p_joint"] > 0]
+    active_licence_strong = any(
+        f["category"] == "statutory"
+        and f["scope"] == "licence"
+        and f["freshness_factor"] > 0.0
+        and f["p_joint"] >= 0.75
+        for f in active_flags
+    )
+    active_non_licence_statutory_strong = any(
+        f["category"] == "statutory"
+        and f["scope"] != "licence"
+        and f["p_joint"] >= 0.75
+        for f in active_flags
+    )
+    if (
+        p_statutory >= 0.75
+        and (active_licence_strong or active_non_licence_statutory_strong)
+        and street_alt in ("stronger_match", "exempt_sv_confirmed")
+    ):
+        return "likely_illegal"
+    if (
+        p_statutory >= 0.50
+        or (p_indicative >= 0.60 and p_id_top_active >= 0.85 and len(non_paused_active) >= 2)
+        or any(f.get("kind") == "shadow_hmo_indicator" and f.get("ml_discovery") and f["p_joint"] >= 0.60 for f in active_flags)
+    ):
+        return "high_priority"
+    if p_calibrated >= 0.20 and len(non_paused_active) >= 1:
+        return "needs_review"
+    return "downgraded"
+
+
+def apply_landlord_correlation_prior(
+    props: list[dict[str, Any]],
+    *,
+    corpus_counts_by_agent: dict[str, int] | None = None,
+    base_rate: float = 0.08,
+    prior_strength: float = 8.0,
+    temper: float = 0.50,
+) -> dict[str, Any]:
+    """Apply leave-one-out Empirical-Bayes Beta-Binomial landlord correlation prior.
+
+    Groups by resolved cluster (`cluster_id` else normalised `agent_name`), deduplicating
+    by distinct `(street_key/address, postcode_outward)` so two listings on the same street
+    never self-boost. Adjusts ONLY `p_breach` on active non-paused/non-refuted flags while
+    preserving `p_identity` strictly unchanged.
+    """
+    alpha0 = prior_strength * base_rate
+    beta0 = prior_strength * (1.0 - base_rate)
+    prior_odds = base_rate / (1.0 - base_rate)
+
+    def _entity_key(p: dict[str, Any]) -> str | None:
+        cid = str(p.get("cluster_id") or "").strip()
+        if cid:
+            return f"cluster:{cid}"
+        agent = re.sub(r"\s+", " ", str(p.get("agent_name") or "").strip())
+        if not agent or agent == "Unattributed Agent":
+            return None
+        return f"agent:{agent.lower()}"
+
+    def _street_prop_key(p: dict[str, Any]) -> tuple[str, str]:
+        sk = str(p.get("street_key") or p.get("address") or p.get("listing_id") or "").strip().lower()
+        ow = str(p.get("postcode_outward") or "").strip().upper()
+        return (sk, ow)
+
+    # Map entity -> {street_key: max p_statutory across listings on that street}
+    entity_streets: dict[str, dict[tuple[str, str], float]] = {}
+    entity_listings: dict[str, list[dict[str, Any]]] = {}
+    for p in props:
+        ekey = _entity_key(p)
+        if not ekey:
+            continue
+        entity_listings.setdefault(ekey, []).append(p)
+        skey = _street_prop_key(p)
+        p_stat = float(p.get("p_statutory") or 0.0)
+        prev = entity_streets.setdefault(ekey, {}).get(skey, 0.0)
+        if p_stat > prev:
+            entity_streets[ekey][skey] = p_stat
+
+    n_multi = 0
+    n_boosted = 0
+    n_promoted = 0
+    bfs: list[float] = []
+    brier_before_sq: list[float] = []
+    brier_after_sq: list[float] = []
+
+    for ekey, plist in entity_listings.items():
+        streets_map = entity_streets[ekey]
+        if len(streets_map) < 2:
+            continue
+        for p in plist:
+            skey = _street_prop_key(p)
+            other_streets = {k: v for k, v in streets_map.items() if k != skey}
+            if not other_streets:
+                continue
+
+            n_multi += 1
+            other_strong_vals = [v for v in other_streets.values() if v >= 0.70]
+            s_tilde = sum(other_strong_vals)
+            agent_norm = re.sub(r"\s+", " ", str(p.get("agent_name") or "").strip())
+            corpus_n = int((corpus_counts_by_agent or {}).get(agent_norm, 0))
+            n_other = max(len(other_streets), max(0, corpus_n - 1))
+
+            theta_loo = (alpha0 + s_tilde) / max(1e-6, alpha0 + beta0 + float(n_other))
+            theta_loo = _clamp(theta_loo, 0.01, 0.95)
+            post_odds = theta_loo / (1.0 - theta_loo)
+            lr = _clamp((post_odds / prior_odds) ** temper, 0.85, 3.0)
+            if not other_strong_vals and n_other < 3:
+                lr = 1.0
+
+            p_cal_before = float(p.get("p_calibrated") or 0.0)
+            tier_before = str(p.get("verdict_tier") or "needs_review")
+            active_flags = p.get("calibrated_flags") or []
+            sv_status = (p.get("sv_verification") or {}).get("status")
+
+            # Evaluate held-out LOO Brier proxy on multi-property landlords with known strong/clean split
+            is_other_strong = len(other_strong_vals) >= 1
+            if other_streets:
+                y_proxy = 1.0 if float(p.get("p_statutory") or 0.0) >= 0.75 else 0.0
+                brier_before_sq.append((p_cal_before - y_proxy) ** 2)
+
+            if abs(lr - 1.0) > 1e-3 and sv_status != "refuted_wrong_uprn":
+                for f in active_flags:
+                    if f.get("status") == "paused" or float(f.get("freshness_factor") or 0.0) <= 0.0:
+                        continue
+                    p_br0 = _clamp(float(f.get("p_breach") or 0.5), 0.02, 0.98)
+                    o_post = (p_br0 / (1.0 - p_br0)) * lr
+                    p_br1 = _clamp(o_post / (1.0 + o_post), 0.02, 0.98)
+                    f["p_breach"] = round(p_br1, 4)
+                    f["p_joint"] = round(
+                        _clamp(float(f["p_identity"]) * p_br1 * float(f["freshness_factor"]), 0.0, 0.98),
+                        4,
+                    )
+
+                active_flags.sort(key=lambda fl: (-fl["p_joint"], 0 if fl["category"] == "statutory" else 1))
+                statutory_by_family: dict[str, float] = {}
+                for f in active_flags:
+                    if f["category"] == "statutory" and f["p_joint"] > 0:
+                        fam = f["family"]
+                        statutory_by_family[fam] = max(statutory_by_family.get(fam, 0.0), f["p_joint"])
+                if statutory_by_family:
+                    surv = 1.0
+                    for pv in statutory_by_family.values():
+                        surv *= (1.0 - _clamp(pv, 0.0, 0.98))
+                    p_statutory = round(min(0.98, 1.0 - surv), 4)
+                else:
+                    p_statutory = 0.0
+                p_indicative = round(
+                    max((f["p_joint"] for f in active_flags if f["category"] == "indicative"), default=0.0),
+                    4,
+                )
+                p_calibrated = round(max(p_statutory, p_indicative), 4)
+                top_active = active_flags[0] if active_flags else None
+                new_tier = _verdict_tier_for_property(
+                    p_statutory=p_statutory,
+                    p_indicative=p_indicative,
+                    p_calibrated=p_calibrated,
+                    active_flags=active_flags,
+                    street_alt=str(p.get("street_alternative_status") or "neutral"),
+                    p_id_top_active=float(top_active["p_identity"]) if top_active else 0.0,
+                )
+
+                p["p_statutory"] = p_statutory
+                p["p_indicative"] = p_indicative
+                p["p_calibrated"] = p_calibrated
+                p["max_p_joint"] = p_calibrated
+                if top_active:
+                    p["top_p_identity"] = round(float(top_active["p_identity"]), 4)
+                    p["top_p_breach"] = round(float(top_active["p_breach"]), 4)
+                p["verdict_tier"] = new_tier
+                p["verdict_label"] = TIER_META[new_tier]["label"]
+                p["severity"] = "strong" if new_tier in ("likely_illegal", "high_priority") else "review"
+
+                if is_other_strong and p_calibrated > p_cal_before + 0.005:
+                    n_boosted += 1
+                if TIER_RANK.get(new_tier, 0) > TIER_RANK.get(tier_before, 0):
+                    n_promoted += 1
+
+            p_cal_after = float(p.get("p_calibrated") or 0.0)
+            if other_streets:
+                y_proxy = 1.0 if float(p.get("p_statutory") or 0.0) >= 0.75 else 0.0
+                brier_after_sq.append((p_cal_after - y_proxy) ** 2)
+            bfs.append(lr)
+            p["landlord_prior"] = {
+                "other_strong_properties": len(other_strong_vals),
+                "other_audited_properties": int(n_other),
+                "bayes_factor": round(lr, 3),
+                "p_calibrated_before": round(p_cal_before, 4),
+                "p_calibrated_after": round(p_cal_after, 4),
+                "boosted": bool(len(other_strong_vals) >= 1 and p_cal_after > p_cal_before + 0.005),
+            }
+
+    return {
+        "n_multi_property_evaluated": n_multi,
+        "n_boosted": n_boosted,
+        "n_promoted_tier": n_promoted,
+        "mean_bayes_factor": round(sum(bfs) / len(bfs), 3) if bfs else 1.0,
+        "loo_brier_before": round(sum(brier_before_sq) / len(brier_before_sq), 4) if brier_before_sq else None,
+        "loo_brier_after": round(sum(brier_after_sq) / len(brier_after_sq), 4) if brier_after_sq else None,
+    }
+
+
+def recalibrate_payload(
+    raw_data: dict[str, Any],
+    *,
+    corpus_counts_by_agent: dict[str, int] | None = None,
+) -> dict[str, Any]:
     """Recalibrate a complete Landlord Radar payload and recompute rollups."""
     data = copy.deepcopy(raw_data)
     audit_date = str(data.get("generated_at") or dt.date.today().isoformat())[:10]
 
     recalibrated_props = [recalibrate_property(p, audit_date) for p in data.get("properties") or []]
+    prior_summary = apply_landlord_correlation_prior(
+        recalibrated_props,
+        corpus_counts_by_agent=corpus_counts_by_agent,
+    )
     recalibrated_props.sort(
         key=lambda x: (
             -TIER_RANK.get(x["verdict_tier"], 0),
@@ -612,6 +811,7 @@ def recalibrate_payload(raw_data: dict[str, Any]) -> dict[str, Any]:
         )
     )
     data["properties"] = recalibrated_props
+    data.setdefault("stats", {})["landlord_prior_summary"] = prior_summary
 
     for reg in data.get("registers") or []:
         reg["register_url"] = resolve_council_register_url(reg.get("council") or "")

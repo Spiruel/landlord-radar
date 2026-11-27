@@ -229,3 +229,58 @@ def test_sanitise_public_payload_anonymises_removes_foi_and_filters_tiers():
     assert cov["active_councils"] == 1
     assert cov["stale_councils"] == 1
     assert cov["unindexed_councils_in_audit"] == ["Leeds"]
+
+
+def test_landlord_correlation_prior_boosts_cross_street_only_and_preserves_identity():
+    p_street_a = _base_prop(
+        listing_id="openrent-a1",
+        address="Street A, L15",
+        street_key="street a",
+        postcode_outward="L15",
+        agent_name="Multi Owner",
+        cluster_id="cluster-mo",
+        top_p_identity=0.95,
+        top_p_breach=0.90,
+        max_p_joint=0.855,
+    )
+    p_street_b = _base_prop(
+        listing_id="openrent-b1",
+        address="Street B, L15",
+        street_key="street b",
+        postcode_outward="L15",
+        agent_name="Multi Owner",
+        cluster_id="cluster-mo",
+        top_p_identity=0.88,
+        top_p_breach=0.60,
+        max_p_joint=0.528,
+        reasons_parsed=[{"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.528}],
+    )
+    # Same-street duplicate ad must NOT boost itself (n_other == 0 distinct streets)
+    p_single_same_street = _base_prop(
+        listing_id="openrent-c1",
+        address="Street C, L15",
+        street_key="street c",
+        postcode_outward="L15",
+        agent_name="Solo Owner",
+    )
+    p_single_same_street_dup = _base_prop(
+        listing_id="openrent-c2",
+        address="Street C, L15",
+        street_key="street c",
+        postcode_outward="L15",
+        agent_name="Solo Owner",
+    )
+    out = recalibrate_payload({
+        "generated_at": "2026-11-17T00:00:00",
+        "properties": [p_street_a, p_street_b, p_single_same_street, p_single_same_street_dup],
+        "registers": [],
+    })
+    b_res = next(p for p in out["properties"] if p["listing_id"] == "openrent-b1")
+    c_res = next(p for p in out["properties"] if p["listing_id"] == "openrent-c1")
+
+    assert b_res["landlord_prior"]["boosted"] is True
+    assert b_res["landlord_prior"]["bayes_factor"] > 1.0
+    assert b_res["p_calibrated"] > b_res["landlord_prior"]["p_calibrated_before"]
+    # p_identity must remain untouched by landlord correlation
+    assert b_res["calibrated_flags"][0]["p_identity"] >= 0.90
+    assert "landlord_prior" not in c_res

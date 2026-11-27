@@ -390,8 +390,8 @@ a {
 
 .prop-card.tier-likely_illegal { border-left-color: var(--illegal); }
 .prop-card.tier-high_priority { border-left-color: var(--priority); }
-.prop-card.tier-needs_review { border-left-color: var(--review); }
-.prop-card.tier-downgraded { border-left-color: var(--border-strong); opacity: 0.86; }
+.prop-card.tier-definitely_illegal { border-left-color: #7f1d1d; }
+.prop-card.sv-confirmed { box-shadow: inset 0 0 0 1px var(--ok-border); }
 
 .card-top {
   display: flex;
@@ -1133,71 +1133,218 @@ a {
   max-width: 960px;
 }
 
-.video-gallery-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
-  gap: 10px;
-  margin-top: 12px;
+.dot-sv {
+  background: var(--ok);
 }
 
-.video-gallery-compact {
+.ray-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ok);
+}
+
+.chip.sv-confirmed {
+  background: var(--ok-bg);
+  color: var(--ok);
+  border-color: var(--ok-border);
+  font-weight: 800;
+}
+
+.chip.landlord-prior-pill {
+  background: var(--purple-bg);
+  color: var(--purple);
+  border-color: var(--purple-border);
+  font-weight: 700;
+}
+
+/* Original-style Street View verification section */
+.sv-section-card {
+  border-color: var(--border);
+}
+
+.sv-section-card.sv-confirmed {
+  border-color: var(--ok-border);
+  border-left: 3px solid var(--ok);
+}
+
+.sv-metrics-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 6px;
+}
+
+.sv-metric-pill {
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: 0.72rem;
+}
+
+.sv-metric-pill span {
+  display: block;
+  font-size: 0.65rem;
+  color: var(--text-2);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.sv-metric-pill strong {
+  color: var(--text-0);
+  font-size: 0.76rem;
+}
+
+.sv-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
-  margin-top: 8px;
 }
 
-.video-fig-card {
-  background: var(--bg-subtle);
+.sv-img-card {
+  background: var(--bg-1);
   border: 1px solid var(--border);
   border-radius: 6px;
   overflow: hidden;
-  cursor: pointer;
+  cursor: zoom-in;
   display: flex;
   flex-direction: column;
   transition: border-color 0.12s ease, transform 0.12s ease;
 }
 
-.video-fig-card:hover {
+.sv-img-card:hover {
   border-color: var(--accent);
   transform: translateY(-1px);
 }
 
-.video-fig-card img {
+.sv-img-card img {
   width: 100%;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 16 / 10;
   object-fit: cover;
-  background: #0d131d;
+  background: var(--bg-2);
   display: block;
 }
 
-.video-fig-caption {
+.sv-img-cap {
+  padding: 5px 7px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  color: var(--text-1);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+}
+
+.sv-summary-box {
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: 5px;
   padding: 7px 9px;
+  font-size: 0.71rem;
+  color: var(--text-1);
+  line-height: 1.45;
+}
+
+/* Native formatted explainer SVG & equation cards */
+.method-diagram-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.explainer-diagram-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.explainer-diagram-card h4 {
+  font-size: 0.81rem;
+  color: var(--accent);
+}
+
+.explainer-diagram-card p {
+  font-size: 0.74rem;
+  color: var(--text-1);
+  line-height: 1.4;
+}
+
+.street-svg-strip {
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.street-svg-strip svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.street-svg-caption {
   font-size: 0.72rem;
   color: var(--text-1);
-  line-height: 1.35;
+  margin-top: 5px;
 }
 
-.video-fig-caption strong {
-  display: block;
-  color: var(--text-0);
-  font-size: 0.75rem;
-  margin-bottom: 2px;
-}
-
-.tut-img-row {
+.prob-eq-bar {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  width: 100%;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
 }
 
-.tut-img-row img {
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
-  border-radius: 5px;
+.prob-eq-step {
+  background: var(--bg-1);
   border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 6px 8px;
+  text-align: center;
+}
+
+.prob-eq-step span {
+  display: block;
+  font-size: 0.64rem;
+  color: var(--text-2);
+  text-transform: uppercase;
+}
+
+.prob-eq-step strong {
+  font-size: 0.84rem;
+  color: var(--text-0);
+}
+
+.landlord-prior-box {
+  background: var(--purple-bg);
+  border: 1px solid var(--purple-border);
+  border-left: 3px solid var(--purple);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 0.74rem;
+  color: var(--text-0);
+}
+
+.ml-shadow-box {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 0.74rem;
+  color: var(--text-0);
+}
+
+.model-bench-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .coverage-card {
@@ -1232,6 +1379,15 @@ a {
   font-size: 0.74rem;
   color: var(--text-2);
   margin-bottom: 8px;
+}
+
+@media (max-width: 720px) {
+  .sv-compare-grid {
+    grid-template-columns: 1fr;
+  }
+  .prob-eq-bar {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
 .lightbox-card {

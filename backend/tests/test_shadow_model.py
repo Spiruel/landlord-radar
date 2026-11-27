@@ -1,0 +1,137 @@
+"""Unit tests for the zero-leakage trained Shadow HMO & evasion predictor."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pandas as pd
+
+from landlord_radar.shadow_model import (
+    extract_shadow_features,
+    parse_listing_features_json,
+    scrub_hmo_definition_terms,
+    train_evaluate_and_score_shadow_model,
+)
+
+
+def test_scrub_hmo_definition_terms_removes_leaky_tokens() -> None:
+    raw = "6 bedroom HMO shared house fully licensed mandatory licence sharers"
+    scrubbed = scrub_hmo_definition_terms(raw)
+    low = scrubbed.lower()
+    for leaky in ("hmo", "shared house", "licensed", "licence", "sharers", "6 bedroom"):
+        assert leaky not in low
+
+
+def test_parse_listing_features_json_extracts_operational_fields() -> None:
+    raw = json.dumps([
+        "Deposit: £200.00",
+        "Rent PCM: £2,400.00",
+        "Preferred Minimum Tenancy: 2 Months",
+        "Furnishing: Furnished",
+        "Available From: Today",
+        "EPC Not Required",
+    ])
+    parsed = parse_listing_features_json(raw)
+    assert parsed["deposit_amount"] == 200.0
+    assert parsed["feature_rent_pcm"] == 2400.0
+    assert parsed["min_tenancy_months"] == 2.0
+    assert parsed["furnishing_furnished"] == 1.0
+    assert parsed["available_immediately"] == 1.0
+    assert parsed["epc_not_required"] == 1.0
+
+
+def test_grouped_cv_shadow_model_trains_and_discovers_unindexed() -> None:
+    rng = np.random.default_rng(7)
+    rows = []
+    labelled = []
+
+    # Create 24 distinct landlords across 2 active councils and 1 unindexed council
+    for i in range(90):
+        c_idx = i % 2
+        council = "Manchester" if c_idx == 0 else "Liverpool"
+        ow = "M14" if c_idx == 0 else "L15"
+        landlord = f"Landlord {i // 3}"
+        is_pos = (i % 5 == 0)
+        rent = 420 + (i % 5) * 15 if is_pos else 1600 + (i % 4) * 100
+        dep = 150 if is_pos else 1850
+        feat = [
+            f"Deposit: £{dep}.00",
+            f"Rent PCM: £{2200 if is_pos else rent}.00",
+            f"Preferred Minimum Tenancy: {2 if is_pos else 12} Months",
+            "Furnishing: Furnished" if is_pos else "Furnishing: Unfurnished",
+        ]
+        if is_pos:
+            feat.append("EPC Not Required")
+        else:
+            feat.append("EPC Rating: C")
+
+        lid_num = 9000000 + i
+        lid = f"openrent-{lid_num}"
+        rows.append({
+            "url": f"https://www.openrent.co.uk/property-to-rent/{council.lower()}/house-{ow.lower()}/{lid_num}",
+            "title": f"Property on Street {i}, {ow}",
+            "price": f"£{rent:.2f}",
+            "location": f"Street {i}, {ow}",
+            "bedrooms": 5 if is_pos else 3,
+            "bathrooms": 1 if is_pos else 2,
+            "property_type": "House",
+            "description": (
+                "All bills included weekly cleaner lockable door wifi"
+                if is_pos
+                else "Quiet family home with garden and driveway"
+            ),
+            "features": json.dumps(feat),
+            "epc_rating": None if is_pos else "C",
+            "landlord_name": landlord,
+            "lat": 53.45 + (i * 0.001),
+            "lng": -2.22 + (i * 0.001),
+        })
+        labelled.append({
+            "listing_id": lid,
+            "council": council,
+            "postcode_outward": ow,
+            "street_key": f"street {i}",
+            "verdict_tier": "likely_illegal" if is_pos else "needs_review",
+            "p_statutory": 0.90 if is_pos else 0.0,
+            "flag_kinds": ["no_licence_mandatory"] if is_pos else [],
+        })
+
+    # Add an unindexed council candidate exhibiting the exact evasion operational profile
+    rows.append({
+        "url": "https://www.openrent.co.uk/property-to-rent/leeds/flat-ls6/9999999",
+        "title": "Top floor flat, LS6",
+        "price": "£410.00",
+        "location": "Cardigan Rd, LS6",
+        "bedrooms": 5,
+        "bathrooms": 1,
+        "property_type": "Flat",
+        "description": "All bills included weekly cleaner lockable door wifi",
+        "features": json.dumps([
+            "Deposit: £120.00",
+            "Rent PCM: £2400.00",
+            "Preferred Minimum Tenancy: 2 Months",
+            "Furnishing: Furnished",
+            "EPC Not Required",
+        ]),
+        "epc_rating": None,
+        "landlord_name": "Unknown Landlord X",
+        "lat": 53.81,
+        "lng": -1.58,
+    })
+
+    df = pd.DataFrame(rows)
+    X_num, texts, _ = extract_shadow_features(df)
+    assert len(X_num) == len(df)
+    assert "deposit_weeks" in X_num.columns
+
+    artifacts = train_evaluate_and_score_shadow_model(
+        df, labelled, active_councils={"Manchester", "Liverpool"}
+    )
+    rep = artifacts.eval_report
+    assert rep["status"] == "trained_and_evaluated"
+    assert rep["grouped_cv"]["roc_auc"] > 0.85
+    assert rep["grouped_cv"]["pr_auc"] > 0.70
+    assert rep["leave_one_council_out"]["pr_auc"] is not None
+    assert "openrent-9999999" in artifacts.prob_by_listing_id
+    assert artifacts.prob_by_listing_id["openrent-9999999"] > 0.50

@@ -1,0 +1,110 @@
+{
+  "status": "trained_and_evaluated",
+  "model_family": "Platt-calibrated HistGradientBoosting + Leak-Scrubbed Logistic Regression + TF-IDF",
+  "validation_protocols": [
+    "5-fold Landlord-Grouped Stratified CV",
+    "Leave-One-Council-Out CV"
+  ],
+  "n_corpus": 13975,
+  "n_labelled": 1931,
+  "n_positives": 53,
+  "n_negatives": 1878,
+  "prevalence": 0.0274,
+  "n_unique_landlord_groups": 1209,
+  "grouped_cv": {
+    "n_splits": 5,
+    "pr_auc": 0.3636,
+    "roc_auc": 0.8958,
+    "brier_score": 0.0213,
+    "ece": 0.0079,
+    "precision_at_20": 0.45,
+    "precision_at_50": 0.44,
+    "recall_at_p70": 0.0,
+    "lr_pr_auc": 0.3156,
+    "hgb_pr_auc": 0.3166
+  },
+  "heuristic_baseline": {
+    "pr_auc": 0.0977,
+    "roc_auc": 0.8437,
+    "brier_score": 0.0339,
+    "precision_at_20": 0.0,
+    "precision_at_50": 0.0
+  },
+  "leave_one_council_out": {
+    "pr_auc": 0.0282,
+    "roc_auc": 0.1679,
+    "councils": [
+      {
+        "council": "Barking and Dagenham",
+        "n_pos": 1,
+        "n_total": 153,
+        "pr_auc": 0.0071,
+        "roc_auc": 0.0789
+      },
+      {
+        "council": "Birmingham",
+        "n_pos": 2,
+        "n_total": 256,
+        "pr_auc": 0.0088,
+        "roc_auc": 0.3484
+      },
+      {
+        "council": "Liverpool",
+        "n_pos": 48,
+        "n_total": 221,
+        "pr_auc": 0.1731,
+        "roc_auc": 0.354
+      },
+      {
+        "council": "Manchester",
+        "n_pos": 1,
+        "n_total": 305,
+        "pr_auc": 0.0075,
+        "roc_auc": 0.5658
+      },
+      {
+        "council": "Nottingham",
+        "n_pos": 1,
+        "n_total": 141,
+        "pr_auc": 0.0105,
+        "roc_auc": 0.3286
+      }
+    ]
+  },
+  "operating_threshold": 0.75,
+  "n_discoveries_surfaced": 10,
+  "top_global_features": [
+    {
+      "feature": "epc_not_required",
+      "weight": -1.831
+    },
+    {
+      "feature": "bathrooms",
+      "weight": 1.317
+    },
+    {
+      "feature": "epc_declared_band_ord",
+      "weight": -1.295
+    },
+    {
+      "feature": "is_house",
+      "weight": 1.074
+    },
+    {
+      "feature": "available_immediately",
+      "weight": 1.052
+    },
+    {
+      "feature": "log_rent_pcm",
+      "weight": -0.944
+    },
+    {
+      "feature": "furnishing_unfurnished",
+      "weight": -0.849
+    },
+    {
+      "feature": "beds_per_bathroom",
+      "weight": 0.672
+    }
+  ]
+}

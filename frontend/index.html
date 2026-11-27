@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <title>Landlord Radar — Public Register &amp; Rental Compliance Audit</title>
+    <title>Landlord Radar — Public Register &amp; Street View Compliance Audit</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <link rel="stylesheet" href="./styles.css">
     <script defer src="/analytics.js"></script>
@@ -71,6 +71,7 @@
             </select>
             <select id="select-sort" class="select-ctrl" aria-label="Sort properties">
               <option value="illegal_first">Sort: Illegal First</option>
+              <option value="sv_first">Sort: Street View Verified First</option>
               <option value="freshest">Sort: Freshest Register</option>
               <option value="rent_desc">Sort: Highest Rent</option>
               <option value="bedrooms_desc">Sort: Most Bedrooms</option>
@@ -80,6 +81,10 @@
           <div class="list-meta-row">
             <span id="filtered-count" class="muted-count">0 properties</span>
             <div class="list-meta-actions">
+              <label class="saved-toggle">
+                <input type="checkbox" id="chk-sv-only">
+                <span>SV Exterior</span>
+              </label>
               <label class="saved-toggle">
                 <input type="checkbox" id="chk-saved-only">
                 <span>Saved (★)</span>
@@ -100,6 +105,8 @@
           <div class="map-legend">
             <span class="leg-item"><i class="dot dot-illegal"></i> Likely Illegal</span>
             <span class="leg-item"><i class="dot dot-priority"></i> High Priority</span>
+            <span class="leg-item"><i class="dot dot-sv"></i> Street View Confirmed</span>
+            <span class="leg-item"><i class="ray-swatch"></i> SV Camera Sightline</span>
           </div>
           <button type="button" id="btn-locate-me" class="btn btn-sm map-locate-btn" title="Center map on your location">⌖ Near Me</button>
         </div>
@@ -107,7 +114,7 @@
         <article id="dossier-panel" class="dossier-panel">
           <div class="dossier-empty">
             <h3>Pick a property to inspect</h3>
-            <p>Only High Priority and Likely Illegal properties are shown here; cleared, refuted, and low-confidence listings have been removed. Click any listing or map pin to see when it was checked, how this was worked out, and links to check it yourself.</p>
+            <p>Only High Priority and Likely Illegal properties are shown; cleared, refuted, and low-confidence listings are excluded.</p>
           </div>
         </article>
       </section>
@@ -149,7 +156,7 @@
         </div>
         <div class="card-block">
           <h3>Audited Authorities Without an Indexed Register</h3>
-          <p class="panel-note">Listings in these local authorities are visible when non-register rules apply (such as EPC Band F/G), while missing-licence checks wait for a register index.</p>
+          <p class="panel-note">Listings in these local authorities are visible when non-register rules apply (such as EPC Band F/G or trained Shadow HMO clues), while missing-licence checks wait for a register index.</p>
           <div id="missing-councils-list" class="stack-list"></div>
         </div>
       </div>
@@ -192,33 +199,16 @@
       </div>
     </div>
 
-    <!-- HOW THIS WAS WORKED OUT MODAL (with explainer video graphics) -->
+    <!-- HOW THIS WAS WORKED OUT MODAL (Native SVG Diagrams & Model Validation) -->
     <div id="modal-method" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="method-title">
       <div class="modal-card modal-wide">
         <div class="modal-head">
           <h2 id="method-title">How This Was Worked Out</h2>
           <button type="button" id="btn-close-method" class="btn btn-sm">Close</button>
         </div>
-        <p class="modal-note">Visual walkthrough from the Landlord Radar explainer showing how public records are cross-checked while avoiding false accusations against innocent landlords.</p>
-        <div class="method-grid">
-          <div class="method-step">
-            <h4>1. Assume Innocence Until Every Door Fails</h4>
-            <p>Rental adverts hide exact door numbers. Instead of guessing a house, we test every building on the street: if even one house holds a valid HMO licence for that size, the landlord gets the benefit of the doubt.</p>
-          </div>
-          <div class="method-step">
-            <h4>2. Separate House Identity From Rule Breach</h4>
-            <p>We score address certainty and rule evidence separately. Strong evidence on an uncertain door stays out of the public feed — only Likely Illegal and High Priority cases appear here.</p>
-          </div>
-          <div class="method-step">
-            <h4>3. Street View Photo &amp; Camera Ray Checks</h4>
-            <p>Where adverts include an exterior photo, Street View camera rays check the exact door frontage against a neighbouring house control, and clear any false door match automatically.</p>
-          </div>
-          <div class="method-step">
-            <h4>4. Freshness Limits &amp; Refuted Items Removed</h4>
-            <p>Every property shows when it was classified and how old the council register snapshot is. Registers older than 180 days pause licence checks, and refuted or downgraded listings are removed completely.</p>
-          </div>
-        </div>
-        <div id="method-video-gallery" class="video-gallery-grid"></div>
+        <p class="modal-note">Every alert separates address certainty from rule strength so no innocent landlord is falsely accused, backed by Street View frontage verification and out-of-sample cross-validation.</p>
+        <div id="method-diagrams" class="method-diagram-grid"></div>
+        <div id="method-model-metrics" class="calibration-box"></div>
         <div id="calibration-audit-box" class="calibration-box"></div>
       </div>
     </div>
@@ -243,11 +233,11 @@
     <div id="modal-lightbox" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="lightbox-title">
       <div class="modal-card lightbox-card">
         <div class="modal-head">
-          <h3 id="lightbox-title">Image Preview</h3>
+          <h3 id="lightbox-title">Street View Image Preview</h3>
           <button type="button" id="btn-close-lightbox" class="btn btn-sm">✕ Close</button>
         </div>
         <div class="lightbox-frame">
-          <img id="lightbox-img" src="" alt="Explainer or verification visual">
+          <img id="lightbox-img" src="" alt="Street View comparison visual">
         </div>
         <p id="lightbox-caption" class="lightbox-caption"></p>
       </div>
