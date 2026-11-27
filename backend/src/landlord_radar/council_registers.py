@@ -408,3 +408,246 @@ def fetch_lar_register(
         if on_district is not None:
             on_district(d, frame)
     return frames
+
+
+# --------------------------------------------------------------------------
+# Camden (Socrata open data, refreshed weekly)
+# --------------------------------------------------------------------------
+
+CAMDEN_CSV_URL = "https://opendata.camden.gov.uk/api/v3/views/x43g-c2rf/export.csv?accessType=DOWNLOAD"
+CAMDEN_META_URL = "https://opendata.camden.gov.uk/api/views/x43g-c2rf.json"
+
+
+def camden_snapshot_date(meta: dict[str, Any]) -> dt.date | None:
+    """The dataset's own last-update time (``rowsUpdatedAt``, epoch seconds)."""
+    ts = meta.get("rowsUpdatedAt")
+    if not ts:
+        return None
+    return dt.datetime.fromtimestamp(int(ts), tz=dt.timezone.utc).date()
+
+
+def normalise_camden_register(raw: pd.DataFrame) -> pd.DataFrame:
+    """Camden lists mandatory and additional HMO licences. Rows whose renewal
+    is pending ("Licence renewal applied for") are kept: a duly made
+    application is a defence (Housing Act 2004 s.72(4)(b)), so treating the
+    property as unlicensed would be a false accusation. A pending renewal
+    has no permitted-persons figure yet (the source gives 0), so that is left
+    blank rather than read as a cap.
+    """
+    out_rows: list[dict[str, str]] = []
+    for _, r in raw.iterrows():
+        address = _clean(r.get("Property Address"))
+        if not address:
+            continue
+        m = _POSTCODE_RE.search(address)
+        persons = _clean(r.get("Maximum Number Of Persons"))
+        out_rows.append({
+            "Licence number": _clean(r.get("Licence Number")),
+            "Licence type": _clean(r.get("Type Of Licence")),
+            "Licence status": _clean(r.get("Status")),
+            "Property address": address,
+            "Postcode": f"{m.group(1)} {m.group(2)}".upper() if m else "",
+            "Licence holder": _clean(r.get("Name Of Licence Holder")),
+            "Managing agent": _clean(r.get("Name Of Person Managing")),
+            "Date issued": _iso(r.get("Commencement Date"), dayfirst=True),
+            "Expiry date": _iso(r.get("End Date"), dayfirst=True),
+            "Maximum number of persons": "" if persons in ("", "0") else persons,
+            "Maximum number of households": "",
+        })
+    return pd.DataFrame(out_rows, columns=CANONICAL_COLUMNS)
+
+
+# --------------------------------------------------------------------------
+# Leicester (Opendatasoft open data)
+# --------------------------------------------------------------------------
+
+LEICESTER_CSV_URL = (
+    "https://data.leicester.gov.uk/api/explore/v2.1/catalog/datasets/"
+    "public-register-of-licenced-hmos/exports/csv?use_labels=true"
+)
+LEICESTER_META_URL = (
+    "https://data.leicester.gov.uk/api/explore/v2.1/catalog/datasets/public-register-of-licenced-hmos"
+)
+
+
+def leicester_snapshot_date(meta: dict[str, Any]) -> dt.date | None:
+    """The dataset's ``modified`` timestamp from the catalogue metadata."""
+    modified = ((meta.get("metas") or {}).get("default") or {}).get("modified")
+    ts = pd.to_datetime(modified, errors="coerce", utc=True)
+    return None if pd.isna(ts) else ts.date()
+
+
+def normalise_leicester_register(raw: pd.DataFrame) -> pd.DataFrame:
+    """Semicolon CSV; headers carry a BOM and source typos ("Date Issed",
+    "0ccupiers"), matched loosely so a later fix upstream doesn't break us.
+    The register doesn't say which scheme a licence is under, so the type is
+    left as plain "HMO" (ingest reads that as scheme unknown) rather than
+    guessed.
+    """
+    cols = {re.sub(r"[^a-z]", "", str(c).lower().replace("0", "o")): c for c in raw.columns}
+
+    def col(*names: str) -> str | None:
+        return next((cols[n] for n in names if n in cols), None)
+
+    c_no, c_iss, c_exp = col("licencenumber"), col("dateissed", "dateissued"), col("licenceexpirydate")
+    c_num, c_street, c_pc = col("propertynumber"), col("streetname"), col("postcode")
+    c_occ, c_hh = col("occupiers"), col("households")
+    c_last, c_first = col("landlordlastname"), col("landlordfirstname")
+
+    out_rows: list[dict[str, str]] = []
+    for _, r in raw.iterrows():
+        street = _clean(r.get(c_street)) if c_street else ""
+        postcode = _clean(r.get(c_pc)).upper() if c_pc else ""
+        if not street:
+            continue
+        number = _clean(r.get(c_num)) if c_num else ""
+        holder = " ".join(x for x in (_clean(r.get(c_first)) if c_first else "", _clean(r.get(c_last)) if c_last else "") if x)
+        out_rows.append({
+            "Licence number": _clean(r.get(c_no)) if c_no else "",
+            "Licence type": "HMO",
+            "Licence status": "",
+            "Property address": ", ".join(x for x in (f"{number} {street}".strip(), "Leicester", postcode) if x),
+            "Postcode": postcode,
+            "Licence holder": holder,
+            "Managing agent": "",
+            "Date issued": _iso(r.get(c_iss), dayfirst=False) if c_iss else "",
+            "Expiry date": _iso(r.get(c_exp), dayfirst=False) if c_exp else "",
+            "Maximum number of persons": _clean(r.get(c_occ)) if c_occ else "",
+            "Maximum number of households": _clean(r.get(c_hh)) if c_hh else "",
+        })
+    return pd.DataFrame(out_rows, columns=CANONICAL_COLUMNS)
+
+
+# --------------------------------------------------------------------------
+# Sheffield (dated .xlsx linked from the council's HMO page)
+# --------------------------------------------------------------------------
+
+SHEFFIELD_HMO_PAGE = "https://www.sheffield.gov.uk/hmo"
+_SHEFFIELD_DATE_RE = re.compile(r"(\d{1,2})-([a-z]+)-(\d{4})\.xlsx?$", re.IGNORECASE)
+
+
+def find_sheffield_register_link(html: str) -> str | None:
+    """The filename carries the extract date
+    (``hmo-licences-2-november-2026.xlsx``) and changes with each release, so
+    it is discovered from the page rather than hardcoded.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    for a in soup.select("a[href]"):
+        href = str(a["href"])
+        if re.search(r"hmo-licences.*\.xlsx?$", href, re.IGNORECASE):
+            return "https://www.sheffield.gov.uk" + href if href.startswith("/") else href
+    return None
+
+
+def sheffield_snapshot_date(url: str) -> dt.date | None:
+    m = _SHEFFIELD_DATE_RE.search(url)
+    if not m:
+        return None
+    try:
+        return dt.datetime.strptime(f"{m.group(1)} {m.group(2)} {m.group(3)}", "%d %B %Y").date()
+    except ValueError:
+        return None
+
+
+def normalise_sheffield_register(raw: pd.DataFrame) -> pd.DataFrame:
+    """Header-less read of the sheet. The header row has "Full Address" over
+    the house number; the address spans three columns (sub-unit such as
+    "Flat 1b", number, street) and the sub-unit column has no header. No
+    licence holder is published; the type is left as plain "HMO".
+    """
+    header_idx = next(
+        (i for i, row in raw.iterrows() if any(_clean(v).lower() == "postcode" for v in row.values)),
+        None,
+    )
+    if header_idx is None:
+        return pd.DataFrame(columns=CANONICAL_COLUMNS)
+    header = [_clean(v).lower() for v in raw.iloc[header_idx].values]
+
+    def idx(name: str) -> int | None:
+        return header.index(name) if name in header else None
+
+    i_pc, i_occ = idx("postcode"), idx("permitted occupants")
+    i_iss, i_exp, i_no = idx("licence issue date"), idx("licence expiry date"), idx("licence number")
+    i_addr = idx("full address")
+    out_rows: list[dict[str, str]] = []
+    for _, r in raw.iloc[header_idx + 1:].iterrows():
+        vals = list(r.values)
+        postcode = _clean(vals[i_pc]).upper() if i_pc is not None else ""
+        # Address parts: everything before the postcode column.
+        parts = [_clean(v) for v in vals[: i_pc if i_pc is not None else (i_addr or 0) + 2]]
+        parts = [p for p in parts if p]
+        if not parts:
+            continue
+        sub_unit = parts[0] if i_addr is not None and _clean(vals[0]) and i_addr > 0 else ""
+        rest = parts[1:] if sub_unit else parts
+        line = " ".join(rest)
+        address = ", ".join(x for x in (sub_unit, line, "Sheffield", postcode) if x)
+        out_rows.append({
+            "Licence number": _clean(vals[i_no]) if i_no is not None else "",
+            "Licence type": "HMO",
+            "Licence status": "",
+            "Property address": address,
+            "Postcode": postcode,
+            "Licence holder": "",
+            "Managing agent": "",
+            "Date issued": _iso(vals[i_iss], dayfirst=False) if i_iss is not None else "",
+            "Expiry date": _iso(vals[i_exp], dayfirst=False) if i_exp is not None else "",
+            "Maximum number of persons": _clean(vals[i_occ]) if i_occ is not None else "",
+            "Maximum number of households": "",
+        })
+    return pd.DataFrame(out_rows, columns=CANONICAL_COLUMNS)
+
+
+# --------------------------------------------------------------------------
+# Bath and North East Somerset (public JSON API, live)
+# --------------------------------------------------------------------------
+
+BATHNES_API = "https://api.bathnes.gov.uk/WebAPI/api/GeoDataAPI/v2/hmodata"
+
+
+def fetch_bathnes_register(session: Any, *, pause_s: float = 0.5) -> list[dict[str, Any]]:
+    """One search per ward (from the API's own dropdown list), de-duplicated
+    on the licence reference. Per-ward queries keep each response under the
+    API's result cap ("ToManyResults").
+    """
+    wards = session.get(f"{BATHNES_API}/get_search_dropdowns", timeout=60).json()["wards"]
+    by_ref: dict[str, dict[str, Any]] = {}
+    for ward in wards:
+        resp = session.post(f"{BATHNES_API}/search/", json={"ward": ward}, timeout=120)
+        resp.raise_for_status()
+        rows = resp.json()
+        if not isinstance(rows, list):
+            raise RuntimeError(f"B&NES API returned {str(rows)[:120]!r} for ward {ward!r}")
+        for row in rows:
+            by_ref[str(row.get("refval"))] = row
+        time.sleep(pause_s)
+    return list(by_ref.values())
+
+
+def normalise_bathnes_register(rows: list[dict[str, Any]]) -> pd.DataFrame:
+    """``hmoaddress`` is carriage-return separated with the postcode on the
+    last line. B&NES runs mandatory HMO licensing only (its additional scheme
+    ended in 2023), which the API's own licence type confirms.
+    """
+    out_rows: list[dict[str, str]] = []
+    for r in rows:
+        lines = [_clean(x) for x in str(r.get("hmoaddress") or "").replace("\n", "\r").split("\r")]
+        lines = [x for x in lines if x]
+        if not lines:
+            continue
+        address = ", ".join(lines)
+        m = _POSTCODE_RE.search(address)
+        out_rows.append({
+            "Licence number": _clean(r.get("refval")),
+            "Licence type": _clean(r.get("licntype_text_dd")),
+            "Licence status": "",
+            "Property address": address,
+            "Postcode": f"{m.group(1)} {m.group(2)}".upper() if m else "",
+            "Licence holder": "",
+            "Managing agent": _clean(r.get("agentname")),
+            "Date issued": _iso(r.get("commend"), dayfirst=False),
+            "Expiry date": _iso(r.get("expiryd"), dayfirst=False),
+            "Maximum number of persons": "",
+            "Maximum number of households": "",
+        })
+    return pd.DataFrame(out_rows, columns=CANONICAL_COLUMNS)

@@ -23,10 +23,10 @@ registers:
   council: Lambeth
   snapshot_date: '2026-07-29'
   wdtk_source: https://www.whatdotheyknow.com/request/hmo_licence_register_full_csvexc_7#incoming-3500822
-- path: sheffield_hmo_register.xlsx
+- path: sheffield_licence_register.csv
   council: Sheffield
-  snapshot_date: '2026-09-03'
-  wdtk_source: https://www.whatdotheyknow.com/request/hmo_licensing_register_section_2_3#incoming-3590147
+  snapshot_date: '2026-11-02'
+  wdtk_source: https://www.sheffield.gov.uk/sites/default/files/2026-11/hmo-licences-2-november-2026.xlsx
 - path: southwark_hmo_register.xlsx
   council: Southwark
   snapshot_date: '2026-04-29'
@@ -67,3 +67,15 @@ registers:
   council: Cheltenham
   snapshot_date: '2026-10-06'
   wdtk_source: https://www.whatdotheyknow.com/request/hmo_register_2026_2027#incoming-3584129
+- path: camden_licence_register.csv
+  council: Camden
+  snapshot_date: '2026-11-21'
+  wdtk_source: https://opendata.camden.gov.uk/api/v3/views/x43g-c2rf/export.csv?accessType=DOWNLOAD
+- path: leicester_licence_register.csv
+  council: Leicester
+  snapshot_date: '2026-11-10'
+  wdtk_source: https://data.leicester.gov.uk/api/explore/v2.1/catalog/datasets/public-register-of-licenced-hmos/exports/csv?use_labels=true
+- path: bathnes_licence_register.csv
+  council: Bath and North East Somerset
+  snapshot_date: '2026-11-27'
+  wdtk_source: https://api.bathnes.gov.uk/WebAPI/api/GeoDataAPI/v2/hmodata/search/

@@ -3,12 +3,22 @@ BASE_URL = "https://www.openrent.co.uk"
 SEARCH_PATH = "/properties-to-rent/"
 
 # Ground-truth-covered areas: Liverpool (with key postcode districts) first,
-# followed by every council whose HMO / selective / additional register is indexed.
+# then councils whose register the pi refreshes automatically from the
+# council's own publication (no FOI, so it never goes stale: Nottingham,
+# Camden, Leicester, Sheffield, Bath and North East Somerset - see
+# scripts/acquire_council_registers.py), then every other council whose
+# register is indexed.
 # Scraped first, and always finished before SECONDARY_LOCATIONS below.
 PRIORITY_LOCATIONS = [
     # Liverpool (highest priority — primary mandatory-HMO breach cluster)
     "Liverpool", "L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8",
     "L13", "L15", "L17", "L18", "L19", "L25",
+    # Camden (weekly open-data register)
+    "Camden", "NW1", "NW3", "NW5", "NW6", "WC1",
+    # Leicester (open-data register)
+    "Leicester", "LE1", "LE2", "LE3", "LE4", "LE5",
+    # Bath and North East Somerset (live council API)
+    "Bath", "BA1", "BA2",
     # Birmingham
     "Birmingham", "B1", "B5", "B12", "B13", "B15", "B16", "B17", "B29",
     # Nottingham
@@ -34,7 +44,7 @@ PRIORITY_LOCATIONS = [
 # Areas with no loaded register yet (or active FOI requests).
 SECONDARY_LOCATIONS = [
     "Leeds", "Bristol", "Newham", "Salford",
-    "Leicester", "Newcastle", "Coventry", "Portsmouth",
+    "Newcastle", "Coventry", "Portsmouth",
 ]
 
 SCRAPE_SECONDARY = True

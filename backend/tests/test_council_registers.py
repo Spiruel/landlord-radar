@@ -4,6 +4,14 @@ import pandas as pd
 
 from landlord_radar.council_registers import (
     CANONICAL_COLUMNS,
+    camden_snapshot_date,
+    find_sheffield_register_link,
+    leicester_snapshot_date,
+    normalise_bathnes_register,
+    normalise_camden_register,
+    normalise_leicester_register,
+    normalise_sheffield_register,
+    sheffield_snapshot_date,
     fetch_lar_register,
     find_nottingham_register_link,
     normalise_lar_register,
@@ -156,3 +164,96 @@ def test_block_licence_rows_sharing_one_reference_stay_distinct(tmp_path):
     assert len(ids) == len(set(ids)) == 12
     assert sum(i.startswith("BL01@") for i in ids) == 3
     assert "REF5" in ids
+
+
+# --------------------------------------------------------------------------
+# Camden / Leicester / Sheffield / Bath and North East Somerset
+# --------------------------------------------------------------------------
+
+
+def test_camden_keeps_pending_renewals_and_blanks_zero_caps():
+    raw = pd.DataFrame([
+        {"Licence Number": "115353", "Type Of Licence": "Additional HMO Licence",
+         "Status": "Licence Granted - In Force", "Property Address": "Flat 19 37 Camden Road London NW1 9LR",
+         "Name Of Licence Holder": "A Holder", "Name Of Person Managing": None,
+         "Maximum Number Of Persons": "5", "Commencement Date": "19/06/2025", "End Date": "18/06/2030"},
+        {"Licence Number": "125941", "Type Of Licence": "HMO Mandatory Licensing",
+         "Status": "Licence renewal applied for", "Property Address": "293 Gray's Inn Road London WC1X 8QF",
+         "Name Of Licence Holder": "B Holder", "Name Of Person Managing": "B Holder",
+         "Maximum Number Of Persons": "0", "Commencement Date": None, "End Date": None},
+    ])
+    out = normalise_camden_register(raw)
+    assert list(out.columns) == CANONICAL_COLUMNS
+    assert len(out) == 2  # pending renewal kept: a duly made application is a defence
+    assert out.loc[0, "Postcode"] == "NW1 9LR"
+    assert out.loc[0, "Date issued"] == "2025-06-19" and out.loc[0, "Expiry date"] == "2030-06-18"
+    assert out.loc[1, "Maximum number of persons"] == ""
+    assert camden_snapshot_date({"rowsUpdatedAt": 1795250144}) == dt.date(2026, 11, 21)
+
+
+def test_leicester_tolerates_bom_and_typo_headers():
+    raw = pd.DataFrame([{
+        "\ufeffLicence Number": "L1447", "Date Issed": "2021-12-13", "Licence Expiry Date": "2026-12-13",
+        "Street Name": "Fosse Road South", "Property Number": "190", "Postcode": "le3 0fr",
+        "0ccupiers": "6", "Households": "6", "Landlord Last Name": "Singh", "Landlord First Name": "Herdev",
+    }])
+    out = normalise_leicester_register(raw)
+    row = out.iloc[0]
+    assert row["Licence number"] == "L1447"
+    assert row["Property address"] == "190 Fosse Road South, Leicester, LE3 0FR"
+    assert row["Licence holder"] == "Herdev Singh"
+    assert row["Licence type"] == "HMO"  # scheme not published, so not guessed
+    assert (row["Maximum number of persons"], row["Maximum number of households"]) == ("6", "6")
+    assert leicester_snapshot_date({"metas": {"default": {"modified": "2026-11-10T08:50:06+00:00"}}}) == dt.date(2026, 11, 10)
+
+
+def _sheffield_raw() -> pd.DataFrame:
+    rows = [
+        [None, "Full Address", None, "Postcode", "Permitted Occupants",
+         "Licence issue date", "Licence expiry date", "Licence number"],
+        ["Flat 1b", "1", "Abbeydale Road", "S7 1FA", "7", "2023-11-17 00:00:00", "2028-06-20 00:00:00", "6272"],
+        [None, "14", "Clementson Road", "S10 1GS", "5", "2024-01-02 00:00:00", "2029-01-01 00:00:00", "7001"],
+    ]
+    return pd.DataFrame(rows, dtype=object)
+
+
+def test_sheffield_joins_sub_unit_number_and_street():
+    out = normalise_sheffield_register(_sheffield_raw())
+    assert out["Property address"].tolist() == [
+        "Flat 1b, 1 Abbeydale Road, Sheffield, S7 1FA",
+        "14 Clementson Road, Sheffield, S10 1GS",
+    ]
+    assert out.loc[0, "Licence number"] == "6272"
+    assert out.loc[0, "Expiry date"] == "2028-06-20"
+
+
+def test_sheffield_link_and_snapshot_date_come_from_filename():
+    html = '<a href="/sites/default/files/2026-11/hmo-licences-2-november-2026.xlsx">HMO licences (Excel)</a>'
+    url = find_sheffield_register_link(html)
+    assert url == "https://www.sheffield.gov.uk/sites/default/files/2026-11/hmo-licences-2-november-2026.xlsx"
+    assert sheffield_snapshot_date(url) == dt.date(2026, 11, 2)
+    assert find_sheffield_register_link('<a href="/other.pdf">x</a>') is None
+
+
+def test_bathnes_splits_carriage_return_address():
+    rows = [{
+        "refval": "23/01265/HMO", "hmoaddress": "40 Brook Road\rTwerton\rBath\rBath And North East Somerset\rBA2 3RS\r",
+        "licntype_text_dd": "Mandatory HMO Licence", "agentname": "Agent Ltd",
+        "commend": "2023-08-12T00:00:00", "expiryd": "2028-08-11T00:00:00",
+    }]
+    row = normalise_bathnes_register(rows).iloc[0]
+    assert row["Property address"] == "40 Brook Road, Twerton, Bath, Bath And North East Somerset, BA2 3RS"
+    assert row["Postcode"] == "BA2 3RS"
+    assert row["Expiry date"] == "2028-08-11"
+
+
+def test_sheffield_canonical_csv_loads_through_ingest(tmp_path):
+    path = tmp_path / "sheffield.csv"
+    canon = normalise_sheffield_register(_sheffield_raw())
+    pd.concat([canon] * 5, ignore_index=True).to_csv(path, index=False)
+    load = load_register(path, council="Sheffield", snapshot_date=dt.date(2026, 11, 2))
+    lic = load.licences[0]
+    assert lic.address.street_key == "abbeydale rd"
+    assert lic.address.number_key == "1"
+    assert lic.max_persons == 7
+    assert lic.scheme is SchemeType.UNKNOWN

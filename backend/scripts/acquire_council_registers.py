@@ -6,6 +6,7 @@ data/registers_manifest.yaml.
 Run:
     uv run python scripts/acquire_council_registers.py nottingham
     uv run python scripts/acquire_council_registers.py liverpool   # several hours (HMO + selective)
+    uv run python scripts/acquire_council_registers.py camden leicester sheffield bathnes
 
 See ``landlord_radar.council_registers`` for why each source looks the way it
 does. This only acquires and writes snapshots; load them into the store with
@@ -20,12 +21,25 @@ import datetime as dt
 import io
 import json
 import pathlib
-import sys
 
 import pandas as pd
 from curl_cffi import requests as cffi_requests
 
 from landlord_radar.council_registers import (
+    CAMDEN_CSV_URL,
+    CAMDEN_META_URL,
+    LEICESTER_CSV_URL,
+    LEICESTER_META_URL,
+    SHEFFIELD_HMO_PAGE,
+    camden_snapshot_date,
+    fetch_bathnes_register,
+    find_sheffield_register_link,
+    leicester_snapshot_date,
+    normalise_bathnes_register,
+    normalise_camden_register,
+    normalise_leicester_register,
+    normalise_sheffield_register,
+    sheffield_snapshot_date,
     NOTTINGHAM_LICENSING_PAGE,
     NOTTINGHAM_ARCGIS_LAYER,
     NOTTINGHAM_SELECTIVE_LAYER,
@@ -38,10 +52,10 @@ from landlord_radar.council_registers import (
     nottingham_snapshot_date,
 )
 
+from landlord_radar.manifest import update_manifest_file
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
-sys.path.insert(0, str(ROOT / "scripts"))
-from sync_wdtk_registers import _update_manifest_file  # noqa: E402
 
 
 def acquire_nottingham(session) -> dict[str, str]:
@@ -105,6 +119,74 @@ def acquire_liverpool(session, *, snap: dt.date | None = None) -> dict[str, str]
     }
 
 
+def _write(out: pd.DataFrame, name: str) -> pathlib.Path:
+    if out.empty:
+        raise RuntimeError(f"{name}: no licence rows parsed - refusing to overwrite the snapshot")
+    path = DATA_DIR / name
+    out.to_csv(path, index=False)
+    return path
+
+
+def acquire_camden(session) -> dict[str, str]:
+    """Weekly Socrata export; snapshot is the dataset's own last-update date."""
+    meta = session.get(CAMDEN_META_URL, timeout=60)
+    meta.raise_for_status()
+    snap = camden_snapshot_date(meta.json())
+    if snap is None:
+        raise RuntimeError("Camden metadata has no rowsUpdatedAt")
+    resp = session.get(CAMDEN_CSV_URL, timeout=180)
+    resp.raise_for_status()
+    out = normalise_camden_register(pd.read_csv(io.BytesIO(resp.content), dtype=str))
+    path = _write(out, "camden_licence_register.csv")
+    print(f"Camden: {len(out)} licences ({out['Licence type'].value_counts().to_dict()}), snapshot {snap}")
+    return {"path": path.name, "snapshot_date": snap.isoformat(), "wdtk_source": CAMDEN_CSV_URL}
+
+
+def acquire_leicester(session) -> dict[str, str]:
+    meta = session.get(LEICESTER_META_URL, timeout=60)
+    meta.raise_for_status()
+    snap = leicester_snapshot_date(meta.json())
+    if snap is None:
+        raise RuntimeError("Leicester metadata has no modified date")
+    resp = session.get(LEICESTER_CSV_URL, timeout=180)
+    resp.raise_for_status()
+    out = normalise_leicester_register(pd.read_csv(io.BytesIO(resp.content), sep=";", dtype=str))
+    path = _write(out, "leicester_licence_register.csv")
+    print(f"Leicester: {len(out)} licences, snapshot {snap}")
+    return {"path": path.name, "snapshot_date": snap.isoformat(), "wdtk_source": LEICESTER_CSV_URL}
+
+
+def acquire_sheffield(session) -> dict[str, str]:
+    """Replaces the FOI copy: the council now links a dated .xlsx itself."""
+    page = session.get(SHEFFIELD_HMO_PAGE, timeout=60)
+    page.raise_for_status()
+    url = find_sheffield_register_link(page.text)
+    if not url:
+        raise RuntimeError("No HMO licences .xlsx link on Sheffield's HMO page")
+    snap = sheffield_snapshot_date(url)
+    if snap is None:
+        raise RuntimeError(f"Could not read the extract date from {url}")
+    resp = session.get(url, timeout=180)
+    resp.raise_for_status()
+    out = normalise_sheffield_register(pd.read_excel(io.BytesIO(resp.content), header=None, dtype=str))
+    path = _write(out, "sheffield_licence_register.csv")
+    print(f"Sheffield: {len(out)} licences ({url}), snapshot {snap}")
+    return {"path": path.name, "snapshot_date": snap.isoformat(), "wdtk_source": url}
+
+
+def acquire_bathnes(session) -> dict[str, str]:
+    """Live API, so the snapshot is the day it was fetched."""
+    snap = dt.date.today()
+    out = normalise_bathnes_register(fetch_bathnes_register(session))
+    path = _write(out, "bathnes_licence_register.csv")
+    print(f"Bath and North East Somerset: {len(out)} licences, snapshot {snap}")
+    return {
+        "path": path.name,
+        "snapshot_date": snap.isoformat(),
+        "wdtk_source": "https://api.bathnes.gov.uk/WebAPI/api/GeoDataAPI/v2/hmodata/search/",
+    }
+
+
 ONS_SERVICES = "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services"
 
 # Liverpool's 2022 selective designation names 16 wards as drawn before the
@@ -163,7 +245,10 @@ def acquire_boundaries(session) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("councils", nargs="+", choices=["nottingham", "liverpool", "boundaries"])
+    ap.add_argument(
+        "councils", nargs="+",
+        choices=["nottingham", "liverpool", "camden", "leicester", "sheffield", "bathnes", "boundaries"],
+    )
     ap.add_argument("--liverpool-snapshot", type=dt.date.fromisoformat, default=None,
                     help="Resume a Liverpool crawl started on this date (reuses its cache).")
     args = ap.parse_args()
@@ -177,8 +262,16 @@ def main() -> None:
             acquire_boundaries(session)
         elif c == "liverpool":
             updates["Liverpool"] = acquire_liverpool(session, snap=args.liverpool_snapshot)
+        elif c == "camden":
+            updates["Camden"] = acquire_camden(session)
+        elif c == "leicester":
+            updates["Leicester"] = acquire_leicester(session)
+        elif c == "sheffield":
+            updates["Sheffield"] = acquire_sheffield(session)
+        elif c == "bathnes":
+            updates["Bath and North East Somerset"] = acquire_bathnes(session)
     if updates:
-        _update_manifest_file(DATA_DIR / "registers_manifest.yaml", updates)
+        update_manifest_file(DATA_DIR / "registers_manifest.yaml", updates)
 
 
 if __name__ == "__main__":

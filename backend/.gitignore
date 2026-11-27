@@ -33,3 +33,7 @@ data/*_register.csv
 data/wdtk_*.csv
 data/parquet/*.parquet
 data/evidence_snapshots/
+data/*.duckdb.bak-*
+data/pi_registers/
+data/registers_refresh.log
+data/registers_refresh.pid

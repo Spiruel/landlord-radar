@@ -11,12 +11,21 @@
 #   scripts/sync_pi.sh stop              # stop it
 #   scripts/sync_pi.sh pull              # copy scraper results back to this machine
 #   scripts/sync_pi.sh cron              # set up a weekly cron job on the pi to run it automatically
+#   scripts/sync_pi.sh registers         # refresh self-published council registers on the pi now (backgrounded)
+#   scripts/sync_pi.sh registers-cron    # refresh them automatically on the 2nd of every month
+#   scripts/sync_pi.sh pull-registers    # copy refreshed registers back and merge the manifest
 #   scripts/sync_pi.sh push run          # chain steps in one call
 #
 # Configure via environment variables (all have defaults):
 #   PI_HOST   - default raspberrypi.local
 #   PI_USER   - default pi
 #   PI_DIR    - remote path for the repo, default ~/landlord-radar
+#   REGISTER_COUNCILS - councils for `registers`, default
+#                       "nottingham camden leicester sheffield bathnes"
+#                       (choices: see scripts/acquire_council_registers.py).
+#                       Liverpool is left out: its LAR portal now answers
+#                       scripts with an AWS WAF challenge and its robots.txt
+#                       disallows all crawling.
 #
 # What this does NOT do: install uv on the pi, or touch git history there.
 # Run `setup` once after the first `push` to create the pi's own (ARM-native
@@ -37,6 +46,25 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRAPER_DIR="openrent_hmo_scraper"
 PIDFILE="${SCRAPER_DIR}/scraper.pid"
 LOGFILE="${SCRAPER_DIR}/scraper.log"
+
+# Council registers that councils publish themselves (no FOI needed). The
+# fetchers only need pandas/bs4/curl_cffi/xlrd/pyyaml, so they run in a
+# throwaway uv environment instead of the full backend one (torch etc. are
+# too heavy for the pi).
+REGISTER_COUNCILS="${REGISTER_COUNCILS:-nottingham camden leicester sheffield bathnes}"
+REG_LOG="data/registers_refresh.log"
+REG_PID="data/registers_refresh.pid"
+REG_RUN="env PYTHONPATH=src PYTHONUNBUFFERED=1 uv run --isolated --no-project --python 3.12 --with pandas --with beautifulsoup4 --with curl-cffi --with xlrd --with openpyxl --with pyyaml python scripts/acquire_council_registers.py"
+# Files each acquirer writes into data/ (see acquire_council_registers.py).
+REG_FILES=(
+  data/nottingham_licence_register.csv
+  data/nottingham_hmo_register.xls
+  data/camden_licence_register.csv
+  data/leicester_licence_register.csv
+  data/sheffield_licence_register.csv
+  data/bathnes_licence_register.csv
+  data/liverpool_licence_register.csv
+)
 
 # Excludes for the push direction. Notably .venv: a virtualenv built on
 # this machine's architecture will not run on the pi's (nor vice versa) -
@@ -63,7 +91,7 @@ EXCLUDES=(
 )
 
 usage() {
-  sed -n '2,25p' "${BASH_SOURCE[0]}"
+  sed -n '2,35p' "${BASH_SOURCE[0]}"
   exit 1
 }
 
@@ -169,6 +197,75 @@ cmd_pull() {
     "${REPO_ROOT}/${SCRAPER_DIR}/"
 }
 
+cmd_registers() {
+  echo "Refreshing council registers on the pi: ${REGISTER_COUNCILS}"
+  check_reachable
+  ssh "${SSH_OPTS[@]}" "$PI_TARGET" "bash -lc '
+    cd ${PI_DIR}
+    if [ -f ${REG_PID} ] && kill -0 \"\$(cat ${REG_PID})\" 2>/dev/null; then
+      echo \"Register refresh already running (PID \$(cat ${REG_PID})).\"
+      exit 1
+    fi
+    nohup ${REG_RUN} ${REGISTER_COUNCILS} > ${REG_LOG} 2>&1 < /dev/null &
+    disown
+    echo \$! > ${REG_PID}
+    echo \"Started, PID \$(cat ${REG_PID}). Log: ${PI_DIR}/${REG_LOG}\"
+  '"
+}
+
+cmd_registers_cron() {
+  echo "Setting up monthly register refresh on the pi (2nd of each month, 01:00)..."
+  check_reachable
+  ssh "${SSH_OPTS[@]}" "$PI_TARGET" "bash -lc '
+    CRON_CMD=\"0 1 2 * * bash -lc \\\"cd ${PI_DIR} && ${REG_RUN} ${REGISTER_COUNCILS} > ${REG_LOG} 2>&1\\\"\"
+    (crontab -l 2>/dev/null | grep -v \"acquire_council_registers.py\"; echo \"\$CRON_CMD\") | crontab -
+    echo \"Current crontab:\"
+    crontab -l
+  '"
+}
+
+cmd_pull_registers() {
+  echo "Pulling refreshed registers back from ${PI_TARGET}:${PI_DIR}/data"
+  check_reachable
+  local staging="${REPO_ROOT}/data/pi_registers"
+  mkdir -p "$staging"
+  local remote=()
+  for f in "${REG_FILES[@]}" data/registers_manifest.yaml "${REG_LOG}"; do
+    remote+=("${PI_TARGET}:${PI_DIR}/${f}")
+  done
+  rsync -avz --ignore-missing-args "${remote[@]}" "${staging}/"
+  # Merge rather than overwrite: the local manifest may hold newer entries
+  # (e.g. WDTK registers) than the pi's copy from the last push. Only take a
+  # council's entry from the pi when its snapshot is newer, and move that
+  # council's register file into data/ alongside it.
+  (cd "$REPO_ROOT" && uv run python - "$staging" <<'PY'
+import pathlib, shutil, sys, yaml
+from landlord_radar.manifest import update_manifest_file
+staging = pathlib.Path(sys.argv[1])
+data = pathlib.Path("data")
+pi_manifest = staging / "registers_manifest.yaml"
+if not pi_manifest.exists():
+    sys.exit("No manifest pulled from the pi - has a register refresh run there?")
+local = {r["council"]: r for r in (yaml.safe_load((data / "registers_manifest.yaml").read_text()) or {}).get("registers", [])}
+updates = {}
+for row in (yaml.safe_load(pi_manifest.read_text()) or {}).get("registers", []):
+    src = staging / row["path"]
+    if not src.exists():
+        continue
+    if str(row["snapshot_date"]) > str(local.get(row["council"], {}).get("snapshot_date", "")):
+        shutil.copy2(src, data / row["path"])
+        updates[row["council"]] = {k: str(v) for k, v in row.items() if k in ("path", "snapshot_date", "wdtk_source")}
+if updates:
+    update_manifest_file(data / "registers_manifest.yaml", updates)
+    for c, u in updates.items():
+        print(f"  {c}: {u['path']} snapshot {u['snapshot_date']}")
+    print("Now load them into the store: uv run python scripts/sync_wdtk_registers.py")
+else:
+    print("No newer registers on the pi.")
+PY
+  )
+}
+
 if [ "$#" -eq 0 ]; then
   usage
 fi
@@ -182,6 +279,9 @@ for step in "$@"; do
     stop)   cmd_stop ;;
     pull)   cmd_pull ;;
     cron)   cmd_cron ;;
+    registers)      cmd_registers ;;
+    registers-cron) cmd_registers_cron ;;
+    pull-registers) cmd_pull_registers ;;
     *) echo "Unknown command: $step" >&2; usage ;;
   esac
 done
