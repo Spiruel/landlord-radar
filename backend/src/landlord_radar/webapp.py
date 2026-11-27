@@ -432,7 +432,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
                max_by(street_key, seen) AS street_key,
                max_by(property_type, seen) AS property_type,
                max_by(tenure, seen) AS tenure,
-               max_by(description, seen) AS description
+               max_by(description, seen) AS description,
+               max(seen) AS advert_last_seen
         FROM listings
         GROUP BY listing_id
         """
@@ -1028,6 +1029,11 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
             "bedrooms": b_val,
             "rent_pcm": round(r_val, 0) if r_val is not None else None,
             "url": str(row.get("url") or ""),
+            "advert_last_seen": (
+                str(c_info.get("advert_last_seen"))[:10]
+                if c_info.get("advert_last_seen") is not None and pd.notna(c_info.get("advert_last_seen"))
+                else None
+            ),
             "agent_name": agent,
             "cluster_id": agent_to_cluster.get(agent, f"agent:{agent}"),
             "lat": f_lat,

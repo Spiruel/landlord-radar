@@ -333,3 +333,20 @@ def test_statutory_exemption_and_sv_mismatch_cap():
     res_miss = recalibrate_property(sv_miss_prop, "2026-11-17")
     assert res_miss["location_basis"] == "street_wide_zero_licences"
     assert res_miss["calibrated_flags"][0]["p_identity"] == 0.85
+
+
+def test_needs_streetview_check_only_for_unsettled_unchecked_address_findings():
+    from landlord_radar.calibration import needs_streetview_check
+
+    base = {
+        "street_alternative_status": "weaker_match",
+        "calibrated_flags": [{"kind": "no_licence_mandatory", "status": "active"}],
+        "sv_verification": None,
+    }
+    assert needs_streetview_check(base)
+    assert needs_streetview_check({**base, "street_alternative_status": "neutral"})
+    # Already checked (any outcome), address irrelevant, or advert-only finding: not pending.
+    assert not needs_streetview_check({**base, "sv_verification": {"status": "ambiguous_terrace"}})
+    assert not needs_streetview_check({**base, "street_alternative_status": "stronger_match"})
+    assert not needs_streetview_check({**base, "calibrated_flags": [{"kind": "discriminatory_terms", "status": "active"}]})
+    assert not needs_streetview_check({**base, "calibrated_flags": [{"kind": "no_licence_mandatory", "status": "paused"}]})

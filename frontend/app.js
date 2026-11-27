@@ -786,8 +786,9 @@
           <span><strong>${p.rent_pcm ? "£" + Math.round(p.rent_pcm) + "/mo" : "Rent N/A"}</strong></span>
           <span>${p.bedrooms ? p.bedrooms + " beds" : "Room let"}</span>
           <span>Landlord: <strong>${esc(p.agent_name)}</strong>${portCount > 1 ? ` (${portCount})` : ""}</span>
+          ${p.advert_last_seen ? `<span>Advert seen ${esc(fmtDate(p.advert_last_seen))}</span>` : ""}
         </div>
-        <div class="chips-row">${(() => { const ab = addressBasis(p); return `<span class="chip ${ab.cls}" title="${esc(ab.text)}">${esc(ab.label)}</span>`; })()}${svBadgeHtml}${priorBadgeHtml}${simBadgeHtml}${chips}</div>
+        <div class="chips-row">${(() => { const ab = addressBasis(p); return `<span class="chip ${ab.cls}" title="${esc(ab.text)}">${esc(ab.label)}</span>`; })()}${p.sv_check_pending ? `<span class="chip sv-pending" title="A Street View photo check could settle the address but hasn't run yet">Street View check pending</span>` : ""}${svBadgeHtml}${priorBadgeHtml}${simBadgeHtml}${chips}</div>
         <div class="card-time">
           <span>${tier === "likely_illegal" ? "Classified" : "Flagged"} ${fmtDate(p.detected_at)} (${detectedDays}d ago)</span>
           <span class="chip ${regBadgeCls}">${esc(regText)}</span>
@@ -1044,15 +1045,23 @@
       ? `Classified as ${tierLabel} on`
       : "Flagged High Priority on";
 
+    const advertDays = p.advert_last_seen ? daysBetween(p.advert_last_seen) : null;
     const evidenceDateLines = [
+      p.advert_last_seen
+        ? `Advert last seen on OpenRent ${fmtDate(p.advert_last_seen)} (${advertDays === 0 ? "today" : advertDays + " days ago"})`
+        : null,
       `${classifiedVerb} ${fmtDate(p.detected_at)} (${detectedDays} days ago)`,
       `Evidence & rules checked ${fmtDate(p.detected_at)}`,
       p.register_snapshot_date ? `Council register from ${fmtDate(p.register_snapshot_date)}` : "No council register",
       svDateStr ? `Street View checked ${fmtDate(sv.verified_at)}` : null,
     ].filter(Boolean);
 
-    const caveatHtml = detectedDays > 0
-      ? `<div class="freshness-caveat"><strong>Check for changes since ${fmtDate(p.detected_at)}:</strong> ${detectedDays} days have passed since this evidence was checked. A landlord may have registered an HMO licence or EPC exemption since — use <strong>Check It Yourself</strong> below to confirm live records.</div>`
+    const caveatSince = p.advert_last_seen || p.detected_at;
+    const caveatDays = p.advert_last_seen ? advertDays : detectedDays;
+    const caveatHtml = caveatDays > 0
+      ? `<div class="freshness-caveat"><strong>Check for changes since ${fmtDate(caveatSince)}:</strong> ${p.advert_last_seen
+          ? `this advert was last seen on OpenRent ${caveatDays} days ago and may no longer be listed. The finding describes the property as advertised on that date.`
+          : `${caveatDays} days have passed since this evidence was checked.`} A landlord may have registered an HMO licence or EPC exemption since — use <strong>Check It Yourself</strong> below to confirm live records.</div>`
       : "";
 
     // 4. Check It Yourself
@@ -1125,6 +1134,7 @@
         <div class="address-basis address-basis-${addr.key}">
           <div class="address-basis-head"><span class="chip ${addr.cls}">${esc(addr.label)}</span></div>
           <p>${esc(addr.text)}</p>
+          ${p.sv_check_pending ? `<p class="sv-pending-note"><span class="chip sv-pending">Street View check pending</span> Comparing the advert's photos with Street View could pin down which house this is, but that check hasn't run yet. Until it does, treat the address as unconfirmed.</p>` : ""}
           ${addr.links && addr.links.length ? `<div class="address-basis-links">${addr.links.map(([t, u]) => `<a class="btn btn-sm" href="${esc(u)}" target="_blank" rel="noopener">${esc(t)} ↗</a>`).join("")}</div>` : ""}
         </div>
       </div>

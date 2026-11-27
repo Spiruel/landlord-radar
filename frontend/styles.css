@@ -1556,3 +1556,6 @@ a {
   line-height: 1.5;
   color: var(--text-1);
 }
+
+.chip.sv-pending { background: transparent; border: 1px dashed var(--priority, #b7791f); color: var(--priority, #b7791f); }
+.sv-pending-note { margin-top: 8px; font-size: 0.9em; }

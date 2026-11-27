@@ -18,7 +18,7 @@ import urllib.parse
 import pandas as pd
 import requests
 
-from landlord_radar.calibration import recalibrate_payload, sanitise_public_payload
+from landlord_radar.calibration import needs_streetview_check, recalibrate_payload, sanitise_public_payload
 from landlord_radar.store import connect, upsert_streetview_verifications
 from landlord_radar.streetview import (
     LocalFrontageVisionModel,
@@ -108,16 +108,10 @@ def main() -> int:
 
     raw_by_id = {str(p["listing_id"]): p for p in raw_data.get("properties") or []}
     targets: list[dict[str, Any]] = []
-    catalog = calibrated.get("rule_catalog") or raw_data.get("rule_catalog") or {}
-    address_kinds = {k for k, v in catalog.items() if v.get("scope") in ("licence", "door")}
     for p in calibrated.get("properties") or []:
         if args.unsettled_addresses:
-            sv0 = p.get("sv_verification") or {}
-            kinds = {f.get("kind") for f in p.get("calibrated_flags") or [] if f.get("status") != "paused"}
-            if (sv0.get("status") or not (kinds & address_kinds)
-                    or p.get("street_alternative_status") not in ("weaker_match", "neutral")):
-                continue
-            targets.append(p)
+            if needs_streetview_check(p):
+                targets.append(p)
             continue
         if p.get("verdict_tier") not in ("definitely_illegal", "likely_illegal", "high_priority"):
             continue

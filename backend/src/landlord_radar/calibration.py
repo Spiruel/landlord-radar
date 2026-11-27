@@ -815,6 +815,23 @@ def apply_landlord_correlation_prior(
     }
 
 
+def needs_streetview_check(prop: dict[str, Any]) -> bool:
+    """True when a Street View check could settle this property's address but
+    none has run yet: it has an active finding that depends on which house
+    it is (licence or door scope), the street has compliant alternatives or
+    only a map pin, and there is no Street View result of any kind. The
+    vision batch's --unsettled-addresses selection uses the same rule.
+    """
+    sv = prop.get("sv_verification") or {}
+    if sv.get("status"):
+        return False
+    if prop.get("street_alternative_status") not in ("weaker_match", "neutral"):
+        return False
+    address_kinds = {k for k, v in RULE_CATALOG.items() if v.get("scope") in ("licence", "door")}
+    kinds = {f.get("kind") for f in prop.get("calibrated_flags") or [] if f.get("status") != "paused"}
+    return bool(kinds & address_kinds)
+
+
 def recalibrate_payload(
     raw_data: dict[str, Any],
     *,
@@ -837,6 +854,8 @@ def recalibrate_payload(
             -(x.get("bedrooms") or 0),
         )
     )
+    for prop in recalibrated_props:
+        prop["sv_check_pending"] = needs_streetview_check(prop)
     data["properties"] = recalibrated_props
     data.setdefault("stats", {})["landlord_prior_summary"] = prior_summary
 
