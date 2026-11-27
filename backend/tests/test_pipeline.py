@@ -1203,6 +1203,18 @@ def test_check_lapsed_licence_discounted_for_a_stale_register():
     assert "377 day(s) old" in " ".join(flags[0].evidence)
 
 
+def test_check_lapsed_licence_ignores_a_licence_issued_after_the_sighting():
+    """Real-data finding: with adverts dated by their own sighting, a licence
+    issued after the advert was seen (expiring years ahead) failed
+    active_on() and was reported as "lapsed". That property was licensed
+    soon after - an application was very likely pending, a statutory
+    defence - so it must never be flagged. Only a recorded expiry before
+    the sighting is a lapse."""
+    listing = _listing(listing_id="X", seen=dt.date(2026, 10, 6))
+    lic = _lapsed_licence(issued=dt.date(2026, 11, 1), expires=dt.date(2031, 8, 18))
+    assert check_lapsed_licence(listing, lic, _match()) == []
+
+
 def test_check_lapsed_licence_p_identity_unaffected_by_staleness():
     """The whole point: identity confidence (which building/licence this
     is) and the staleness discount (whether the recorded status is still

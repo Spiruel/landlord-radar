@@ -49,13 +49,13 @@ def _make_db(tmp_path, rows: list[dict]):
     for row in rows:
         conn.execute(
             "INSERT INTO properties (url, title, price, location, bedrooms, bathrooms, "
-            "property_type, description, features, date_available, is_hmo) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "property_type, description, features, date_available, is_hmo, last_seen) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 row.get("url"), row.get("title"), row.get("price"), row.get("location"),
                 row.get("bedrooms"), row.get("bathrooms"), row.get("property_type"),
                 row.get("description"), json.dumps(row.get("features", [])),
-                row.get("date_available"), row.get("is_hmo", False),
+                row.get("date_available"), row.get("is_hmo", False), row.get("last_seen"),
             ],
         )
     conn.close()
@@ -156,6 +156,31 @@ def test_load_openrent_listings_parses_real_shaped_database(tmp_path):
     studio = listings[1]
     assert studio.tenure is Tenure.STUDIO
     assert studio.rent_pcm == 950.0
+
+
+def test_load_openrent_listings_uses_each_adverts_own_sighting_date(tmp_path):
+    """A listing's seen date is the scraper's last_seen for that advert, not
+    the run date: an advert last observed before a register snapshot must
+    not be judged against that register as if it were seen today (which
+    would wrongly mark a confirmed licence absence as provisional). Only a
+    missing last_seen falls back to the caller's seen_date."""
+    path = _make_db(tmp_path, [
+        {
+            "url": "https://www.openrent.co.uk/property-to-rent/liverpool/3333333",
+            "title": "Room in a Shared House, Smithdown Road, L15",
+            "location": "Room in a Shared House, Smithdown Road, L15",
+            "last_seen": "2026-09-08 12:58:37",
+        },
+        {
+            "url": "https://www.openrent.co.uk/property-to-rent/liverpool/4444444",
+            "title": "Room in a Shared House, Lodge Lane, L8",
+            "location": "Room in a Shared House, Lodge Lane, L8",
+            "last_seen": None,
+        },
+    ])
+    listings = {l.listing_id: l for l in load_openrent_listings(path, seen_date=dt.date(2026, 11, 27))}
+    assert listings["openrent-3333333"].seen == dt.date(2026, 9, 8)
+    assert listings["openrent-4444444"].seen == dt.date(2026, 11, 27)
 
 
 def test_load_openrent_listings_rejects_implausible_bedroom_count(tmp_path):

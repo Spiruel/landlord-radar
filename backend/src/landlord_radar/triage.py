@@ -144,6 +144,12 @@ def check_lapsed_licence(
     active = licence.active_on(listing.seen)
     if active is not False:
         return []
+    # Only a recorded expiry before the sighting is a lapse. A licence issued
+    # AFTER the advert was seen means the property was licensed soon after -
+    # an application was very likely pending (a statutory defence), so it is
+    # never reported as lapsed.
+    if licence.expires is None or listing.seen <= licence.expires:
+        return []
     p_breach = 0.70
     stale_note = ""
     if register_snapshot_date is not None:

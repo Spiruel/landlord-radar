@@ -114,6 +114,22 @@ def _tenure_from_text(title: str, is_hmo: bool) -> Tenure:
     return Tenure.WHOLE_PROPERTY
 
 
+def _sighting_date(value: object) -> dt.date | None:
+    """Return the calendar date of a scraper last_seen value, or None if absent/unparseable."""
+    if value is None:
+        return None
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    if hasattr(value, "to_pydatetime"):
+        return value.to_pydatetime().date()
+    try:
+        return dt.datetime.fromisoformat(str(value)).date()
+    except ValueError:
+        return None
+
+
 def load_openrent_listings(db_path: str | Path, seen_date: dt.date | None = None) -> list[Listing]:
     """Parse the openrent_hmo_scraper's DuckDB output into canonical Listings.
 
@@ -146,10 +162,17 @@ def load_openrent_listings(db_path: str | Path, seen_date: dt.date | None = None
         for row in df.to_dict("records")
     ]
 
-    seen = seen_date or dt.date.today()
+    default_seen = seen_date or dt.date.today()
     listings: list[Listing] = []
 
     for item in rows:
+        # The listing's own sighting date (scraper last_seen), not the run
+        # date: licence status and register staleness must be judged as of
+        # when the advert was actually observed. Stamping every listing with
+        # today made a register older than the run look stale even for
+        # adverts last seen before the snapshot, wrongly marking confirmed
+        # absences provisional.
+        seen = _sighting_date(item.get("last_seen")) or default_seen
         title = item.get("title") or ""
         raw_location = item.get("location") or title or "Unknown"
         address = normalise_address(_strip_listing_type_prefix(raw_location))
