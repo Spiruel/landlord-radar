@@ -265,7 +265,8 @@
       <div class="explainer-diagram-card">
         <h4>2. Three-Factor Certainty &amp; Landlord Prior</h4>
         ${svgProb}
-        <p>Overall certainty multiplies house identity by rule strength (including an empirical-Bayes leave-one-out prior when the same landlord already has other illegal properties) and register freshness.</p>
+        <p>Overall certainty multiplies house identity by rule strength and register freshness.</p>
+        <p>When the same landlord has other flagged homes on other streets, we apply an empirical-Bayes landlord prior. It is calculated leave-one-out (the home being scored is excluded from its own prior) and expressed as a Bayes factor that raises the rule-breach certainty only; how sure we are about which house it is stays unchanged.</p>
       </div>
       <div class="explainer-diagram-card">
         <h4>3. Street View &amp; Vision Confirmation</h4>
@@ -325,7 +326,7 @@
           <span class="verdict-badge verdict-likely_illegal">Likely Illegal</span>
           <span class="verdict-badge verdict-high_priority">High Priority</span>
           <span class="chip sv-confirmed">Street View checked</span>
-          <span class="chip">Search street, postcode, alias…</span>
+          <span class="chip">Search street, postcode, landlord…</span>
         </div>`,
       items: [
         ["Street View map sightlines", "Green map pins mark homes where Google Street View frontage checks were run. Expand the Street View section of a property to show its camera sightline on the map."],
@@ -378,7 +379,7 @@
       lead: "Spot anonymised operators running multiple flagged homes and inspect register freshness across all 318 housing authorities in England & Wales.",
       graphic: `
         <div class="tut-schematic-row">
-          <span class="chip purple">Multi-Property Aliases</span>
+          <span class="chip purple">Multi-Property Landlords</span>
           <span class="chip fresh">318 E&amp;W Authorities</span>
           <span class="chip aging">180-Day Freshness Limit</span>
         </div>`,
@@ -673,7 +674,7 @@
         <div class="card-facts">
           <span><strong>${p.rent_pcm ? "£" + Math.round(p.rent_pcm) + "/mo" : "Rent N/A"}</strong></span>
           <span>${p.bedrooms ? p.bedrooms + " beds" : "Room let"}</span>
-          <span>Alias: <strong>${esc(p.agent_name)}</strong>${portCount > 1 ? ` (${portCount})` : ""}</span>
+          <span>Landlord: <strong>${esc(p.agent_name)}</strong>${portCount > 1 ? ` (${portCount})` : ""}</span>
         </div>
         <div class="chips-row">${svBadgeHtml}${priorBadgeHtml}${simBadgeHtml}${chips}</div>
         <div class="card-time">
@@ -736,35 +737,35 @@
     };
     const [badgeTxt, badgeCls] = statusMap[sv.status] || [sv.status.replace(/_/g, " "), "aging"];
 
-    const imgs = [];
-    if (sv.openrent_img_rel) {
-      imgs.push({
+    // Photos are only shown when Street View confirmed the house: the advert
+    // photo, the matched Street View frontage and a neighbouring house, so the
+    // contrast that decided the match is visible.
+    const simPct = (v) => (v != null ? `${Math.round(v * 100)}%` : null);
+    const showPhotos = isSvConfirmed(p) && sv.openrent_img_rel && sv.sv_target_img_rel && sv.sv_contrast_img_rel;
+    const imgs = showPhotos ? [
+      {
         src: `./${sv.openrent_img_rel}`,
-        cap: "Photo from the advert",
-        detail: "Advert exterior photo selected by CLIP zero-shot classifier.",
-      });
-    }
-    if (sv.sv_target_img_rel) {
-      imgs.push({
+        cap: "1. Photo from the advert",
+        detail: "Exterior photo taken from the OpenRent advert.",
+      },
+      {
         src: `./${sv.sv_target_img_rel}`,
-        cap: `Street View of ${svAddr}`,
-        detail: "Google Street View perspective aimed at the candidate property frontage.",
-      });
-    }
-    if (sv.sv_contrast_img_rel) {
-      imgs.push({
+        cap: `2. Match: Street View of ${svAddr}${simPct(sv.target_similarity) ? ` (${simPct(sv.target_similarity)} similar)` : ""}`,
+        detail: "Google Street View of the house we matched the advert to.",
+      },
+      {
         src: `./${sv.sv_contrast_img_rel}`,
-        cap: `Neighbouring house for comparison (${sv.contrast_address || "same street"})`,
-        detail: "Contrasting house further down the same street used as a negative control.",
-      });
-    }
+        cap: `3. Neighbour: ${sv.contrast_address || "same street"}${simPct(sv.contrast_similarity) ? ` (${simPct(sv.contrast_similarity)} similar)` : ""}`,
+        detail: "A neighbouring house on the same street, used for comparison.",
+      },
+    ] : [];
 
-    if (imgs.length > 1) imgs.forEach((im, i) => { im.cap = `${i + 1}. ${im.cap}`; });
+    const contrastLine = showPhotos && sv.target_similarity != null && sv.contrast_similarity != null
+      ? `The advert photo is ${simPct(sv.target_similarity)} similar to Street View of ${esc(svAddr)}, but only ${simPct(sv.contrast_similarity)} similar to a neighbouring house on the same street. That gap is why we're confident this is the right house.`
+      : "The advert photo matches Street View of this house more closely than a neighbouring house on the same street.";
     const galleryHtml = imgs.length
-      ? `<p class="sv-compare-explainer">${imgs.length >= 3
-          ? "We compare three photos: the outside of the house in the advert, Google Street View of the house we think it is, and a neighbouring house on the same street. If the advert looks more like our house than the neighbour, the address is probably right. Click a photo to enlarge it."
-          : "Compare the photos below. Click a photo to enlarge it."}</p>
-        <div class="sv-compare-grid${imgs.length < 3 ? " sv-compare-grid-wide" : ""}">${imgs.map((im) => `
+      ? `<p class="sv-compare-explainer">${contrastLine} Click a photo to enlarge it.</p>
+        <div class="sv-compare-grid">${imgs.map((im) => `
           <div class="sv-img-card" onclick="window.__openLightbox('${esc(im.src)}','${esc(im.cap + " — " + im.detail)}')">
             <img src="${esc(im.src)}" alt="${esc(im.cap)}" loading="lazy">
             <div class="sv-img-cap"><span>${esc(im.cap)}</span><span>⤢</span></div>
@@ -862,9 +863,8 @@
     const lp = p.landlord_prior;
     const landlordPriorHtml = lp && lp.boosted ? `
       <div class="landlord-prior-box">
-        <strong>Cross-Property Landlord Correlation (Empirical-Bayes Prior):</strong>
-        Alias <a href="#" class="alias-link" onclick="event.preventDefault();window.__openLandlord('${esc(p.agent_name)}')"><strong>${esc(p.agent_name)}</strong></a> has <strong>${lp.other_strong_properties}</strong> other strong statutory breach street(s) across ${lp.other_audited_properties} other audited properties.
-        Leave-one-out Bayes factor <strong>×${lp.bayes_factor}</strong> lifted calibrated certainty from <strong>${pct(lp.p_calibrated_before)}</strong> to <strong>${pct(lp.p_calibrated_after)}</strong> (house-identity certainty unchanged).
+        <strong>Same landlord, other flagged homes:</strong>
+        Landlord <a href="#" class="alias-link" onclick="event.preventDefault();window.__openLandlord('${esc(p.agent_name)}')"><strong>${esc(p.agent_name)}</strong></a> has ${lp.other_strong_properties} other flagged ${lp.other_strong_properties === 1 ? "home" : "homes"} on other streets, which raises our confidence in this one.
       </div>
     ` : "";
 
@@ -1053,7 +1053,7 @@
               <div class="freshness-val">${esc(regStatusLabel)}</div>
             </div>
             <div>
-              <div class="freshness-label">Landlord Alias (Public)</div>
+              <div class="freshness-label">Landlord</div>
               <div class="freshness-val">${esc(p.agent_name)}</div>
             </div>
           </div>
@@ -1181,7 +1181,7 @@
 
     const totalRoll = landlords.reduce((acc, l) => acc + (Number(l.annual_rent_roll) || 0), 0);
     document.getElementById("landlord-kpis").innerHTML = `
-      <div class="kpi-box"><strong>${landlords.length}</strong>Repeat Aliases</div>
+      <div class="kpi-box"><strong>${landlords.length}</strong>Repeat Landlords</div>
       <div class="kpi-box"><strong>${landlords.reduce((acc, l) => acc + l.n_properties, 0)}</strong>Flagged Homes</div>
       <div class="kpi-box"><strong>£${(totalRoll / 1e3).toFixed(0)}k</strong>Annual Rent Roll</div>
     `;
@@ -1423,7 +1423,7 @@
       "I am reporting a rental advert identified via public-register cross-checking for your verification:",
       `- OpenRent Advert: ${openrentUrl(p)} (ID: ${p.listing_id})`,
       `- Advertised Location: ${p.determined_address || p.address} (${p.determined_postcode || p.postcode_outward || ""})`,
-      `- Public Reference Alias: ${p.agent_name}`,
+      `- Landlord (anonymised): ${p.agent_name}`,
       `- Advertised Size & Rent: ${p.bedrooms || "?"} bedrooms, £${p.rent_pcm || "?"}/month`,
       `- Date Classified / Flagged: ${fmtDate(p.detected_at)} (${daysBetween(p.detected_at)} days ago)`,
       `- Council Register Snapshot Checked: ${fmtDate(p.register_snapshot_date)}`,

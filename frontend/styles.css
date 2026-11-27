@@ -1213,10 +1213,6 @@ a {
   gap: 8px;
 }
 
-.sv-compare-grid.sv-compare-grid-wide {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
 .sv-img-card {
   background: var(--bg-1);
   border: 1px solid var(--border);
@@ -1420,8 +1416,7 @@ a {
 }
 
 @media (max-width: 720px) {
-  .sv-compare-grid,
-  .sv-compare-grid.sv-compare-grid-wide {
+  .sv-compare-grid {
     grid-template-columns: 1fr;
   }
   .prob-eq-bar {
