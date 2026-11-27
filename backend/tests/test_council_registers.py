@@ -257,3 +257,26 @@ def test_sheffield_canonical_csv_loads_through_ingest(tmp_path):
     assert lic.address.number_key == "1"
     assert lic.max_persons == 7
     assert lic.scheme is SchemeType.UNKNOWN
+
+
+def test_bristol_resolves_uprns_via_lookup_and_reports_the_rest():
+    from landlord_radar.council_registers import normalise_bristol_register
+
+    rows = [
+        {"_layer": 0, "UPRN": 346363, "Licence_start_date": 1677628800000, "Licence_end_date": 1835395200000,
+         "Permitted_Occupants_Mand_Lic": 8, "Permitted_Households_Mand_Lic": 8},
+        {"_layer": 6, "UPRN": 124531, "Licence_start_date": 1727827200000, "Licence_end_date": 1885507200000},
+        {"_layer": 7, "UPRN": 999999, "Licence_start_date": None, "Licence_end_date": None},
+    ]
+    lookup = {
+        "346363": ("12 Example Road, Bristol, BS7 8AA", "BS7 8AA"),
+        "124531": ("3 Sample Street, Bristol, BS3 4BB", "BS3 4BB"),
+    }
+    out, unresolved = normalise_bristol_register(rows, lookup)
+    assert len(out) == 2 and [u["UPRN"] for u in unresolved] == [999999]  # never dropped silently
+    first = out.iloc[0]
+    assert first["Licence number"] == "uprn:346363:mandatory"
+    assert first["Licence type"] == "Mandatory HMO licence"
+    assert first["Date issued"] == "2023-03-01" and first["Maximum number of persons"] == "8"
+    assert out.iloc[1]["Licence type"] == "Selective licence"
+    assert out.iloc[1]["Maximum number of persons"] == ""

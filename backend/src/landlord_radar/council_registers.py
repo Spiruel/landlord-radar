@@ -651,3 +651,70 @@ def normalise_bathnes_register(rows: list[dict[str, Any]]) -> pd.DataFrame:
             "Maximum number of households": "",
         })
     return pd.DataFrame(out_rows, columns=CANONICAL_COLUMNS)
+
+
+# --------------------------------------------------------------------------
+# Bristol (ArcGIS MapServer: UPRN + coordinates, no address)
+# --------------------------------------------------------------------------
+
+BRISTOL_MAPSERVER = (
+    "https://maps2.bristol.gov.uk/server2/rest/services/ext/ll_housing_and_property/MapServer"
+)
+# Layer id -> (scheme label ingest understands, occupants field, households field)
+BRISTOL_LAYERS: dict[int, tuple[str, str | None, str | None]] = {
+    0: ("Mandatory HMO licence", "Permitted_Occupants_Mand_Lic", "Permitted_Households_Mand_Lic"),
+    7: ("Additional HMO licence", "Permitted_Occupants_Add_Lic", "Permitted_Households_Add_Lic"),
+    6: ("Selective licence", None, None),
+}
+
+
+def fetch_bristol_licences(session: Any) -> list[dict[str, Any]]:
+    """All rows from Bristol's mandatory, additional and selective licence
+    layers (paged with the shared ArcGIS helper), tagged with their layer id.
+    """
+    rows: list[dict[str, Any]] = []
+    for layer_id in BRISTOL_LAYERS:
+        for attrs in fetch_arcgis_layer(session, f"{BRISTOL_MAPSERVER}/{layer_id}"):
+            rows.append({**attrs, "_layer": layer_id})
+    return rows
+
+
+def normalise_bristol_register(
+    rows: list[dict[str, Any]], address_by_uprn: dict[str, tuple[str, str]]
+) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
+    """Bristol publishes each licence as a UPRN with coordinates but no
+    address. ``address_by_uprn`` maps UPRN -> (address, postcode), taken from
+    EPC certificates (which carry both). Rows whose UPRN has no known address
+    are returned separately, not dropped silently and not given a guessed
+    address: losing a licence would make a licensed home look unlicensed.
+
+    No licence number is published, so the id is the UPRN plus scheme, which
+    is unique per layer and traceable back to the source.
+    """
+    out_rows: list[dict[str, str]] = []
+    unresolved: list[dict[str, Any]] = []
+    for r in rows:
+        layer = int(r.get("_layer", -1))
+        if layer not in BRISTOL_LAYERS:
+            continue
+        label, occ_f, hh_f = BRISTOL_LAYERS[layer]
+        uprn = _clean(r.get("UPRN"))
+        hit = address_by_uprn.get(uprn) if uprn else None
+        if not hit:
+            unresolved.append(r)
+            continue
+        address, postcode = hit
+        out_rows.append({
+            "Licence number": f"uprn:{uprn}:{label.split()[0].lower()}",
+            "Licence type": label,
+            "Licence status": "",
+            "Property address": address,
+            "Postcode": postcode,
+            "Licence holder": "",
+            "Managing agent": "",
+            "Date issued": _epoch_ms_iso(r.get("Licence_start_date")),
+            "Expiry date": _epoch_ms_iso(r.get("Licence_end_date")),
+            "Maximum number of persons": _clean(r.get(occ_f)) if occ_f else "",
+            "Maximum number of households": _clean(r.get(hh_f)) if hh_f else "",
+        })
+    return pd.DataFrame(out_rows, columns=CANONICAL_COLUMNS), unresolved

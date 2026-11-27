@@ -32,6 +32,8 @@ from landlord_radar.council_registers import (
     LEICESTER_META_URL,
     SHEFFIELD_HMO_PAGE,
     camden_snapshot_date,
+    fetch_bristol_licences,
+    normalise_bristol_register,
     fetch_bathnes_register,
     find_sheffield_register_link,
     leicester_snapshot_date,
@@ -187,6 +189,67 @@ def acquire_bathnes(session) -> dict[str, str]:
     }
 
 
+def _epc_address_by_uprn(store: pathlib.Path) -> dict[str, tuple[str, str]]:
+    """UPRN -> (address, postcode) from the most recent EPC certificate per
+    UPRN in the store. Imported lazily: duckdb isn't in the Pi's light env,
+    and Bristol (which needs this) runs on the main machine only.
+    """
+    import duckdb
+
+    con = duckdb.connect(str(store), read_only=True)
+    try:
+        rows = con.execute(
+            """
+            SELECT uprn, address_raw, postcode_outward, postcode_inward
+            FROM (
+                SELECT *, row_number() OVER (
+                    PARTITION BY uprn ORDER BY lodgement_date DESC NULLS LAST, lmk_key DESC
+                ) AS rn
+                FROM epc_records
+                WHERE uprn IS NOT NULL AND trim(uprn) != '' AND address_raw IS NOT NULL
+            ) WHERE rn = 1
+            """
+        ).fetchall()
+    finally:
+        con.close()
+    out: dict[str, tuple[str, str]] = {}
+    for uprn, addr, pco, pci in rows:
+        pc = f"{pco} {pci}".strip() if pco and pci else ""
+        out[str(uprn).lstrip("0") or "0"] = (", ".join(x for x in (addr, "Bristol", pc) if x), pc)
+    return out
+
+
+def acquire_bristol(session, *, store: pathlib.Path, min_coverage: float) -> dict[str, str] | None:
+    """Bristol's live licence layers give UPRNs, not addresses. Addresses come
+    from EPC certificates by UPRN. Licences whose UPRN can't be resolved are
+    written to ``bristol_unresolved_uprns.csv`` and, unless coverage reaches
+    ``min_coverage``, the register is NOT added to the manifest: a missing
+    licence would make a licensed home look unlicensed.
+    """
+    snap = dt.date.today()
+    rows = fetch_bristol_licences(session)
+    lookup = _epc_address_by_uprn(store)
+    for r in rows:  # EPC UPRNs are stored without leading zeros
+        if r.get("UPRN") is not None:
+            r["UPRN"] = str(r["UPRN"]).lstrip("0") or "0"
+    out, unresolved = normalise_bristol_register(rows, lookup)
+    coverage = len(out) / len(rows) if rows else 0.0
+    pd.DataFrame(unresolved).to_csv(DATA_DIR / "bristol_unresolved_uprns.csv", index=False)
+    print(f"Bristol: {len(rows)} licences, {len(out)} resolved to an address via EPC "
+          f"({coverage:.1%}), {len(unresolved)} unresolved -> data/bristol_unresolved_uprns.csv")
+    if out.empty:
+        print("Bristol NOT added: no licence resolved to an address (is the full EPC register loaded?).")
+        return None
+    path = _write(out, "bristol_licence_register.csv")
+    if coverage < min_coverage:
+        print(f"Bristol NOT added to the manifest: coverage {coverage:.1%} < required {min_coverage:.0%}. "
+              "Load fuller EPC data, or re-run with --bristol-min-coverage after reviewing the unresolved list.")
+        return None
+    return {"path": path.name, "snapshot_date": snap.isoformat(), "wdtk_source": BRISTOL_SOURCE}
+
+
+BRISTOL_SOURCE = "https://maps2.bristol.gov.uk/server2/rest/services/ext/ll_housing_and_property/MapServer"
+
 ONS_SERVICES = "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services"
 
 # Liverpool's 2022 selective designation names 16 wards as drawn before the
@@ -247,8 +310,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
         "councils", nargs="+",
-        choices=["nottingham", "liverpool", "camden", "leicester", "sheffield", "bathnes", "boundaries"],
+        choices=["nottingham", "liverpool", "camden", "leicester", "sheffield", "bathnes", "bristol", "boundaries"],
     )
+    ap.add_argument("--store", type=pathlib.Path, default=DATA_DIR / "landlord_radar.duckdb",
+                    help="DuckDB store whose EPC records resolve Bristol UPRNs to addresses.")
+    ap.add_argument("--bristol-min-coverage", type=float, default=1.0,
+                    help="Share of Bristol licences that must resolve to an address before it is added to the manifest.")
     ap.add_argument("--liverpool-snapshot", type=dt.date.fromisoformat, default=None,
                     help="Resume a Liverpool crawl started on this date (reuses its cache).")
     args = ap.parse_args()
@@ -270,6 +337,10 @@ def main() -> None:
             updates["Sheffield"] = acquire_sheffield(session)
         elif c == "bathnes":
             updates["Bath and North East Somerset"] = acquire_bathnes(session)
+        elif c == "bristol":
+            entry = acquire_bristol(session, store=args.store, min_coverage=args.bristol_min_coverage)
+            if entry:
+                updates["Bristol, City of"] = entry
     if updates:
         update_manifest_file(DATA_DIR / "registers_manifest.yaml", updates)
 
