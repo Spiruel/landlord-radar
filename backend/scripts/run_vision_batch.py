@@ -95,6 +95,8 @@ def main() -> int:
     parser.add_argument("--delay", type=float, default=0.35)
     parser.add_argument("--limit", type=int, default=0, help="0 = process all high-priority & likely-illegal")
     parser.add_argument("--refresh-all", action="store_true", help="Re-run even if already verified with assets")
+    parser.add_argument("--only-unverified", action="store_true",
+                        help="Only listings with no Street View verification at all (ignore missing-asset re-runs)")
     args = parser.parse_args()
 
     raw_data = json.loads(args.input.read_text(encoding="utf-8"))
@@ -109,7 +111,7 @@ def main() -> int:
         sv = p.get("sv_verification") or {}
         has_img_on_disk = (args.frontend_assets / lid / "target_sv.jpg").exists()
         # Re-verify if unverified OR if target image missing on disk for non-missing-coverage items
-        needs_run = (
+        needs_run = (not sv or not sv.get("status")) if args.only_unverified else (
             args.refresh_all
             or not sv
             or not sv.get("status")
@@ -134,6 +136,8 @@ def main() -> int:
                         if rel:
                             raw_p["sv_verification"][key] = rel
 
+    # Highest-confidence alerts first, so --limit N means "the top N".
+    targets.sort(key=lambda p: -(p.get("p_calibrated") or 0.0))
     if args.limit and args.limit > 0:
         targets = targets[: args.limit]
 

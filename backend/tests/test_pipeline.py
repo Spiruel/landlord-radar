@@ -458,6 +458,24 @@ def test_street_level_discrepancy_flags_shortfall_and_probability():
         assert f.matched_licence_id is None
 
 
+def test_street_level_discrepancy_flags_tolerates_duplicate_listing_ids():
+    # The scraper can return one advert twice (two search terms) with
+    # different details. The 3-bed copy has no mandatory requirement and used
+    # to overwrite the 7-bed copy's requirements, crashing with StopIteration.
+    idx = _index("1 Example Road, Leeds, LS6 1AA")
+    street_addr = normalise_address("Example Road, Leeds LS6")
+    listings = [
+        _listing(listing_id="L5", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=street_addr,
+                 description="Five bed house share, bills included, pppw."),
+        _listing(listing_id="DUP", bedrooms=7, tenure=Tenure.ROOM_ONLY, address=street_addr,
+                 description="Seven bed house share, bills included, pppw."),
+        _listing(listing_id="DUP", bedrooms=3, tenure=Tenure.WHOLE_PROPERTY, address=street_addr,
+                 description="Three bed family house."),
+    ]
+    flags = street_level_discrepancy_flags(listings, idx, [])
+    assert {f.listing_id for f in flags} <= {"L5", "DUP"}
+
+
 def test_street_level_discrepancy_flags_nothing_when_supply_covers_demand():
     idx = _index(
         "1 Example Road, Leeds, LS6 1AA", "2 Example Road, Leeds, LS6 1AA", "3 Example Road, Leeds, LS6 1AA",

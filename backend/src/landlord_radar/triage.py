@@ -1221,7 +1221,12 @@ def street_level_discrepancy_flags(
     # triage_listing/second_pass_stale_flags) - cached per listing_id for
     # the lifetime of this call, since designations/council are fixed for
     # the whole call and nothing here mutates a listing mid-pass.
-    reqs_by_listing_id: dict[str, list[Requirement]] = {}
+    # Keyed by the listing object, not listing_id: the scraper can return the
+    # same advert twice (found under two search terms) with different details
+    # (e.g. a re-scrape changed the bedroom count). Keying by id let the later
+    # copy overwrite the requirements of a copy already grouped below, which
+    # then had no mandatory requirement to look up (StopIteration).
+    reqs_by_listing: dict[int, list[Requirement]] = {}
     for listing in listings:
         if not listing.address.street_key:
             continue
@@ -1244,7 +1249,7 @@ def street_level_discrepancy_flags(
         ):
             continue
         reqs = required_licences(listing, designations, council=council)
-        reqs_by_listing_id[listing.listing_id] = reqs
+        reqs_by_listing[id(listing)] = reqs
         if not any(r.scheme is SchemeType.MANDATORY for r in reqs):
             continue
         by_street[(listing.address.postcode_outward, listing.address.street_key)].append(listing)
@@ -1326,7 +1331,7 @@ def street_level_discrepancy_flags(
                 if other > 0 else ""
             )
             req = next(
-                r for r in reqs_by_listing_id[listing.listing_id]
+                r for r in reqs_by_listing[id(listing)]
                 if r.scheme is SchemeType.MANDATORY
             )
             out.append(
