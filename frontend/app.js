@@ -129,8 +129,7 @@
       ? ` This landlord also has ${lp.other_strong_properties} other flagged ${lp.other_strong_properties === 1 ? "home" : "homes"} on other streets, which raises confidence in the breach itself.`
       : "";
     // Only mention a ruled-out door when Street View actually compared photos.
-    const ruledOut = svWasCompared(p) && sv.status === "refuted_wrong_uprn"
-      ? "Street View ruled out the first candidate house. " : "";
+    const ruledOut = "";
 
     // (c) Findings about the advert itself.
     if (active.length && !addrFlags.length) {
@@ -172,8 +171,7 @@
           text: `${ruledOut}Only ${kTxt.toLowerCase()} on ${street}${doors} could make this legal, so there is still a ${Math.round(pIdAddr * 100)}% chance the advert is one of the non-compliant houses. A Street View match would lock in the exact house.${landlordLine}`,
         };
       }
-      const tried = svWasCompared(p) && sv.status === "ambiguous_terrace"
-        ? " Street View has been tried, but the houses here look too alike to tell apart." : "";
+      const tried = "";
       return {
         key: "unsettled", label: "Address not settled", cls: "aging",
         text: `${ruledOut}${kTxt} on ${street}${doors} could make this legal, and we can't yet tell which house the advert is, so findings that depend on the address carry reduced confidence (${Math.round(pIdAddr * 100)}% chance it's a non-compliant one). Street View settles cases like this: if it matches the advert to a different house that isn't licensed, the finding stands; if it lands on a compliant house, the listing is cleared.${tried}${landlordLine}`,
@@ -203,6 +201,22 @@
   function isSvConfirmed(p) {
     const sv = p.sv_verification;
     return Boolean(sv && sv.has_exterior_photo && sv.status === "confirmed_match");
+  }
+
+  function isSvMatched(p) {
+    return svWasCompared(p) && isSvConfirmed(p);
+  }
+
+  // Small print for the address box when the Street View photo check ran but didn't
+  // match the advert to a house. Not a badge: a check without a match settles nothing.
+  function svNoMatchNote(p) {
+    if (!svWasCompared(p) || isSvConfirmed(p)) return "";
+    const sv = p.sv_verification;
+    const when = sv.verified_at ? ` on ${fmtDate(sv.verified_at)}` : "";
+    const why = sv.status === "refuted_wrong_uprn"
+      ? "the advert photo didn't match the suggested house, so it was ruled out"
+      : "it couldn't tell which house the advert shows";
+    return `Street View photo check run${when}: no match (${why}). Details under Street View below.`;
   }
 
   function hasSvComparePhotos(p) {
@@ -420,7 +434,7 @@
           <div style="display:flex;gap:5px;flex-wrap:wrap;">
             <span class="verdict-badge verdict-likely_illegal">Likely Illegal</span>
             <span class="verdict-badge verdict-high_priority">High Priority</span>
-            <span class="chip sv-confirmed">✓ Photo matches Street View</span>
+            <span class="chip sv-confirmed">✓ Street View match</span>
           </div>
         </div>`,
       items: [
@@ -433,12 +447,12 @@
     },
     {
       title: "1. Browse & Filter Alerts",
-      lead: "Filter between Likely Illegal, High Priority, homes checked against Street View, specific councils, or your Saved shortlist.",
+      lead: "Filter between Likely Illegal, High Priority, homes matched on Street View, specific councils, or your Saved shortlist.",
       graphic: `
         <div class="tut-schematic-row">
           <span class="verdict-badge verdict-likely_illegal">Likely Illegal</span>
           <span class="verdict-badge verdict-high_priority">High Priority</span>
-          <span class="chip sv-confirmed">Street View checked</span>
+          <span class="chip sv-confirmed">✓ Street View match</span>
           <span class="chip">Search street, postcode, landlord…</span>
         </div>`,
       items: [
@@ -613,7 +627,7 @@
       if (state.tier !== "ALL" && p.verdict_tier !== state.tier) return false;
       if (state.council !== "ALL" && p.council !== state.council) return false;
       if (state.rule !== "ALL" && !(p.flag_kinds || []).includes(state.rule)) return false;
-      if (state.svOnly && !hasSvComparePhotos(p)) return false;
+      if (state.svOnly && !isSvMatched(p)) return false;
       if (state.savedOnly && !state.savedSet.has(p.listing_id)) return false;
       if (q) {
         const svAddr = p.sv_refutation_fixed ? "" : ((p.sv_verification && p.sv_verification.sv_reverse_address) || "");
@@ -660,13 +674,13 @@
     let svCompareCount = 0;
     props.forEach((p) => {
       counts[p.verdict_tier] = (counts[p.verdict_tier] || 0) + 1;
-      if (hasSvComparePhotos(p)) svCompareCount += 1;
+      if (isSvMatched(p)) svCompareCount += 1;
     });
     document.getElementById("cnt-all").textContent = props.length;
     document.getElementById("cnt-illegal").textContent = (counts.definitely_illegal || 0) + (counts.likely_illegal || 0);
     document.getElementById("cnt-priority").textContent = counts.high_priority || 0;
     const svLbl = document.getElementById("lbl-sv-only");
-    if (svLbl) svLbl.textContent = `Street View checked (${svCompareCount})`;
+    if (svLbl) svLbl.textContent = `Street View match (${svCompareCount})`;
   }
 
   function renderFreshnessPill() {
@@ -729,7 +743,7 @@
       marker.bindPopup(
         `<div style="font-size:12px;line-height:1.4;">
           <strong>${esc(dispAddr)}</strong><br>
-          <span>${esc(tierLabel)} (${pct(p.p_calibrated)})${svOk ? " · ✓ Photo matches Street View" : ""} · ${esc(p.council)}</span><br>
+          <span>${esc(tierLabel)} (${pct(p.p_calibrated)})${svOk ? " · ✓ Street View match" : ""} · ${esc(p.council)}</span><br>
           <a href="#" onclick="event.preventDefault();window.__selectProp('${esc(p.listing_id)}',false);">Open details →</a>
         </div>`
       );
@@ -739,18 +753,9 @@
       const card = document.createElement("div");
       card.className = `prop-card tier-${tier}${svOk ? " sv-confirmed" : ""}${isSelected ? " selected" : ""}`;
 
-      const has3Photo = hasSvComparePhotos(p);
-      const svBadgeHtml = !svWasCompared(p) ? "" : svOk
-        ? `<span class="chip sv-confirmed" title="The advert's photo of the outside of the house matches Google Street View of this address more closely than a neighbouring house.">✓ Photo matches Street View</span>`
-        : (has3Photo && sv.status !== "refuted_wrong_uprn"
-          ? `<span class="chip sv-confirmed" title="Open this property to see the advert photo, Street View of the address and a neighbouring house side by side.">Street View checked</span>`
-          : (has3Photo && sv.status === "refuted_wrong_uprn"
-            ? `<span class="chip aging" title="The advert's photo of the outside does not match Street View of the suggested house, so the location is only known to street level.">Photo doesn't match house</span>`
-            : (sv && sv.has_exterior_photo && sv.status !== "refuted_wrong_uprn"
-              ? `<span class="chip sv-confirmed" title="The advert's photo of the outside of the house was checked against Google Street View.">Outside of house checked</span>`
-              : (sv && sv.sv_target_img_rel
-                ? `<span class="chip" title="A Google Street View photo of the likely house is available.">Street View photo</span>`
-                : (sv && sv.status === "ambiguous_terrace" ? `<span class="chip aging" title="Houses on this street look too alike for photos to tell them apart.">Look-alike houses</span>` : "")))));
+      const svBadgeHtml = isSvMatched(p)
+        ? `<span class="chip sv-confirmed" title="The advert's photo of the outside matches Google Street View of this house more closely than a neighbouring house.">✓ Street View match</span>`
+        : "";
 
       const priorBadgeHtml = p.landlord_prior && p.landlord_prior.boosted
         ? `<span class="chip landlord-prior-pill" title="Same landlord has other flagged properties">Portfolio Prior ×${p.landlord_prior.bayes_factor}</span>`
@@ -925,7 +930,7 @@
       : "";
 
     return `
-      <details class="expand-box sv-section-card ${sv.status === "confirmed_match" ? "sv-confirmed" : ""}" open>
+      <details class="expand-box sv-section-card ${sv.status === "confirmed_match" ? "sv-confirmed" : ""}"${isSvConfirmed(p) ? " open" : ""}>
         <summary>
           <span>Street View &amp; Computer Vision Frontage Verification${svDateStr ? " · " + fmtDate(sv.verified_at) : ""}</span>
           <span class="chip ${badgeCls}">${esc(badgeTxt)}</span>
@@ -1120,7 +1125,7 @@
       `${classifiedVerb} ${fmtDate(p.detected_at)} (${detectedDays} days ago)`,
       `Evidence & rules checked ${fmtDate(p.detected_at)}`,
       p.register_snapshot_date ? `Council register from ${fmtDate(p.register_snapshot_date)}` : "No council register",
-      svDateStr ? `Street View checked ${fmtDate(sv.verified_at)}` : null,
+      svDateStr && isSvMatched(p) ? `Street View match confirmed ${fmtDate(sv.verified_at)}` : null,
     ].filter(Boolean);
 
     const caveatSince = p.advert_last_seen || p.detected_at;
@@ -1201,6 +1206,7 @@
         <div class="address-basis address-basis-${addr.key}">
           <div class="address-basis-head"><span class="chip ${addr.cls}">${esc(addr.label)}</span></div>
           <p>${esc(addr.text)}</p>
+          ${svNoMatchNote(p) ? `<p class="sv-no-match-note">${esc(svNoMatchNote(p))}</p>` : ""}
           ${p.sv_check_pending ? `<p class="sv-pending-note"><span class="chip sv-pending">Street View check pending</span> Comparing the advert's photos with Street View could pin down which house this is, but that check hasn't run yet. Until it does, treat the address as unconfirmed.</p>` : ""}
           ${addr.links && addr.links.length ? `<div class="address-basis-links">${addr.links.map(([t, u]) => `<a class="btn btn-sm" href="${esc(u)}" target="_blank" rel="noopener">${esc(t)} ↗</a>`).join("")}</div>` : ""}
         </div>

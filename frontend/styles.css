@@ -1562,3 +1562,4 @@ a {
 .sv-tech-log { margin-top: 8px; font-size: 0.75rem; color: var(--text-2); }
 .sv-tech-log summary { cursor: pointer; }
 .sv-tech-log div { margin-top: 4px; line-height: 1.5; word-break: break-word; }
+.sv-no-match-note { margin-top: 6px; font-size: 0.78rem; color: var(--text-2); }
