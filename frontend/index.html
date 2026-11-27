@@ -83,7 +83,7 @@
             <div class="list-meta-actions">
               <label class="saved-toggle" title="Show only homes where the advert's photo of the outside can be compared with Google Street View and a neighbouring house">
                 <input type="checkbox" id="chk-sv-only">
-                <span id="lbl-sv-only">Photo comparison</span>
+                <span id="lbl-sv-only">Street View checked</span>
               </label>
               <label class="saved-toggle">
                 <input type="checkbox" id="chk-saved-only">
@@ -108,7 +108,6 @@
             <span class="leg-item"><i class="dot dot-sv"></i> Street View Confirmed</span>
             <span class="leg-item"><i class="ray-swatch"></i> SV Camera Sightline</span>
           </div>
-          <button type="button" id="btn-locate-me" class="btn btn-sm map-locate-btn" title="Center map on your location">⌖ Near Me</button>
         </div>
 
         <article id="dossier-panel" class="dossier-panel">
@@ -149,15 +148,10 @@
         <div class="subview-kpis" id="coverage-kpis"></div>
       </div>
       <div id="coverage-banner" class="coverage-card"></div>
-      <div class="two-col-panels">
+      <div>
         <div class="card-block">
           <h3>Indexed Council HMO Registers</h3>
           <div id="registers-list" class="stack-list"></div>
-        </div>
-        <div class="card-block">
-          <h3>Audited Authorities Without an Indexed Register</h3>
-          <p class="panel-note">Listings in these local authorities are visible when non-register rules apply (such as EPC Band F/G or trained Shadow HMO clues), while missing-licence checks wait for a register index.</p>
-          <div id="missing-councils-list" class="stack-list"></div>
         </div>
       </div>
     </section>

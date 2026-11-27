@@ -167,37 +167,10 @@ RULE_CATALOG: dict[str, dict[str, str]] = {
     },
 }
 
-COUNCIL_REGISTER_URLS: dict[str, str] = {
-    "Barking and Dagenham": "https://www.lbbd.gov.uk/housing/private-landlords-and-letting-agents/property-licensing-register",
-    "Birmingham": "https://www.birmingham.gov.uk/info/20175/private_housing/1025/houses_in_multiple_occupation_hmos/3",
-    "Bristol, City of": "https://www.bristol.gov.uk/residents/housing/private-tenants/check-if-a-property-has-a-licence",
-    "Cheltenham": "https://www.cheltenham.gov.uk/info/43/housing/415/houses_in_multiple_occupation_hmo",
-    "Coventry": "https://www.coventry.gov.uk/housing-enforcement-1/hmo-public-register",
-    "Enfield": "https://www.enfield.gov.uk/services/housing/property-licensing/public-registers",
-    "Greenwich": "https://www.royalgreenwich.gov.uk/info/200257/landlord_licensing/1910/check_if_a_property_is_licensed",
-    "Hackney": "https://hackney.gov.uk/hmo-licensing",
-    "Havering": "https://www.havering.gov.uk/info/20030/private_housing/460/property_licensing",
-    "Kensington and Chelsea": "https://www.rbkc.gov.uk/housing/houses-multiple-occupation-hmos",
-    "Lambeth": "https://www.lambeth.gov.uk/housing/private-housing/houses-multiple-occupation-hmo-register",
-    "Leeds": "https://www.leeds.gov.uk/housing/information-for-landlords/hmo-licensing",
-    "Liverpool": "https://www.liverpool.gov.uk/housing/landlord-licensing/check-if-a-property-is-licensed/",
-    "Manchester": "https://www.manchester.gov.uk/info/200075/private_landlords/7467/houses_in_multiple_occupation_register",
-    "Newcastle upon Tyne": "https://www.newcastle.gov.uk/services/housing/private-landlords-and-letting-agents/hmo-register",
-    "Newham": "https://www.newham.gov.uk/housing-homes-homelessness/check-property-licence",
-    "Nottingham": "https://www.nottinghamcity.gov.uk/information-for-residents/housing/private-sector-housing/property-licensing-public-register/",
-    "Portsmouth": "https://www.portsmouth.gov.uk/services/housing/housing-advice-and-standards/hmo-licensing/",
-    "Redbridge": "https://www.redbridge.gov.uk/housing/private-rented-housing/property-licensing-register/",
-    "Salford": "https://www.salford.gov.uk/housing/information-for-landlords/check-if-a-property-is-licensed/",
-    "Sandwell": "https://www.sandwell.gov.uk/housing/houses-multiple-occupation-hmos",
-    "Sheffield": "https://www.sheffield.gov.uk/housing/hmo-licensing-register",
-    "Southwark": "https://www.southwark.gov.uk/housing/private-sector-housing/property-licensing/property-licensing-register",
-    "Stockport": "https://www.stockport.gov.uk/houses-in-multiple-occupation/hmo-public-register",
-    "Tower Hamlets": "https://www.towerhamlets.gov.uk/lgnl/housing/private_housing/Landlord_licensing/Public_register_of_licensed_properties.aspx",
-    "Waltham Forest": "https://www.walthamforest.gov.uk/housing/private-rented-sector-licensing/check-if-property-licensed",
-    "Wandsworth": "https://www.wandsworth.gov.uk/housing/private-housing/property-licensing/",
-    "Westminster": "https://www.westminster.gov.uk/housing/private-sector-housing/hmo-licensing-and-registers",
-    "Wirral": "https://www.wirral.gov.uk/housing/private-landlords/selective-licensing",
-}
+# Official council HMO register pages. Only add a URL after confirming it loads
+# a real register page: every previous entry here returned 404 / "Page not
+# found", and the frontend hides the register link when no URL is known.
+COUNCIL_REGISTER_URLS: dict[str, str] = {}
 
 TIER_RANK: dict[str, int] = {
     "likely_illegal": 3,
@@ -955,7 +928,10 @@ def anonymise_landlord_name(
     salt: str = "landlord-radar-uidgen-v1",
 ) -> str:
     """Deterministically map a landlord/agent string to a unique ``uidgen``-style
-    ``adjective-noun-number`` pseudonym.
+    ``adjective-noun`` pseudonym.
+
+    Walks the same candidate sequence as the earlier ``adjective-noun-digit``
+    scheme, so a landlord keeps the same words; only the digit is dropped.
     """
     cleaned = str(real_name or "").strip()
     if not cleaned or cleaned == "Unattributed Agent":
@@ -972,11 +948,10 @@ def anonymise_landlord_name(
     idx = int.from_bytes(digest[:6], "big") % total
     for offset in range(total):
         cand = (idx + offset) % total
-        digit = cand % n_digits
         rem = cand // n_digits
         adj = _UIDGEN_ADJECTIVE_LIST[(rem // n_noun) % n_adj]
         noun = _UIDGEN_NOUN_LIST[rem % n_noun]
-        alias = f"{adj}-{noun}-{digit}"
+        alias = f"{adj}-{noun}"
         if alias not in used_aliases:
             used_aliases.add(alias)
             name_map[norm] = alias

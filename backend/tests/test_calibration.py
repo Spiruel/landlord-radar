@@ -217,10 +217,11 @@ def test_sanitise_public_payload_anonymises_removes_foi_and_filters_tiers():
     assert alias_1 == alias_2
     assert alias_1 != "Jane Doe" and "Jane" not in alias_1
     assert pub["properties"][0]["cluster_id"] == f"alias:{alias_1}"
-    assert re.match(r"^[A-Za-z]+(?:-[A-Za-z]+)+-[0-9]$", alias_1), f"Expected uidgen format, got {alias_1!r}"
+    assert re.match(r"^[A-Za-z]+(?:-[A-Za-z]+)+$", alias_1), f"Expected uidgen format, got {alias_1!r}"
+    assert not any(ch.isdigit() for ch in alias_1)
     # Different landlords map to distinct uidgen aliases
     other_alias = anonymise_landlord_name("John Smith", {}, set())
-    assert other_alias != alias_1 and re.match(r"^[A-Za-z]+(?:-[A-Za-z]+)+-[0-9]$", other_alias)
+    assert other_alias != alias_1 and re.match(r"^[A-Za-z]+(?:-[A-Za-z]+)+$", other_alias)
     assert anonymise_landlord_name("Unattributed Agent", {}, set()) == "Unattributed Agent"
 
     serialised = json.dumps(pub)

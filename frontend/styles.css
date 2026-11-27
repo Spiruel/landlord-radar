@@ -531,14 +531,6 @@ a {
 .dot-review { background: var(--review); }
 .dot-downgraded { background: var(--text-2); }
 
-.map-locate-btn {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 600;
-  box-shadow: var(--shadow);
-}
-
 /* Dossier Panel */
 .dossier-panel {
   overflow-y: auto;
@@ -547,6 +539,18 @@ a {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+/* Sections must keep their natural height; otherwise the flex column squeezes
+   overflow:hidden boxes (e.g. the Street View photos) down to a sliver. */
+.dossier-panel > * {
+  flex-shrink: 0;
+}
+
+.alias-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .dossier-empty {
@@ -1209,6 +1213,10 @@ a {
   gap: 8px;
 }
 
+.sv-compare-grid.sv-compare-grid-wide {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .sv-img-card {
   background: var(--bg-1);
   border: 1px solid var(--border);
@@ -1412,7 +1420,8 @@ a {
 }
 
 @media (max-width: 720px) {
-  .sv-compare-grid {
+  .sv-compare-grid,
+  .sv-compare-grid.sv-compare-grid-wide {
     grid-template-columns: 1fr;
   }
   .prob-eq-bar {

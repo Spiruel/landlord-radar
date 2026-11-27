@@ -314,23 +314,23 @@
         ["Energy certificate cross-check", "Official EPC records are compared with the advert for band F/G cold homes and bedroom counts that exceed the certified layout."],
         ["Street View frontage matching", "Where the advert shows the outside of the house, image matching compares it with Street View of the target door and a neighbouring control house."],
         ["Calibrated confidence scores", "Each alert carries a calibrated probability, and only High Priority and Likely Illegal listings are shown."],
-        ["Anonymous landlord aliases", "Landlord names are replaced with consistent anonymous aliases (such as altruistic-hat-7), so repeat operators can be traced without being named."],
+        ["Anonymous landlord aliases", "Landlord names are replaced with consistent anonymous aliases (such as altruistic-hat), so repeat operators can be traced without being named."],
       ],
     },
     {
       title: "1. Browse & Filter Alerts",
-      lead: "Filter between Likely Illegal, High Priority, homes with a Street View photo comparison, specific councils, or your Saved shortlist.",
+      lead: "Filter between Likely Illegal, High Priority, homes checked against Street View, specific councils, or your Saved shortlist.",
       graphic: `
         <div class="tut-schematic-row">
           <span class="verdict-badge verdict-likely_illegal">Likely Illegal</span>
           <span class="verdict-badge verdict-high_priority">High Priority</span>
-          <span class="chip sv-confirmed">Photo comparison</span>
+          <span class="chip sv-confirmed">Street View checked</span>
           <span class="chip">Search street, postcode, alias…</span>
         </div>`,
       items: [
         ["Street View map sightlines", "Green map pins mark homes where Google Street View frontage checks were run. Expand the Street View section of a property to show its camera sightline on the map."],
         ["Saved shortlist", "Star any property to save it locally in your browser under Saved (★)."],
-        ["Privacy-safe landlord aliases", "Landlord names on the public site use consistent anonymous aliases (such as altruistic-hat-7)."],
+        ["Privacy-safe landlord aliases", "Landlord names on the public site use consistent anonymous aliases (such as altruistic-hat)."],
       ],
     },
     {
@@ -552,7 +552,7 @@
     document.getElementById("cnt-illegal").textContent = (counts.definitely_illegal || 0) + (counts.likely_illegal || 0);
     document.getElementById("cnt-priority").textContent = counts.high_priority || 0;
     const svLbl = document.getElementById("lbl-sv-only");
-    if (svLbl) svLbl.textContent = `Photo comparison (${svCompareCount})`;
+    if (svLbl) svLbl.textContent = `Street View checked (${svCompareCount})`;
   }
 
   function renderFreshnessPill() {
@@ -629,7 +629,7 @@
       const svBadgeHtml = svOk
         ? `<span class="chip sv-confirmed" title="The advert's photo of the outside of the house matches Google Street View of this address more closely than a neighbouring house.">✓ Photo matches Street View</span>`
         : (has3Photo && sv.status !== "refuted_wrong_uprn"
-          ? `<span class="chip sv-confirmed" title="Open this property to see the advert photo, Street View of the address and a neighbouring house side by side.">Photo comparison</span>`
+          ? `<span class="chip sv-confirmed" title="Open this property to see the advert photo, Street View of the address and a neighbouring house side by side.">Street View checked</span>`
           : (has3Photo && sv.status === "refuted_wrong_uprn"
             ? `<span class="chip aging" title="The advert's photo of the outside does not match Street View of the suggested house, so the location is only known to street level.">Photo doesn't match house</span>`
             : (sv && sv.has_exterior_photo && sv.status !== "refuted_wrong_uprn"
@@ -740,30 +740,31 @@
     if (sv.openrent_img_rel) {
       imgs.push({
         src: `./${sv.openrent_img_rel}`,
-        cap: "1. Photo from the advert",
+        cap: "Photo from the advert",
         detail: "Advert exterior photo selected by CLIP zero-shot classifier.",
       });
     }
     if (sv.sv_target_img_rel) {
       imgs.push({
         src: `./${sv.sv_target_img_rel}`,
-        cap: `2. Street View of ${svAddr}`,
+        cap: `Street View of ${svAddr}`,
         detail: "Google Street View perspective aimed at the candidate property frontage.",
       });
     }
     if (sv.sv_contrast_img_rel) {
       imgs.push({
         src: `./${sv.sv_contrast_img_rel}`,
-        cap: `3. Neighbouring house for comparison (${sv.contrast_address || "same street"})`,
+        cap: `Neighbouring house for comparison (${sv.contrast_address || "same street"})`,
         detail: "Contrasting house further down the same street used as a negative control.",
       });
     }
 
+    if (imgs.length > 1) imgs.forEach((im, i) => { im.cap = `${i + 1}. ${im.cap}`; });
     const galleryHtml = imgs.length
       ? `<p class="sv-compare-explainer">${imgs.length >= 3
           ? "We compare three photos: the outside of the house in the advert, Google Street View of the house we think it is, and a neighbouring house on the same street. If the advert looks more like our house than the neighbour, the address is probably right. Click a photo to enlarge it."
           : "Compare the photos below. Click a photo to enlarge it."}</p>
-        <div class="sv-compare-grid">${imgs.map((im) => `
+        <div class="sv-compare-grid${imgs.length < 3 ? " sv-compare-grid-wide" : ""}">${imgs.map((im) => `
           <div class="sv-img-card" onclick="window.__openLightbox('${esc(im.src)}','${esc(im.cap + " — " + im.detail)}')">
             <img src="${esc(im.src)}" alt="${esc(im.cap)}" loading="lazy">
             <div class="sv-img-cap"><span>${esc(im.cap)}</span><span>⤢</span></div>
@@ -841,7 +842,7 @@
             <span class="chip ${chipCls}">${badgeTxt}</span>
           </div>
           <div class="rule-desc">${esc(isPaused && f.refuted_reason ? f.refuted_reason : (meta.plain_desc || ""))}</div>
-          <div class="rule-statute">Rule: ${esc(f.statute)}</div>
+          ${f.statute && f.kind !== "shadow_hmo_indicator" ? `<div class="rule-statute">Rule: ${esc(f.statute)}</div>` : ""}
         </div>
       `;
     }).join("");
@@ -862,7 +863,7 @@
     const landlordPriorHtml = lp && lp.boosted ? `
       <div class="landlord-prior-box">
         <strong>Cross-Property Landlord Correlation (Empirical-Bayes Prior):</strong>
-        Alias <strong>${esc(p.agent_name)}</strong> has <strong>${lp.other_strong_properties}</strong> other strong statutory breach street(s) across ${lp.other_audited_properties} other audited properties.
+        Alias <a href="#" class="alias-link" onclick="event.preventDefault();window.__openLandlord('${esc(p.agent_name)}')"><strong>${esc(p.agent_name)}</strong></a> has <strong>${lp.other_strong_properties}</strong> other strong statutory breach street(s) across ${lp.other_audited_properties} other audited properties.
         Leave-one-out Bayes factor <strong>×${lp.bayes_factor}</strong> lifted calibrated certainty from <strong>${pct(lp.p_calibrated_before)}</strong> to <strong>${pct(lp.p_calibrated_after)}</strong> (house-identity certainty unchanged).
       </div>
     ` : "";
@@ -944,18 +945,19 @@
       ? `Classified as ${tierLabel} on`
       : "Flagged High Priority on";
 
-    const evidenceDatesLine = [
+    const evidenceDateLines = [
+      `${classifiedVerb} ${fmtDate(p.detected_at)} (${detectedDays} days ago)`,
       `Evidence & rules checked ${fmtDate(p.detected_at)}`,
       p.register_snapshot_date ? `Council register from ${fmtDate(p.register_snapshot_date)}` : "No council register",
       svDateStr ? `Street View checked ${fmtDate(sv.verified_at)}` : null,
-    ].filter(Boolean).join(" · ");
+    ].filter(Boolean);
 
     const caveatHtml = detectedDays > 0
       ? `<div class="freshness-caveat"><strong>Check for changes since ${fmtDate(p.detected_at)}:</strong> ${detectedDays} days have passed since this evidence was checked. A landlord may have registered an HMO licence or EPC exemption since — use <strong>Check It Yourself</strong> below to confirm live records.</div>`
       : "";
 
     // 4. Check It Yourself
-    const regUrl = p.council_register_url || "https://www.gov.uk/search-local-council";
+    const regUrl = p.council_register_url || null;
     const fullPc = p.full_postcode || (isFullUkPostcode(p.epc_postcode) ? p.epc_postcode : (isFullUkPostcode(p.determined_postcode) ? p.determined_postcode : ""));
     const hasExactCert = Boolean(!p.sv_refutation_fixed && p.epc_lmk_key && p.epc_url && String(p.epc_url).includes("/energy-certificate/"));
     const epcPostcodeUrl = fullPc
@@ -1016,7 +1018,7 @@
           <span>${pct(p.p_calibrated)} confident</span>
         </div>
         <p>${esc((state.data.tier_meta && state.data.tier_meta[tier] && state.data.tier_meta[tier].detail) || "")}</p>
-        <div class="verdict-date-note">${classifiedVerb} ${fmtDate(p.detected_at)} (${detectedDays} days ago) · ${esc(evidenceDatesLine)}</div>
+        <div class="verdict-date-note">${evidenceDateLines.map((l) => `<div>${esc(l)}</div>`).join("")}</div>
       </div>
 
       <div class="section-block">
@@ -1054,15 +1056,6 @@
               <div class="freshness-label">Landlord Alias (Public)</div>
               <div class="freshness-val">${esc(p.agent_name)}</div>
             </div>
-            ${p.evidence_sha256 ? `
-              <div style="grid-column:1 / -1;">
-                <div class="freshness-label">Archived Evidence Receipt (SHA-256)</div>
-                <div class="freshness-val" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                  <code style="font-size:0.71rem;">${esc(p.evidence_sha256.slice(0, 16))}…${esc(p.evidence_sha256.slice(-8))}</code>
-                  <button type="button" class="btn btn-xs" onclick="window.__copyHash('${esc(p.evidence_sha256)}')">Copy Full SHA-256</button>
-                </div>
-              </div>
-            ` : ""}
           </div>
           ${caveatHtml}
         </div>
@@ -1080,10 +1073,12 @@
             <strong>EPC Exemptions Register${fullPc ? ` (${esc(fullPc)})` : ""} ↗</strong>
             <span>${fullPc ? `Copies ${esc(fullPc)} &amp; opens GOV.UK search` : "Check if an F/G exemption was registered"}</span>
           </a>
-          <a class="verify-link" href="${esc(regUrl)}" target="_blank" rel="noopener">
-            <strong>${esc(p.council === "Unresolved" ? "Find Council Register" : p.council + " HMO Register")} ↗</strong>
-            <span>Check if licensed since ${fmtDate(p.register_snapshot_date || p.detected_at)}</span>
-          </a>
+          ${regUrl ? `
+            <a class="verify-link" href="${esc(regUrl)}" target="_blank" rel="noopener">
+              <strong>${esc(p.council)} HMO Register ↗</strong>
+              <span>Check if licensed since ${fmtDate(p.register_snapshot_date || p.detected_at)}</span>
+            </a>
+          ` : ""}
           ${p.streetview_url ? `
             <a class="verify-link" href="${esc(p.streetview_url)}" target="_blank" rel="noopener">
               <strong>Google Street View ↗</strong>
@@ -1282,17 +1277,6 @@
     `;
 
     document.getElementById("registers-list").innerHTML = regHtml || `<div class="loading-state">No HMO registers indexed.</div>`;
-
-    const unindexed = cov.unindexed_councils_in_audit || [];
-    document.getElementById("missing-councils-list").innerHTML = unindexed.map((c) => `
-      <div class="row-card">
-        <div>
-          <strong>${esc(c)}</strong>
-          <div class="card-sub">No HMO register snapshot indexed yet — only non-licence checks (e.g. EPC Band F/G or ML Shadow HMO clues) can trigger alerts here.</div>
-        </div>
-        <span class="chip missing">Not Indexed</span>
-      </div>
-    `).join("") || `<div class="loading-state">All audited councils have an indexed register.</div>`;
   }
 
   function populateSelects() {
@@ -1397,9 +1381,12 @@
       showToast(`Copied postcode "${fullPc}" — paste into GOV.UK PRS Exemptions search`);
     }
   };
-  window.__copyHash = (hash) => {
-    if (navigator.clipboard) navigator.clipboard.writeText(hash).catch(() => {});
-    showToast("Full SHA-256 evidence digest copied");
+  window.__openLandlord = (name) => {
+    const input = document.getElementById("input-landlord-search");
+    input.value = name;
+    document.getElementById("chk-multi-council").checked = false;
+    switchView("landlords");
+    renderLandlordsView();
   };
   window.__filterLandlord = (name) => {
     state.search = name;
@@ -1427,7 +1414,7 @@
     const svLine = sv && sv.status && sv.status !== "refuted_wrong_uprn"
       ? `- Street View Frontage Check: ${sv.status} (Target: ${sv.sv_reverse_address || "street"}, Margin: ${sv.contrast_margin != null ? (sv.contrast_margin * 100).toFixed(1) + "%" : "N/A"})`
       : null;
-    const rules = (p.calibrated_flags || []).map((f) => `- ${f.label} (${f.statute}) [${pct(f.p_joint)} confident]`).join("\n");
+    const rules = (p.calibrated_flags || []).map((f) => `- ${f.label}${f.statute && f.kind !== "shadow_hmo_indicator" ? ` (${f.statute})` : ""} [${pct(f.p_joint)} confident]`).join("\n");
     const txt = [
       `Subject: Suspected Unlicensed / Non-Compliant Rental Property — ${p.determined_address || p.address} (${p.council})`,
       "",
@@ -1489,13 +1476,6 @@
     document.getElementById("chk-saved-only").checked = false;
     document.querySelectorAll(".tier-pill").forEach((b) => b.classList.toggle("active", b.dataset.tier === "ALL"));
     renderPropertiesView();
-  });
-
-  document.getElementById("btn-locate-me").addEventListener("click", () => {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition((pos) => {
-      map.flyTo([pos.coords.latitude, pos.coords.longitude], 13, { duration: 0.6 });
-    });
   });
 
   document.getElementById("input-landlord-search").addEventListener("input", renderLandlordsView);
