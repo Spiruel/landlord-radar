@@ -20,7 +20,7 @@ from rich.table import Table
 from landlord_radar.wdtk import WdtkMcpClient
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_DATA_JSON = ROOT / "frontend" / "data.json"
+DEFAULT_DATA_JSON = ROOT / "backend" / "docs" / "data.json"
 DEFAULT_OUT_MD = ROOT / "docs" / "foi_followups.md"
 
 _REF_RE = re.compile(r"(?:Our reference|reference number is|review)[:\s]+([A-Za-z0-9-]+)", re.IGNORECASE)

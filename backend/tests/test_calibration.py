@@ -8,10 +8,13 @@ from pathlib import Path
 
 from landlord_radar.calibration import (
     FRESHNESS_LAMBDA_PER_DAY,
+    TOTAL_EW_HOUSING_AUTHORITIES,
+    anonymise_landlord_name,
     bayesian_street_identity_posterior,
     recalibrate_payload,
     recalibrate_property,
     register_freshness_survival,
+    sanitise_public_payload,
 )
 
 
@@ -168,3 +171,61 @@ def test_recalibrate_real_docs_snapshot_invariants():
     for lid in ("openrent-2992050", "openrent-2858828", "openrent-2890649", "openrent-3024615"):
         match = next(p for p in out["properties"] if p["listing_id"] == lid)
         assert match["verdict_tier"] in ("needs_review", "downgraded"), lid
+
+
+def test_sanitise_public_payload_anonymises_removes_foi_and_filters_tiers():
+    p_illegal_1 = _base_prop(listing_id="openrent-1", agent_name="Jane Doe")
+    p_illegal_2 = _base_prop(listing_id="openrent-2", agent_name="Jane Doe", address="Smithdown Rd, L15")
+    p_review = _base_prop(
+        listing_id="openrent-3",
+        agent_name="Review Landlord",
+        top_p_identity=0.40,
+        top_p_breach=0.60,
+        max_p_joint=0.24,
+        street_alternative_status="weaker_match",
+        street_alternative_note="Checked all 10 building(s) on elm st. 2 address(es) on this street satisfy.",
+    )
+    p_refuted = _base_prop(
+        listing_id="openrent-4",
+        agent_name="Refuted Landlord",
+        council="Leeds",
+        register_snapshot_date=None,
+        register_age_days=None,
+        flag_kinds=["room_count_inflation"],
+        reasons_parsed=[{"kind": "room_count_inflation", "qualifier": "geo", "score": 0.65}],
+        sv_verification={"status": "refuted_wrong_uprn", "has_exterior_photo": False, "sv_reverse_address": "10 Elm St"},
+    )
+    raw = {
+        "generated_at": "2026-11-17T00:00:00",
+        "properties": [p_illegal_1, p_illegal_2, p_review, p_refuted],
+        "landlords": [{"agent_name": "Jane Doe", "n_properties": 2}],
+        "clusters": [{"cluster_id": "listing:1", "canonical_name": "Jane Doe", "member_names": "Jane Doe, J. Doe"}],
+        "registers": [
+            {"council": "Liverpool", "snapshot_date": "2026-11-17", "n_licences": 2831},
+            {"council": "Stockport", "snapshot_date": "2026-04-10", "n_licences": 134},
+        ],
+        "foi_requests": [{"council": "Leeds", "wdtk_request_slug": "test", "url": "https://www.whatdotheyknow.com/request/test"}],
+    }
+    cal = recalibrate_payload(raw)
+    pub = sanitise_public_payload(cal)
+
+    assert "foi_requests" not in pub
+    assert [p["listing_id"] for p in pub["properties"]] == ["openrent-1", "openrent-2"]
+    alias_1 = pub["properties"][0]["agent_name"]
+    alias_2 = pub["properties"][1]["agent_name"]
+    assert alias_1 == alias_2
+    assert alias_1 != "Jane Doe" and "Jane" not in alias_1 and len(alias_1.split()) == 2
+    assert anonymise_landlord_name("Unattributed Agent", {}, set()) == "Unattributed Agent"
+
+    serialised = json.dumps(pub)
+    for forbidden in ("Jane Doe", "J. Doe", "Review Landlord", "Refuted Landlord", "whatdotheyknow"):
+        assert forbidden not in serialised
+
+    assert len(pub["landlords"]) == 1
+    assert pub["landlords"][0]["agent_name"] == alias_1
+    cov = pub["stats"]["authority_coverage"]
+    assert cov["total_ew_authorities"] == TOTAL_EW_HOUSING_AUTHORITIES
+    assert cov["indexed_councils"] == 2
+    assert cov["active_councils"] == 1
+    assert cov["stale_councils"] == 1
+    assert cov["unindexed_councils_in_audit"] == ["Leeds"]

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import hashlib
 import json
 import math
 import re
@@ -16,6 +17,35 @@ from pathlib import Path
 from typing import Any
 
 PRS_EXEMPTIONS_URL = "https://www.view-energy-efficiency-exemptions.service.gov.uk/"
+
+# Statutory local housing authorities across England (296 lower-tier/unitary) and Wales (22 unitary).
+ENGLAND_HOUSING_AUTHORITIES = 296
+WALES_HOUSING_AUTHORITIES = 22
+TOTAL_EW_HOUSING_AUTHORITIES = ENGLAND_HOUSING_AUTHORITIES + WALES_HOUSING_AUTHORITIES
+
+_ANON_ADJECTIVES: tuple[str, ...] = (
+    "Amber", "Azure", "Blue", "Bold", "Boreal", "Brazen", "Bright", "Brisk",
+    "Bronze", "Calm", "Candid", "Clear", "Cobalt", "Copper", "Crisp", "Dawn",
+    "Deep", "Dusk", "Fair", "Flint", "Frost", "Gale", "Golden", "Grand",
+    "Green", "Iron", "Ivory", "Jade", "Mild", "Misty", "Mossy", "North",
+    "Oaken", "Ochre", "Olive", "Opal", "Pale", "Plain", "Proud", "Quiet",
+    "Red", "Royal", "Russet", "Sage", "Sandy", "Scarlet", "Shady", "Silken",
+    "Silver", "Slate", "Soft", "Solar", "Sonic", "South", "Stark", "Stone",
+    "Swift", "Tawny", "Teal", "Velvet", "Verdant", "Warm", "West", "Wild",
+)
+
+_ANON_NOUNS: tuple[str, ...] = (
+    "Acorn", "Badger", "Barley", "Beacon", "Birch", "Bittern", "Blackbird", "Brook",
+    "Bunting", "Cedar", "Chaffinch", "Clover", "Copse", "Cove", "Curlew", "Cygnet",
+    "Dale", "Dell", "Dipper", "Downs", "Dunnock", "Egret", "Falcon", "Fallow",
+    "Feather", "Fennel", "Field", "Finch", "Firth", "Gannet", "Glen", "Goldcrest",
+    "Gorse", "Granite", "Harbour", "Harrier", "Hawthorn", "Hazel", "Heath", "Heron",
+    "Hollow", "Kestrel", "Kingfisher", "Lapwing", "Larch", "Lark", "Linnet", "Mallard",
+    "Maple", "Marsh", "Meadow", "Merlin", "Moor", "Osprey", "Otter", "Owlet",
+    "Pebble", "Plover", "Puffin", "Quartz", "Reed", "Robin", "Rowan", "Sedge",
+    "Shingle", "Skylark", "Sorrel", "Sparrow", "Spruce", "Starling", "Swift", "Tern",
+    "Thistle", "Thrush", "Timber", "Upland", "Valley", "Vole", "Wagtail", "Wren",
+)
 
 # Exponential hazard rate for council-register snapshot decay (per day).
 # S(0)=1.00, S(30)=0.947, S(90)=0.850, S(180)=0.723; >180d hard-gated to 0.0.
@@ -663,23 +693,305 @@ def recalibrate_payload(raw_data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def anonymise_landlord_name(
+    real_name: str | None,
+    name_map: dict[str, str],
+    used_aliases: set[str],
+) -> str:
+    """Deterministically map a landlord/agent string to a unique `<Adjective> <Noun>` label."""
+    cleaned = str(real_name or "").strip()
+    if not cleaned or cleaned == "Unattributed Agent":
+        return "Unattributed Agent"
+    norm = re.sub(r"\s+", " ", cleaned)
+    if norm in name_map:
+        return name_map[norm]
+
+    digest = hashlib.sha256(norm.encode("utf-8")).digest()
+    n_adj = len(_ANON_ADJECTIVES)
+    n_noun = len(_ANON_NOUNS)
+    total = n_adj * n_noun
+    idx = int.from_bytes(digest[:4], "big") % total
+    for offset in range(total):
+        cand_idx = (idx + offset) % total
+        alias = f"{_ANON_ADJECTIVES[cand_idx // n_noun]} {_ANON_NOUNS[cand_idx % n_noun]}"
+        if alias not in used_aliases:
+            used_aliases.add(alias)
+            name_map[norm] = alias
+            return alias
+    raise RuntimeError("Exhausted landlord anonymisation alias space")
+
+
+def _compute_authority_coverage(
+    registers: list[dict[str, Any]],
+    all_properties: list[dict[str, Any]],
+    audit_date: str,
+    total_ew_authorities: int = TOTAL_EW_HOUSING_AUTHORITIES,
+) -> dict[str, Any]:
+    """Summarise indexed HMO register freshness and coverage vs England & Wales authorities."""
+    try:
+        ref_day = dt.date.fromisoformat(audit_date[:10])
+    except ValueError:
+        ref_day = dt.date.today()
+
+    indexed_names: set[str] = set()
+    active_councils = 0
+    stale_councils = 0
+    total_licences = 0
+
+    for reg in registers:
+        c_name = str(reg.get("council") or "").strip()
+        if not c_name:
+            continue
+        indexed_names.add(c_name)
+        total_licences += int(reg.get("n_licences") or 0)
+        snap = str(reg.get("snapshot_date") or "")[:10]
+        try:
+            age = max(0, (ref_day - dt.date.fromisoformat(snap)).days)
+        except ValueError:
+            age = 9999
+        if age <= 180:
+            active_councils += 1
+        else:
+            stale_councils += 1
+
+    unindexed_in_audit: set[str] = set()
+    for p in all_properties:
+        raw_c = str(p.get("council") or "").strip()
+        if not raw_c or raw_c == "Unresolved":
+            continue
+        safe_c = raw_c.replace(", City of", "\x00City of")
+        for part in safe_c.split(","):
+            part_c = part.replace("\x00City of", ", City of").strip()
+            if part_c and part_c != "Unresolved" and part_c not in indexed_names:
+                unindexed_in_audit.add(part_c)
+
+    n_indexed = len(indexed_names)
+    return {
+        "indexed_councils": n_indexed,
+        "active_councils": active_councils,
+        "stale_councils": stale_councils,
+        "total_licences_indexed": total_licences,
+        "total_ew_authorities": total_ew_authorities,
+        "england_housing_authorities": ENGLAND_HOUSING_AUTHORITIES,
+        "wales_housing_authorities": WALES_HOUSING_AUTHORITIES,
+        "coverage_pct": round((n_indexed / max(1, total_ew_authorities)) * 100.0, 1),
+        "unindexed_councils_in_audit": sorted(unindexed_in_audit),
+    }
+
+
+def sanitise_public_payload(
+    raw_data: dict[str, Any],
+    *,
+    keep_tiers: tuple[str, ...] = ("definitely_illegal", "likely_illegal", "high_priority"),
+    total_ew_authorities: int = TOTAL_EW_HOUSING_AUTHORITIES,
+) -> dict[str, Any]:
+    """Produce a public frontend payload:
+    1. Removes all FOI / WhatDoTheyKnow fields.
+    2. Excludes refuted, downgraded/cleared, and low-confidence review items,
+       keeping only high-confidence active flags (`likely_illegal`, `high_priority`,
+       or `definitely_illegal`).
+    3. Deterministically anonymises landlord/agent names to `<Adjective> <Noun>` labels.
+    4. Adds England & Wales housing authority coverage stats.
+    """
+    data = copy.deepcopy(raw_data)
+    data.pop("foi_requests", None)
+
+    audit_date = str(
+        (data.get("stats") or {}).get("calibration_summary", {}).get("audit_date")
+        or data.get("generated_at")
+        or dt.date.today().isoformat()
+    )[:10]
+
+    all_props = data.get("properties") or []
+    registers = data.get("registers") or []
+    coverage = _compute_authority_coverage(
+        registers, all_props, audit_date, total_ew_authorities=total_ew_authorities
+    )
+
+    # Build consistent pseudonym table across every name seen in properties/landlords/clusters.
+    name_map: dict[str, str] = {}
+    used_aliases: set[str] = set()
+    for p in all_props:
+        anonymise_landlord_name(p.get("agent_name"), name_map, used_aliases)
+    for l in data.get("landlords") or []:
+        anonymise_landlord_name(l.get("agent_name"), name_map, used_aliases)
+    for c in data.get("clusters") or []:
+        anonymise_landlord_name(c.get("canonical_name"), name_map, used_aliases)
+        for member in str(c.get("member_names") or "").split(","):
+            if member.strip():
+                anonymise_landlord_name(member.strip(), name_map, used_aliases)
+
+    # Longest names first so substring scrubbing handles full names before shorter fragments.
+    scrub_names = sorted((n for n in name_map if len(n) >= 4), key=len, reverse=True)
+
+    def _scrub_text(text: str) -> str:
+        out = text
+        for real in scrub_names:
+            if real in out:
+                out = out.replace(real, name_map[real])
+        return out
+
+    kept_props: list[dict[str, Any]] = []
+    for p in all_props:
+        active_flags = p.get("calibrated_flags") or []
+        sv = p.get("sv_verification") or {}
+        if not active_flags:
+            continue
+        if sv.get("status") == "refuted_wrong_uprn" and float(p.get("p_statutory") or 0.0) < 0.50:
+            continue
+        if p.get("verdict_tier") not in keep_tiers:
+            continue
+
+        p.pop("refuted_flags", None)
+        if p.get("sv_refutation_fixed"):
+            sv.pop("rejected_epc_address", None)
+            p["epc_address"] = None
+            p["epc_postcode"] = None
+            p["epc_lmk_key"] = None
+            p["epc_url"] = p.get("epc_search_url") or "https://www.gov.uk/find-energy-certificate"
+
+        p["agent_name"] = anonymise_landlord_name(p.get("agent_name"), name_map, used_aliases)
+        if p.get("evidence"):
+            p["evidence"] = [_scrub_text(str(item)) for item in p["evidence"]]
+        kept_props.append(p)
+
+    # Rebuild landlords cleanly from kept high-confidence properties only.
+    props_by_alias: dict[str, list[dict[str, Any]]] = {}
+    for p in kept_props:
+        alias = p.get("agent_name")
+        if alias and alias != "Unattributed Agent":
+            props_by_alias.setdefault(alias, []).append(p)
+
+    rebuilt_landlords: list[dict[str, Any]] = []
+    for alias, l_props in props_by_alias.items():
+        if len(l_props) < 2:
+            continue
+        rents = [float(x["rent_pcm"]) for x in l_props if x.get("rent_pcm")]
+        beds = [int(x["bedrooms"]) for x in l_props if x.get("bedrooms")]
+        councils = sorted({str(x.get("council")) for x in l_props if x.get("council") and x.get("council") != "Unresolved"})
+        streets = {str(x.get("street_key") or x.get("address") or "") for x in l_props}
+        lats = [float(x["lat"]) for x in l_props if x.get("lat") is not None]
+        lngs = [float(x["lng"]) for x in l_props if x.get("lng") is not None]
+        n_li = sum(1 for x in l_props if x.get("verdict_tier") == "likely_illegal")
+        n_hp = sum(1 for x in l_props if x.get("verdict_tier") == "high_priority")
+        avg_rent = round(sum(rents) / len(rents), 1) if rents else 0.0
+        total_rent = round(sum(rents), 1)
+        shadow_cnt = sum(1 for x in l_props if "shadow_hmo_indicator" in (x.get("flag_kinds") or []))
+        room_cnt = sum(1 for x in l_props if "room_count_inflation" in (x.get("flag_kinds") or []))
+        mees_cnt = sum(1 for x in l_props if "mees_breach" in (x.get("flag_kinds") or []))
+
+        max_span_km = 0.0
+        for i in range(len(lats)):
+            for j in range(i + 1, len(lats)):
+                dlat = math.radians(lats[j] - lats[i])
+                dlng = math.radians(lngs[j] - lngs[i])
+                a_h = (
+                    math.sin(dlat / 2) ** 2
+                    + math.cos(math.radians(lats[i])) * math.cos(math.radians(lats[j])) * math.sin(dlng / 2) ** 2
+                )
+                max_span_km = max(max_span_km, 6371.0 * 2 * math.asin(min(1.0, math.sqrt(a_h))))
+
+        rebuilt_landlords.append({
+            "agent_name": alias,
+            "n_properties": len(l_props),
+            "n_streets": len(streets),
+            "n_likely_illegal": n_li,
+            "n_high_priority": n_hp,
+            "n_strong": n_li + n_hp,
+            "councils": councils,
+            "is_multi_council": len(councils) >= 2,
+            "flag_kinds": sorted({k for x in l_props for k in (x.get("flag_kinds") or [])}),
+            "max_p_statutory": round(max((float(x.get("p_statutory") or 0.0) for x in l_props), default=0.0), 4),
+            "max_p_joint": round(max((float(x.get("p_calibrated") or 0.0) for x in l_props), default=0.0), 4),
+            "centroid_lat": round(sum(lats) / len(lats), 6) if lats else None,
+            "centroid_lng": round(sum(lngs) / len(lngs), 6) if lngs else None,
+            "total_rent_pcm": total_rent,
+            "avg_rent_pcm": avg_rent,
+            "annual_rent_roll": round(total_rent * 12, 1),
+            "max_span_km": round(max_span_km, 1),
+            "avg_bedrooms": round(sum(beds) / len(beds), 1) if beds else None,
+            "shadow_hmo_pct": round((shadow_cnt / len(l_props)) * 100, 1),
+            "room_inflation_pct": round((room_cnt / len(l_props)) * 100, 1),
+            "mees_breach_pct": round((mees_cnt / len(l_props)) * 100, 1),
+            "listing_ids": [x["listing_id"] for x in l_props],
+        })
+
+    rebuilt_landlords.sort(
+        key=lambda l: (-l["n_likely_illegal"], -l["n_high_priority"], -l["n_properties"])
+    )
+
+    kept_aliases = {p["agent_name"] for p in kept_props if p.get("agent_name") != "Unattributed Agent"}
+    public_clusters: list[dict[str, Any]] = []
+    for c in data.get("clusters") or []:
+        canon_alias = anonymise_landlord_name(c.get("canonical_name"), name_map, used_aliases)
+        members = [
+            anonymise_landlord_name(m.strip(), name_map, used_aliases)
+            for m in str(c.get("member_names") or "").split(",")
+            if m.strip()
+        ]
+        if canon_alias not in kept_aliases and not any(m in kept_aliases for m in members):
+            continue
+        c["canonical_name"] = canon_alias
+        c["member_names"] = ", ".join(dict.fromkeys(members))
+        public_clusters.append(c)
+
+    data["properties"] = kept_props
+    data["landlords"] = rebuilt_landlords
+    data["clusters"] = public_clusters
+
+    tier_counts = Counter(p["verdict_tier"] for p in kept_props)
+    stats = data.setdefault("stats", {})
+    stats["flagged_properties"] = len(kept_props)
+    stats["excluded_low_or_refuted"] = len(all_props) - len(kept_props)
+    stats["likely_illegal"] = tier_counts.get("likely_illegal", 0)
+    stats["high_priority"] = tier_counts.get("high_priority", 0)
+    stats["needs_review"] = 0
+    stats["downgraded"] = 0
+    stats["strong_breaches"] = len(kept_props)
+    stats["multi_breach_properties"] = sum(1 for p in kept_props if (p.get("n_distinct_flag_kinds") or 0) >= 2)
+    stats["repeat_landlords"] = len(rebuilt_landlords)
+    stats["tier_counts"] = {
+        "likely_illegal": tier_counts.get("likely_illegal", 0),
+        "high_priority": tier_counts.get("high_priority", 0),
+    }
+    stats["authority_coverage"] = coverage
+    if isinstance(stats.get("landlord_benchmarks"), dict):
+        stats["landlord_benchmarks"]["total_annual_rro"] = round(
+            sum(l["annual_rent_roll"] for l in rebuilt_landlords), 1
+        )
+        stats["landlord_benchmarks"]["repeat_landlords"] = len(rebuilt_landlords)
+
+    return data
+
+
 def main() -> int:
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True, help="Raw input JSON path")
     parser.add_argument("--output", type=Path, required=True, help="Calibrated output JSON path")
+    parser.add_argument(
+        "--public-frontend",
+        action="store_true",
+        help="Apply public frontend sanitisation (anonymise landlords, drop FOI/refuted/downgraded items, add authority coverage)",
+    )
     args = parser.parse_args()
 
     raw = json.loads(args.input.read_text(encoding="utf-8"))
     calibrated = recalibrate_payload(raw)
+    if args.public_frontend:
+        calibrated = sanitise_public_payload(calibrated)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(calibrated, separators=(",", ":")), encoding="utf-8")
 
     s = calibrated["stats"]
     print(f"Calibrated {s['flagged_properties']} properties -> {args.output}")
     print(f"Tiers: {s['tier_counts']}")
-    print(f"SV stats: {s['sv_stats']} | refutations fixed: {s['calibration_summary']['sv_refutations_fixed']}")
+    if args.public_frontend:
+        cov = s["authority_coverage"]
+        print(f"Coverage: {cov['indexed_councils']}/{cov['total_ew_authorities']} ({cov['coverage_pct']}%) | Repeat landlords: {s['repeat_landlords']}")
+    else:
+        print(f"SV stats: {s['sv_stats']} | refutations fixed: {s['calibration_summary']['sv_refutations_fixed']}")
     return 0
 
 
