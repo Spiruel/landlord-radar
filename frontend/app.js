@@ -100,6 +100,14 @@
     return `${Math.round((Number(val) || 0) * 100)}%`;
   }
 
+  // A Street View check only counts if there was an exterior advert photo to
+  // compare against Street View. When it was skipped (interior photos only,
+  // no coverage), the page says nothing about Street View for that house.
+  function svWasCompared(p) {
+    const sv = p && p.sv_verification;
+    return Boolean(sv && sv.status && sv.has_exterior_photo && sv.target_similarity != null);
+  }
+
   function isSvConfirmed(p) {
     const sv = p.sv_verification;
     return Boolean(sv && sv.has_exterior_photo && sv.status === "confirmed_match");
@@ -107,7 +115,7 @@
 
   function hasSvComparePhotos(p) {
     const sv = p && p.sv_verification;
-    return Boolean(sv && sv.openrent_img_rel && sv.sv_target_img_rel);
+    return Boolean(svWasCompared(p) && sv.openrent_img_rel && sv.sv_target_img_rel);
   }
 
   function isFullUkPostcode(pc) {
@@ -512,7 +520,7 @@
 
     filtered.sort((a, b) => {
       if (state.sortBy === "sv_first") {
-        const rank = (x) => isSvConfirmed(x) ? 3 : (hasSvComparePhotos(x) ? 2 : (x.sv_verification && x.sv_verification.sv_target_img_rel ? 1 : 0));
+        const rank = (x) => isSvConfirmed(x) ? 3 : (hasSvComparePhotos(x) ? 2 : (svWasCompared(x) ? 1 : 0));
         const sa = rank(a);
         const sb = rank(b);
         if (sa !== sb) return sb - sa;
@@ -627,7 +635,7 @@
       card.className = `prop-card tier-${tier}${svOk ? " sv-confirmed" : ""}${isSelected ? " selected" : ""}`;
 
       const has3Photo = hasSvComparePhotos(p);
-      const svBadgeHtml = svOk
+      const svBadgeHtml = !svWasCompared(p) ? "" : svOk
         ? `<span class="chip sv-confirmed" title="The advert's photo of the outside of the house matches Google Street View of this address more closely than a neighbouring house.">✓ Photo matches Street View</span>`
         : (has3Photo && sv.status !== "refuted_wrong_uprn"
           ? `<span class="chip sv-confirmed" title="Open this property to see the advert photo, Street View of the address and a neighbouring house side by side.">Street View checked</span>`
@@ -711,27 +719,14 @@
 
   function buildStreetViewSectionHtml(p, dispAddr) {
     const sv = p.sv_verification;
-    if (!sv || !sv.status) {
-      return `
-        <details class="expand-box sv-section-card">
-          <summary>
-            <span>Street View &amp; Computer Vision Frontage Check</span>
-            <span class="chip missing">Pending / Unavailable</span>
-          </summary>
-          <div class="expand-body">
-            <p>Street View verification has not been recorded for this listing yet.</p>
-            ${p.streetview_url ? `<div><a class="btn btn-sm" href="${esc(p.streetview_url)}" target="_blank" rel="noopener">Open Google Street View ↗</a></div>` : ""}
-          </div>
-        </details>
-      `;
-    }
+    if (!svWasCompared(p)) return "";
 
     const svDateStr = sv.verified_at ? `${fmtDate(sv.verified_at)} (${daysBetween(sv.verified_at)}d ago)` : null;
     const svAddr = sv.sv_reverse_address || "Target Street Frontage";
     const statusMap = {
       confirmed_match: ["✓ Door Confirmed", "sv-confirmed"],
       ambiguous_terrace: ["Similar Terrace Houses", "aging"],
-      refuted_wrong_uprn: ["Frontage Mismatch (Street Rule Applies)", "aging"],
+      refuted_wrong_uprn: ["Candidate Door Ruled Out", "aging"],
       ray_confirmed_no_exterior_photo: ["Indoor Photos Only", "missing"],
       no_streetview_coverage: ["No Street View Coverage", "missing"],
     };
@@ -791,10 +786,10 @@
     `;
 
     const summaryNote = sv.status === "refuted_wrong_uprn"
-      ? `<div class="sv-summary-box"><strong>Candidate Door Cleared (Street Rule Still Active):</strong> Street View visual matching ruled out the initial candidate door photo, so location remains strictly at street level (<strong>${esc(dispAddr)}</strong>). The active breach remains flagged because 0 buildings on this street hold a matching HMO licence.${sv.evidence_summary ? " " + esc(sv.evidence_summary) : ""}</div>`
-      : (sv.has_exterior_photo
-        ? (sv.evidence_summary ? `<div class="sv-summary-box">${esc(sv.evidence_summary)}</div>` : "")
-        : `<div class="sv-summary-box"><strong>Why exterior photo matching was skipped:</strong> CLIP examined all gallery photos and found indoor rooms only (no exterior facade). Visual comparison against the target Street View photo above was bypassed to avoid false facade matches.</div>`);
+      ? `<div class="sv-summary-box"><strong>Candidate door ruled out:</strong> Street View matching ruled out the first candidate door, so the location stays at street level (<strong>${esc(dispAddr)}</strong>). ${(p.flag_kinds || []).some((k) => k.startsWith("no_licence_"))
+          ? "The licence alert still stands because no building on this street holds a matching HMO licence."
+          : "The remaining alert is about the advert itself, so it doesn't depend on which house it is."}${sv.evidence_summary ? " " + esc(sv.evidence_summary) : ""}</div>`
+      : (sv.evidence_summary ? `<div class="sv-summary-box">${esc(sv.evidence_summary)}</div>` : "");
 
     return `
       <details class="expand-box sv-section-card ${sv.status === "confirmed_match" ? "sv-confirmed" : ""}" open>
@@ -825,7 +820,7 @@
     const detectedDays = daysBetween(p.detected_at);
     const regDaysToday = daysBetween(p.register_snapshot_date);
     const sv = p.sv_verification;
-    const svDateStr = sv && sv.verified_at ? `${fmtDate(sv.verified_at)} (${daysBetween(sv.verified_at)}d ago)` : null;
+    const svDateStr = svWasCompared(p) && sv.verified_at ? `${fmtDate(sv.verified_at)} (${daysBetween(sv.verified_at)}d ago)` : null;
 
     // 1. How This Was Worked Out (plain-English active issue cards + street-check SVG + landlord prior + ML discovery)
     const activeRulesHtml = (p.calibrated_flags || []).map((f) => {
@@ -1411,7 +1406,7 @@
     const p = (state.data.properties || []).find((x) => x.listing_id === id);
     if (!p) return;
     const sv = p.sv_verification;
-    const svLine = sv && sv.status && sv.status !== "refuted_wrong_uprn"
+    const svLine = svWasCompared(p) && sv.status !== "refuted_wrong_uprn"
       ? `- Street View Frontage Check: ${sv.status} (Target: ${sv.sv_reverse_address || "street"}, Margin: ${sv.contrast_margin != null ? (sv.contrast_margin * 100).toFixed(1) + "%" : "N/A"})`
       : null;
     const rules = (p.calibrated_flags || []).map((f) => `- ${f.label}${f.statute && f.kind !== "shadow_hmo_indicator" ? ` (${f.statute})` : ""} [${pct(f.p_joint)} confident]`).join("\n");
