@@ -32,6 +32,7 @@ from landlord_radar.council_registers import (
     LEICESTER_META_URL,
     SHEFFIELD_HMO_PAGE,
     camden_snapshot_date,
+    bristol_placeholder_rows,
     fetch_bristol_licences,
     normalise_bristol_register,
     fetch_bathnes_register,
@@ -219,31 +220,155 @@ def _epc_address_by_uprn(store: pathlib.Path) -> dict[str, tuple[str, str]]:
     return out
 
 
-def acquire_bristol(session, *, store: pathlib.Path, min_coverage: float) -> dict[str, str] | None:
+def _national_epc_address_by_uprn(uprns: set[str]) -> dict[str, tuple[str, str]]:
+    """UPRN -> (address, postcode) from the full national EPC files in
+    data/epc/ (latest certificate per UPRN), for UPRNs the store's EPC subset
+    misses. Empty if the national files aren't present."""
+    files = sorted((DATA_DIR / "epc").glob("certificates-*.csv"))
+    if not files or not uprns:
+        return {}
+    import duckdb
+
+    con = duckdb.connect()
+    try:
+        con.execute("CREATE TEMP TABLE want(u VARCHAR)")
+        con.executemany("INSERT INTO want VALUES (?)", [(u,) for u in sorted(uprns)])
+        rows = con.execute(
+            """
+            SELECT u, address, postcode FROM (
+                SELECT ltrim(uprn, '0') AS u, address, postcode,
+                       row_number() OVER (PARTITION BY ltrim(uprn, '0') ORDER BY lodgement_date DESC) AS rn
+                FROM read_csv(?, header=true, all_varchar=true, ignore_errors=true)
+                WHERE ltrim(uprn, '0') IN (SELECT u FROM want) AND address IS NOT NULL
+            ) WHERE rn = 1
+            """,
+            [[str(f) for f in files]],
+        ).fetchall()
+    finally:
+        con.close()
+    return {u: (", ".join(x for x in (addr, "Bristol", pc) if x), pc or "") for u, addr, pc in rows}
+
+
+def _streets_near_points(
+    store: pathlib.Path, points: list[tuple[str, float, float]], radii_m: tuple[float, ...]
+) -> dict[str, list[tuple[str, str]]]:
+    """UPRN -> [(street_key, full postcode)] of known Bristol addresses near
+    each (uprn, easting, northing) point. Tries each radius in turn and only
+    widens for points that found nothing closer.
+
+    Uses the national EPC files plus OS Open UPRN coordinates when present
+    (complete for Bristol); otherwise the store's EPC records and
+    uprn_points (only the scraped districts). Street keys come from the same
+    normaliser the pipeline uses.
+    """
+    if not points:
+        return {}
+    import duckdb
+
+    from landlord_radar.normalise import normalise_address
+
+    epc_files = sorted((DATA_DIR / "epc").glob("certificates-*.csv"))
+    uprn_csv = next(iter(sorted(DATA_DIR.glob("osopenuprn_*/osopenuprn_*.csv"))), None)
+    con = duckdb.connect()
+    try:
+        if epc_files and uprn_csv:
+            con.execute(
+                """
+                CREATE TEMP TABLE addr AS
+                WITH e AS (
+                    SELECT DISTINCT ltrim(uprn, '0') AS u, address, postcode
+                    FROM read_csv(?, header=true, all_varchar=true, ignore_errors=true)
+                    WHERE postcode LIKE 'BS%' AND uprn IS NOT NULL AND trim(uprn) != '' AND address IS NOT NULL
+                ), xy AS (
+                    SELECT cast(UPRN AS VARCHAR) AS u, X_COORDINATE AS x, Y_COORDINATE AS y
+                    FROM read_csv(?, header=true)
+                    WHERE X_COORDINATE BETWEEN 340000 AND 375000 AND Y_COORDINATE BETWEEN 160000 AND 190000
+                )
+                SELECT e.address, e.postcode, xy.x, xy.y FROM e JOIN xy USING (u)
+                """,
+                [[str(f) for f in epc_files], str(uprn_csv)],
+            )
+        else:
+            con.execute(f"ATTACH '{store}' AS st (READ_ONLY)")
+            con.execute(
+                """
+                CREATE TEMP TABLE addr AS
+                SELECT DISTINCT e.address_raw AS address, e.postcode_outward || ' ' || e.postcode_inward AS postcode,
+                       u.easting AS x, u.northing AS y
+                FROM st.epc_records e JOIN st.uprn_points u ON ltrim(u.uprn, '0') = ltrim(e.uprn, '0')
+                WHERE e.postcode_outward LIKE 'BS%' AND e.postcode_inward IS NOT NULL AND u.easting IS NOT NULL
+                """
+            )
+        found: dict[str, set[tuple[str, str]]] = {}
+        remaining = list(points)
+        for radius in radii_m:
+            if not remaining:
+                break
+            con.execute("CREATE OR REPLACE TEMP TABLE pts(uprn VARCHAR, x DOUBLE, y DOUBLE)")
+            con.executemany("INSERT INTO pts VALUES (?, ?, ?)", remaining)
+            rows = con.execute(
+                """
+                SELECT DISTINCT p.uprn, a.address, a.postcode
+                FROM pts p JOIN addr a
+                  ON a.x BETWEEN p.x - ? AND p.x + ? AND a.y BETWEEN p.y - ? AND p.y + ?
+                 AND (a.x - p.x) * (a.x - p.x) + (a.y - p.y) * (a.y - p.y) <= ? * ?
+                """,
+                [radius] * 6,
+            ).fetchall()
+            for uprn, address, postcode in rows:
+                sk = normalise_address(f"{address}, Bristol, {postcode}").street_key
+                pc = " ".join(str(postcode).split()).upper()
+                if sk:
+                    found.setdefault(uprn, set()).add((sk, pc))
+            remaining = [pt for pt in remaining if pt[0] not in found]
+    finally:
+        con.close()
+    return {u: sorted(v) for u, v in found.items()}
+
+
+def acquire_bristol(
+    session, *, store: pathlib.Path, min_coverage: float,
+    placeholder_radii_m: tuple[float, ...] = (40.0, 150.0, 300.0, 1000.0),
+) -> dict[str, str] | None:
     """Bristol's live licence layers give UPRNs, not addresses. Addresses come
-    from EPC certificates by UPRN. Licences whose UPRN can't be resolved are
-    written to ``bristol_unresolved_uprns.csv`` and, unless coverage reaches
-    ``min_coverage``, the register is NOT added to the manifest: a missing
-    licence would make a licensed home look unlicensed.
+    from EPC certificates by UPRN (the store first, then the national EPC
+    files). A licence still without an address is entered as a placeholder on
+    every street near its map point (widening through ``placeholder_radii_m``
+    only when nothing closer is found) (see
+    council_registers.bristol_placeholder_rows), so its street can never be
+    called licence-free. Only licences that can't even be placed count
+    against coverage; below ``min_coverage`` the register is NOT added to the
+    manifest, because a missing licence would make a licensed home look
+    unlicensed.
     """
     snap = dt.date.today()
     rows = fetch_bristol_licences(session)
-    lookup = _epc_address_by_uprn(store)
     for r in rows:  # EPC UPRNs are stored without leading zeros
         if r.get("UPRN") is not None:
             r["UPRN"] = str(r["UPRN"]).lstrip("0") or "0"
+    lookup = _epc_address_by_uprn(store)
     out, unresolved = normalise_bristol_register(rows, lookup)
-    coverage = len(out) / len(rows) if rows else 0.0
+    national = _national_epc_address_by_uprn({str(r["UPRN"]) for r in unresolved if r.get("UPRN")})
+    if national:
+        out2, unresolved = normalise_bristol_register(unresolved, national)
+        out = pd.concat([out, out2], ignore_index=True)
+    points = [(str(r["UPRN"]), float(r["X"]), float(r["Y"])) for r in unresolved
+              if r.get("UPRN") and r.get("X") is not None and r.get("Y") is not None]
+    near = _streets_near_points(store, points, placeholder_radii_m)
+    placed, unplaced = bristol_placeholder_rows(unresolved, near)
+    n_placed = len(unresolved) - len(unplaced)
+    coverage = (len(out) + n_placed) / len(rows) if rows else 0.0
     pd.DataFrame(unresolved).to_csv(DATA_DIR / "bristol_unresolved_uprns.csv", index=False)
-    print(f"Bristol: {len(rows)} licences, {len(out)} resolved to an address via EPC "
-          f"({coverage:.1%}), {len(unresolved)} unresolved -> data/bristol_unresolved_uprns.csv")
+    print(f"Bristol: {len(rows)} licences; {len(out)} with an EPC address; {n_placed} without an address "
+          f"placed as {len(placed)} nearby-street placeholder(s); "
+          f"{len(unplaced)} unplaced. Coverage {coverage:.1%}.")
     if out.empty:
         print("Bristol NOT added: no licence resolved to an address (is the full EPC register loaded?).")
         return None
-    path = _write(out, "bristol_licence_register.csv")
+    path = _write(pd.concat([out, placed], ignore_index=True), "bristol_licence_register.csv")
     if coverage < min_coverage:
         print(f"Bristol NOT added to the manifest: coverage {coverage:.1%} < required {min_coverage:.0%}. "
-              "Load fuller EPC data, or re-run with --bristol-min-coverage after reviewing the unresolved list.")
+              "Review data/bristol_unresolved_uprns.csv.")
         return None
     return {"path": path.name, "snapshot_date": snap.isoformat(), "wdtk_source": BRISTOL_SOURCE}
 

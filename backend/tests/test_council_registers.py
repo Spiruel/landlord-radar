@@ -280,3 +280,23 @@ def test_bristol_resolves_uprns_via_lookup_and_reports_the_rest():
     assert first["Date issued"] == "2023-03-01" and first["Maximum number of persons"] == "8"
     assert out.iloc[1]["Licence type"] == "Selective licence"
     assert out.iloc[1]["Maximum number of persons"] == ""
+
+
+def test_bristol_placeholder_rows_put_unaddressed_licences_on_nearby_streets():
+    """A Bristol licence with no known address must not vanish: it is entered
+    on each nearby street with no number, occupancy or dates (so it can only
+    weaken a finding there), and one with no nearby street is reported as
+    unplaced rather than dropped."""
+    from landlord_radar.council_registers import bristol_placeholder_rows
+    from landlord_radar.normalise import normalise_address
+
+    unresolved = [
+        {"UPRN": "346363", "_layer": 0, "X": 357973, "Y": 174130},
+        {"UPRN": "999", "_layer": 7, "X": 1, "Y": 1},
+    ]
+    near = {"346363": [("abbotsford rd", "BS6 6EY"), ("warwick rd", "BS6 6HE")]}
+    df, unplaced = bristol_placeholder_rows(unresolved, near)
+    assert list(df["Licence number"]) == ["uprn:346363:mandatory:near0", "uprn:346363:mandatory:near1"]
+    assert [normalise_address(a).street_key for a in df["Property address"]] == ["abbotsford rd", "warwick rd"]
+    assert (df[["Date issued", "Expiry date", "Maximum number of persons"]] == "").all().all()
+    assert [r["UPRN"] for r in unplaced] == ["999"]

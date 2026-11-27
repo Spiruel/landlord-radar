@@ -125,7 +125,7 @@ Kind regards,
         { council: "Leicester", source: "Open-data CSV" },
         { council: "Sheffield", source: "Dated XLSX on the council site" },
         { council: "Bath and North East Somerset", source: "Live council API" },
-        { council: "Bristol, City of", source: "Live map layers (UPRNs); enabled once every UPRN resolves to an address via EPC data" },
+        { council: "Bristol, City of", host: "Mac", source: "Live map layers (UPRNs, no addresses). Run on the Mac, not the Pi (needs the national EPC and UPRN files): uv run python scripts/acquire_council_registers.py bristol. Addresses come from energy certificates; licences with no published address are placed on every nearby street, so those streets are never called licence-free." },
       ];
 
       const GROUPS = [
@@ -229,7 +229,7 @@ Kind regards,
         document.getElementById("fresh-body").innerHTML = rows.map((r) => `
           <tr><td>${esc(r.council)}</td><td>${fmt(r.snap)}</td><td>${r.age}d</td>
           <td><span class="chip ${r.cls}">${esc(r.label)}</span></td>
-          <td>${AUTO_SET.has(r.council) ? "Automatic (Pi)" : "Manual / FOI"}</td></tr>`).join("")
+          <td>${AUTO_SET.has(r.council) ? `Automatic (${esc((AUTO.find((a) => a.council === r.council) || {}).host || "Pi")})` : "Manual / FOI"}</td></tr>`).join("")
           || `<tr><td colspan="5">No registers in the published data.</td></tr>`;
       }).catch(() => {
         document.getElementById("fresh-body").innerHTML = `<tr><td colspan="5">Couldn't load data.json.</td></tr>`;

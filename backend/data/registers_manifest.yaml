@@ -79,3 +79,7 @@ registers:
   council: Bath and North East Somerset
   snapshot_date: '2026-11-27'
   wdtk_source: https://api.bathnes.gov.uk/WebAPI/api/GeoDataAPI/v2/hmodata/search/
+- path: bristol_licence_register.csv
+  council: Bristol, City of
+  snapshot_date: '2026-11-27'
+  wdtk_source: https://maps2.bristol.gov.uk/server2/rest/services/ext/ll_housing_and_property/MapServer

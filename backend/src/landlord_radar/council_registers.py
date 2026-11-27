@@ -718,3 +718,45 @@ def normalise_bristol_register(
             "Maximum number of households": _clean(r.get(hh_f)) if hh_f else "",
         })
     return pd.DataFrame(out_rows, columns=CANONICAL_COLUMNS), unresolved
+
+
+def bristol_placeholder_rows(
+    unresolved: list[dict[str, Any]], streets_near: dict[str, list[tuple[str, str]]]
+) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
+    """Keep Bristol licences whose UPRN has no known address from vanishing.
+
+    Each such licence still has map coordinates. ``streets_near`` maps its
+    UPRN to every (street_key, full postcode) with a known address close to
+    that point. The licence is entered once per nearby street, with no house
+    number and no occupancy or dates, so the street counts as possibly
+    containing a licensed building. That only ever weakens a finding there:
+    nothing about these rows can create a flag. Licences with no nearby
+    street are returned as unplaced, so the caller can refuse the register.
+    """
+    out_rows: list[dict[str, str]] = []
+    unplaced: list[dict[str, Any]] = []
+    for r in unresolved:
+        layer = int(r.get("_layer", -1))
+        if layer not in BRISTOL_LAYERS:
+            continue
+        label = BRISTOL_LAYERS[layer][0]
+        uprn = _clean(r.get("UPRN"))
+        streets = streets_near.get(uprn) if uprn else None
+        if not streets:
+            unplaced.append(r)
+            continue
+        for i, (street_key, postcode) in enumerate(sorted(set(streets))):
+            out_rows.append({
+                "Licence number": f"uprn:{uprn}:{label.split()[0].lower()}:near{i}",
+                "Licence type": label,
+                "Licence status": "Address unpublished - placed on nearby street",
+                "Property address": f"{street_key}, Bristol, {postcode}",
+                "Postcode": postcode,
+                "Licence holder": "",
+                "Managing agent": "",
+                "Date issued": "",
+                "Expiry date": "",
+                "Maximum number of persons": "",
+                "Maximum number of households": "",
+            })
+    return pd.DataFrame(out_rows, columns=CANONICAL_COLUMNS), unplaced
