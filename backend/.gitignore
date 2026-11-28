@@ -47,3 +47,7 @@ data/inbox/
 data/vision_calibration/images/
 data/vision_calibration/grid.json
 data/vision_calibration/centred_rows.json
+
+# Register desk: collector progress received from the browser extension.
+data/register_captures/
+data/register_desk_jobs/

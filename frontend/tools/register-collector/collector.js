@@ -1,26 +1,31 @@
 /*
  * Landlord Radar register collector.
  *
- * Runs on a council's Metastreet /public-register page, as a Chrome extension
- * content script (runs on every page load) or as a bookmarklet (runs when clicked).
+ * Runs on a council's register search page: Metastreet (/public-register) or a
+ * Tascomi licensing portal (/registers/index.html?fa=licence_register). As a Chrome
+ * extension it runs on every page load and sends what it saves to the Register desk
+ * on this computer (backend/scripts/register_desk.py); as a bookmarklet it runs when
+ * clicked and you download the file yourself.
  *
- * It never submits a search or follows a link itself. The register asks Google
- * reCAPTCHA for a token on every search and every page of results; you press
- * Search or Next each time. The collector only reads what the page shows:
- *   - saves the results on screen (deduplicated),
- *   - works out which postcode district the page was for and whether more pages follow,
- *   - fills in the next district (or focuses the Next link) so Enter does the next step,
- *   - exports everything as one file for scripts/ingest_inbox.py.
+ * It never submits a search or follows a result link. These registers check that a
+ * person is searching (Google reCAPTCHA on Metastreet, an AWS bot check on Tascomi),
+ * so you press Search or Next each time, and solve any challenge the site shows.
+ * Everything else is done for you: the results on screen are saved and
+ * deduplicated, the next postcode district (and licence type) is filled in, progress
+ * is tracked, and when a council is complete it goes to the desk to be loaded and
+ * the next council opens.
  */
 (function () {
   "use strict";
-  var VERSION = "1.0.0";
+  var VERSION = "1.1.0";
   var REGS = typeof MSC_REGISTERS !== "undefined" ? MSC_REGISTERS : (window.MSC_REGISTERS || {});
   var host = location.hostname.toLowerCase();
   var reg = REGS[host] || null;
+  var MODE = reg && reg.kind === "tascomi" ? "tascomi" : "metastreet";
   var KEY = "msc:" + (reg ? reg.home : host);
   var PC = /\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/i;
   var hasChromeStore = typeof chrome !== "undefined" && chrome.storage && chrome.storage.local;
+  var hasRuntime = typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage && chrome.runtime.id;
 
   // ------------------------------------------------------------------ storage
   function load() {
@@ -39,9 +44,22 @@
   }
   function fresh() {
     var ds = {};
-    (reg ? reg.districts : []).forEach(function (d) { ds[d] = { status: "todo" }; });
-    return { format: "register-collector/1", host: reg ? reg.home : host, council: reg ? reg.council : null,
-             started_at: new Date().toISOString(), districts: ds, records: {}, samples: [] };
+    if (MODE === "metastreet") (reg ? reg.districts : []).forEach(function (d) { ds[d] = { status: "todo" }; });
+    return { format: "register-collector/1", kind: MODE, host: reg ? reg.home : host, council: reg ? reg.council : null,
+             started_at: new Date().toISOString(), districts: ds, types: [], records: {}, samples: [] };
+  }
+  function exportObj(st) {
+    return Object.assign({}, st, {
+      records: Object.keys(st.records).map(function (k) { return st.records[k]; }),
+      exported_at: new Date().toISOString(), collector_version: VERSION, page_url: location.origin + location.pathname,
+    });
+  }
+  function desk(msg) {
+    return new Promise(function (res) {
+      if (!hasRuntime) return res(null);
+      try { chrome.runtime.sendMessage(msg, function (r) { void chrome.runtime.lastError; res(r || null); }); }
+      catch (e) { res(null); }
+    });
   }
 
   // ------------------------------------------------------------------ helpers
@@ -63,17 +81,29 @@
     } catch (e) { return u; }
   }
   function slug(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); }
-
-  var root = document.getElementById("main-content") || document.querySelector("main") || document.body;
-  var form = document.querySelector('form[name="search"]');
-  var input = document.querySelector('#search_query, input[name="search[query]"]');
-
-  function excluded(el) {
-    return (form && form.contains(el)) ||
-      !!el.closest("header,footer,nav,script,style,noscript,[data-js-pagination],.pagination,[role=navigation],.cookie,.cookies,#cookie-banner");
+  function visible(el) { return !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length)); }
+  function labelFor(el) {
+    var l = el.id ? document.querySelector('label[for="' + (window.CSS && CSS.escape ? CSS.escape(el.id) : el.id) + '"]') : null;
+    return textOf(l || el.closest("label"));
+  }
+  function setValue(el, v) {
+    var proto = el.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    var setter = Object.getOwnPropertyDescriptor(proto, "value").set;
+    setter.call(el, v);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  // Label/value pairs inside one result, from whichever markup the site uses.
+  var root = document.getElementById("main-content") || document.querySelector("main") || document.body;
+  var form = MODE === "metastreet" ? document.querySelector('form[name="search"]') : null;
+  var input = MODE === "metastreet" ? document.querySelector('#search_query, input[name="search[query]"]') : null;
+
+  function excluded(el) {
+    return (form && form.contains(el)) || (el.closest && el.closest("#msc-panel-host")) ||
+      !!(el.closest && el.closest("header,footer,nav,script,style,noscript,[data-js-pagination],.pagination,[role=navigation],.cookie,.cookies,#cookie-banner"));
+  }
+
+  // ------------------------------------------------------------------ extraction
   function pairsOf(el) {
     var out = {};
     function put(k, v) {
@@ -111,14 +141,12 @@
     return { text: (text || textOf(el)).slice(0, 1500), pairs: pairs || pairsOf(el), title: textOf(head).slice(0, 300), links: links };
   }
 
-  // Results laid out as a table with one licence per row.
-  function fromTables() {
+  function fromTables(scope) {
     var recs = [], container = null;
-    root.querySelectorAll("table").forEach(function (t) {
-      if (excluded(t)) return;
+    (scope || root).querySelectorAll("table").forEach(function (t) {
+      if (excluded(t) || t.hasAttribute("data-msc-seen")) return;
       var rows = Array.from(t.querySelectorAll("tr"));
       if (!rows.length) return;
-      // A two-column th/td table is one record's details, not a list.
       var vertical = rows.every(function (r) { return r.children.length === 2 && r.children[0].tagName === "TH"; });
       if (vertical) return;
       var heads = Array.from(t.querySelectorAll("thead th, thead td")).map(textOf);
@@ -129,9 +157,9 @@
         var cells = Array.from(tr.children).filter(function (c) { return /^T[DH]$/.test(c.tagName); });
         if (!cells.length || cells.every(function (c) { return c.tagName === "TH"; })) return;
         var pairs = {};
-        cells.forEach(function (c, i) { pairs[heads[i] || "column " + (i + 1)] = textOf(c); });
+        cells.forEach(function (c, i) { var k = heads[i] || "column " + (i + 1); if (!(k in pairs)) pairs[k] = textOf(c); });
         var text = cells.map(textOf).join("\n");
-        if (!text.trim()) return;
+        if (!text.replace(/\s/g, "")) return;
         recs.push(mkRecord(tr, pairs, text));
         container = t;
       });
@@ -139,8 +167,6 @@
     return { recs: recs, container: container };
   }
 
-  // Results laid out as repeated blocks (cards, list items): find the repeated
-  // element that holds the most postcodes on the page.
   function fromBlocks() {
     var hits = [];
     var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -150,19 +176,16 @@
     }
     if (!hits.length) return { recs: [], container: null };
     function sig(el) { return el.tagName + "." + Array.from(el.classList).sort().join("."); }
-    var groups = new Map(); // "depth|sig" -> {parent, sig, depth, hits:Set}
+    var groups = [];
     hits.forEach(function (h, hi) {
       var a = h, depth = 0;
       while (a && a !== root && a.parentElement) {
         var par = a.parentElement, s = sig(a);
         var same = Array.from(par.children).filter(function (c) { return sig(c) === s; });
         if (same.length >= 2 && same.filter(function (c) { return PC.test(textOf(c)); }).length >= 2) {
-          var gk = s + "@" + (groups.size + 0);
-          // key on parent identity + signature
-          var found = null;
-          groups.forEach(function (g) { if (g.parent === par && g.sig === s) found = g; });
-          if (!found) { found = { parent: par, sig: s, depth: depth, hits: new Set() }; groups.set(gk, found); }
-          found.hits.add(hi);
+          var g = groups.find(function (x) { return x.parent === par && x.sig === s; });
+          if (!g) { g = { parent: par, sig: s, depth: depth, hits: new Set() }; groups.push(g); }
+          g.hits.add(hi);
         }
         a = par; depth++;
       }
@@ -175,7 +198,6 @@
       var items = Array.from(best.parent.children).filter(function (c) { return sig(c) === best.sig && textOf(c); });
       return { recs: items.map(function (el) { return mkRecord(el); }), container: best.parent };
     }
-    // A single result: take the nearest card-like block around the postcode.
     var h0 = hits[0];
     var card = h0.closest('article,li,tr,section,[class*="card"],[class*="result"],[class*="licen"],[class*="item"],[class*="panel"],[class*="box"],[class*="property"]');
     if (!card || card === root || (form && card.contains(form))) {
@@ -190,6 +212,171 @@
     return t.recs.length ? t : fromBlocks();
   }
 
+  function bodyText() {
+    var out = "";
+    Array.from(root.children).forEach(function (c) { if (!excluded(c)) out += "\n" + textOf(c); });
+    return out;
+  }
+  var NONE_RE = /no (?:matching )?(?:results|records|properties|licen[cs]es)|nothing (?:was )?found|did not (?:return|match)|\b0 results/i;
+
+  // ------------------------------------------------------------------ progress
+  function splitKey(k) { var i = k.indexOf(" · "); return i < 0 ? [k, ""] : [k.slice(0, i), k.slice(i + 3)]; }
+  function summary(st) {
+    var ds = st.districts, keys = Object.keys(ds).filter(function (k) { return !ds[k].extra; });
+    var done = keys.filter(function (k) {
+      if (ds[k].status === "done") return true;
+      if (ds[k].status !== "capped") return false;
+      var p = splitKey(k);
+      var subs = Object.keys(ds).filter(function (s) {
+        var q = splitKey(s);
+        return ds[s].extra === "sector" && q[1] === p[1] && q[0].indexOf(p[0] + " ") === 0;
+      });
+      return subs.length && subs.every(function (s) { return ds[s].status === "done"; });
+    });
+    return { total: keys.length, done: done.length, records: Object.keys(st.records).length,
+             complete: keys.length > 0 && done.length === keys.length };
+  }
+  function nextTodo(st) {
+    return Object.keys(st.districts).find(function (k) { return st.districts[k].status === "todo"; }) || null;
+  }
+  function addSectors(st, key) {
+    var p = splitKey(key);
+    if (/\s/.test(p[0])) return false; // already a sector
+    for (var i = 0; i <= 9; i++) {
+      var sk = p[0] + " " + i + (p[1] ? " · " + p[1] : "");
+      if (!st.districts[sk]) st.districts[sk] = { status: "todo", extra: "sector" };
+    }
+    return true;
+  }
+  function storeRecords(st, key, page, recs) {
+    var now = new Date().toISOString(), added = 0;
+    recs.forEach(function (r) {
+      var h = hash(r.text);
+      if (!st.records[h]) { r.q = key; r.page = page; r.captured_at = now; st.records[h] = r; added++; }
+    });
+    var d = st.districts[key];
+    d.found = Object.keys(st.records).filter(function (h) { return st.records[h].q === key; }).length;
+    d.searched_at = d.searched_at || now;
+    return added;
+  }
+
+  // ------------------------------------------------------------------ panel
+  var panel, msgEl, statsEl, listEl, deskEl;
+  function ui() {
+    var old = document.getElementById("msc-panel-host");
+    if (old) old.remove();
+    var hostEl = document.createElement("div");
+    hostEl.id = "msc-panel-host";
+    hostEl.style.cssText = "position:fixed;z-index:2147483647;right:12px;bottom:12px;max-width:calc(100vw - 24px)";
+    var sh = hostEl.attachShadow({ mode: "open" });
+    sh.innerHTML =
+      '<style>' +
+      '.p{font:13px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;background:#fff;color:#111;border:2px solid #1d4ed8;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.25);width:350px;max-width:100%;padding:10px 12px}' +
+      '.h{font-weight:700;margin:0 0 4px;display:flex;justify-content:space-between;gap:8px}.m{margin:6px 0;padding:6px 8px;background:#eff6ff;border-radius:6px}' +
+      '.m.w{background:#fef3c7}.m.e{background:#fee2e2}.m.ok{background:#dcfce7}.s{color:#444;font-size:12px}.d{color:#555;font-size:12px}' +
+      '.b{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}' +
+      'button{font:inherit;font-size:12px;padding:5px 9px;border-radius:6px;border:1px solid #94a3b8;background:#f8fafc;cursor:pointer}' +
+      'button.pr{background:#1d4ed8;color:#fff;border-color:#1d4ed8}.l{max-height:180px;overflow:auto;margin-top:6px;font-size:12px;display:none}' +
+      '.l.o{display:block}.l span{display:inline-block;margin:1px 3px 1px 0;padding:1px 5px;border-radius:4px;background:#e2e8f0}' +
+      '.l .done{background:#bbf7d0}.l .partial,.l .capped{background:#fde68a}.l .unparsed,.l .skipped{background:#fecaca}.x{border:0;background:none;font-size:15px;padding:0 2px}' +
+      '</style>' +
+      '<div class="p"><div class="h"><span>Register collector</span><button class="x" title="Hide">×</button></div>' +
+      '<div class="s st"></div><div class="m msg"></div><div class="d dk"></div>' +
+      '<div class="b"><button class="pr dl">Download file</button><button class="nx" style="display:none">Next council →</button>' +
+      '<button class="ls">Districts</button><button class="sk">Skip</button><button class="rs">Start again</button></div><div class="l"></div></div>';
+    document.documentElement.appendChild(hostEl);
+    panel = sh;
+    msgEl = sh.querySelector(".msg");
+    statsEl = sh.querySelector(".st");
+    listEl = sh.querySelector(".l");
+    deskEl = sh.querySelector(".dk");
+    sh.querySelector(".x").onclick = function () { hostEl.remove(); };
+    sh.querySelector(".ls").onclick = function () { listEl.classList.toggle("o"); };
+    return sh;
+  }
+  function say(text, kind) { msgEl.className = "m msg" + (kind ? " " + kind : ""); msgEl.textContent = text; }
+  function render(st) {
+    var s = summary(st);
+    statsEl.textContent = (st.council || "Unknown council (" + host + ")") + " · " + (MODE === "tascomi" ? "searches " : "districts ") +
+      s.done + "/" + s.total + " · " + s.records + " licences saved";
+    listEl.innerHTML = "";
+    Object.keys(st.districts).forEach(function (k) {
+      var d = st.districts[k], sp = document.createElement("span");
+      sp.className = d.status;
+      sp.textContent = k + (d.found != null ? " (" + d.found + ")" : "");
+      sp.title = d.status;
+      listEl.appendChild(sp);
+    });
+  }
+  function download(st) {
+    var blob = new Blob([JSON.stringify(exportObj(st))], { type: "application/json" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "register-collector-" + slug(st.host) + "-" + new Date().toISOString().slice(0, 10) + ".json";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  }
+
+  // Send progress to the desk; when the council is complete, open the next one.
+  var leaving = null;
+  function goNext(st, auto) {
+    desk({ type: "next", host: st.host }).then(function (r) {
+      if (!r || !r.ok) { deskEl.textContent = "Register desk isn't running (start it with scripts/register_desk.py)."; return; }
+      if (!r.next) { say("Every council in the desk's list is complete. Nothing left to collect.", "ok"); return; }
+      var secs = auto ? 5 : 0;
+      function tick() {
+        if (leaving === "stay") return;
+        if (secs <= 0) { location.href = r.next.url; return; }
+        say("Opening " + r.next.council + " in " + secs + "s… (click Stay here to remain)", "ok");
+        secs--; leaving = setTimeout(tick, 1000);
+      }
+      if (auto) {
+        var nx = panel.querySelector(".nx");
+        nx.style.display = ""; nx.textContent = "Stay here";
+        nx.onclick = function () { clearTimeout(leaving); leaving = "stay"; nx.textContent = "Next council →"; nx.onclick = function () { location.href = r.next.url; }; say("Staying. Click Next council when ready.", ""); };
+      }
+      tick();
+    });
+  }
+  function sync(st, justCompleted) {
+    if (!hasRuntime) { deskEl.textContent = ""; return; }
+    desk({ type: "capture", capture: exportObj(st) }).then(function (r) {
+      if (!r) { deskEl.textContent = ""; return; }
+      if (r.offline) { deskEl.textContent = "Register desk not running: progress is kept here; Download file still works."; return; }
+      if (!r.ok) { deskEl.textContent = "Desk refused the file: " + (r.error || "unknown error"); return; }
+      deskEl.textContent = r.complete
+        ? "Desk: council complete ✓ " + (r.ingest ? "(" + r.ingest + ")" : "")
+        : "Desk: progress saved ✓ (" + (r.gaps || 0) + " still to do)";
+      var nx = panel.querySelector(".nx");
+      if (r.complete) {
+        nx.style.display = "";
+        nx.onclick = function () { goNext(st, false); };
+        if (justCompleted) goNext(st, true);
+      }
+    });
+  }
+
+  function wireButtons(getSt, setSt, prefill, currentKey) {
+    panel.querySelector(".dl").onclick = function () { download(getSt()); };
+    panel.querySelector(".sk").onclick = function () {
+      var st = getSt();
+      var ck = currentKey();
+      var k = ck && st.districts[ck] && st.districts[ck].status !== "done" ? ck : nextTodo(st);
+      if (!k) return;
+      st.districts[k].status = "skipped";
+      save(st).then(function () { render(st); var nt = prefill(st); say("Skipped " + k + " (the council stays incomplete)." + (nt ? " Next: " + nt + "." : ""), "w"); });
+    };
+    var armed = false;
+    panel.querySelector(".rs").onclick = function (ev) {
+      if (!armed) { armed = true; ev.target.textContent = "Click again to wipe"; setTimeout(function () { armed = false; ev.target.textContent = "Start again"; }, 4000); return; }
+      var st = fresh();
+      setSt(st);
+      save(st).then(function () { render(st); var nt = prefill(st); say("Started again." + (nt ? " Press Enter to search " + nt + "." : ""), ""); });
+    };
+  }
+
+  // ------------------------------------------------------------------ Metastreet
   function pageInfo() {
     var url = new URL(location.href), q = null, page = 1;
     url.searchParams.forEach(function (v, k) {
@@ -205,10 +392,7 @@
       if (next && (next.classList.contains("disabled") || next.getAttribute("aria-disabled") === "true")) next = null;
     }
     if (!next) next = document.querySelector('a[rel="next"]');
-    var body = "";
-    Array.from(root.children).forEach(function (c) { if (!excluded(c)) body += "\n" + textOf(c); });
-    // Only a short line that reads like a result count ("Showing 1 to 25 of 312 results",
-    // "312 results found"), never numbers inside the results themselves.
+    var body = bodyText();
     var total = null, NOUN = "(?:results?|records?|matches|propert(?:y|ies)|licen[cs]es?)";
     var countRes = [
       new RegExp("^(?:showing|displaying)\\b.*?\\bof\\s+(\\d[\\d,]*)(?:\\s+" + NOUN + ")?\\.?$", "i"),
@@ -224,119 +408,34 @@
       }
       return false;
     });
+    var v2 = document.querySelector("[data-js-recaptcha-v2-container]");
     return {
-      q: q, page: page, next: next, total: total,
-      none: /no (?:matching )?(?:results|records|properties|licen[cs]es)|nothing (?:was )?found|did not (?:return|match)|\b0 results/i.test(body),
+      q: q, page: page, next: next, total: total, none: NONE_RE.test(body),
       capped: /too many|refine your search|more specific|narrow (?:your|the) search|limited to|maximum of \d+|first \d+ results/i.test(body),
+      challenge: !!(v2 && visible(v2)),
     };
   }
 
-  // ------------------------------------------------------------------ panel
-  var panel, msgEl, statsEl, listEl;
-  function ui() {
-    var old = document.getElementById("msc-panel-host");
-    if (old) old.remove();
-    var hostEl = document.createElement("div");
-    hostEl.id = "msc-panel-host";
-    hostEl.style.cssText = "position:fixed;z-index:2147483647;right:12px;bottom:12px;max-width:calc(100vw - 24px)";
-    var sh = hostEl.attachShadow({ mode: "open" });
-    sh.innerHTML =
-      '<style>' +
-      '.p{font:13px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;background:#fff;color:#111;border:2px solid #1d4ed8;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.25);width:340px;max-width:100%;padding:10px 12px}' +
-      '.h{font-weight:700;margin:0 0 4px;display:flex;justify-content:space-between;gap:8px}.m{margin:6px 0;padding:6px 8px;background:#eff6ff;border-radius:6px}' +
-      '.m.w{background:#fef3c7}.m.e{background:#fee2e2}.s{color:#444;font-size:12px}.b{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}' +
-      'button{font:inherit;font-size:12px;padding:5px 9px;border-radius:6px;border:1px solid #94a3b8;background:#f8fafc;cursor:pointer}' +
-      'button.pr{background:#1d4ed8;color:#fff;border-color:#1d4ed8}.l{max-height:180px;overflow:auto;margin-top:6px;font-size:12px;display:none}' +
-      '.l.o{display:block}.l span{display:inline-block;margin:1px 3px 1px 0;padding:1px 5px;border-radius:4px;background:#e2e8f0}' +
-      '.l .done{background:#bbf7d0}.l .partial,.l .capped{background:#fde68a}.l .unparsed,.l .skipped{background:#fecaca}.x{border:0;background:none;font-size:15px;padding:0 2px}' +
-      '</style>' +
-      '<div class="p"><div class="h"><span>Register collector</span><button class="x" title="Hide">×</button></div>' +
-      '<div class="s st"></div><div class="m msg"></div>' +
-      '<div class="b"><button class="pr dl">Download file</button><button class="ls">Districts</button>' +
-      '<button class="sk">Skip district</button><button class="rs">Start again</button></div><div class="l"></div></div>';
-    document.documentElement.appendChild(hostEl);
-    panel = sh;
-    msgEl = sh.querySelector(".msg");
-    statsEl = sh.querySelector(".st");
-    listEl = sh.querySelector(".l");
-    sh.querySelector(".x").onclick = function () { hostEl.remove(); };
-    sh.querySelector(".ls").onclick = function () { listEl.classList.toggle("o"); };
-    return sh;
-  }
-  function say(text, kind) { msgEl.className = "m msg" + (kind ? " " + kind : ""); msgEl.textContent = text; }
-
-  function summary(st) {
-    var ds = st.districts, keys = Object.keys(ds).filter(function (k) { return !ds[k].extra; });
-    var done = keys.filter(function (k) {
-      if (ds[k].status === "done") return true;
-      if (ds[k].status !== "capped") return false;
-      var subs = Object.keys(ds).filter(function (s) { return s.indexOf(k + " ") === 0 && ds[s].extra === "sector"; });
-      return subs.length && subs.every(function (s) { return ds[s].status === "done"; });
-    });
-    return { total: keys.length, done: done.length, records: Object.keys(st.records).length };
-  }
-  function render(st) {
-    var s = summary(st);
-    statsEl.textContent = (st.council || "Unknown council (" + host + ")") + " · districts " + s.done + "/" + s.total +
-      " · " + s.records + " licences saved";
-    listEl.innerHTML = "";
-    Object.keys(st.districts).forEach(function (k) {
-      var d = st.districts[k], sp = document.createElement("span");
-      sp.className = d.status;
-      sp.textContent = k + (d.found != null ? " (" + d.found + ")" : "");
-      sp.title = d.status;
-      listEl.appendChild(sp);
-    });
-  }
-  function nextTodo(st) {
-    return Object.keys(st.districts).find(function (k) { return st.districts[k].status === "todo"; }) || null;
-  }
-  function download(st) {
-    var out = Object.assign({}, st, {
-      records: Object.keys(st.records).map(function (k) { return st.records[k]; }),
-      exported_at: new Date().toISOString(), collector_version: VERSION, page_url: location.origin + location.pathname,
-    });
-    var blob = new Blob([JSON.stringify(out)], { type: "application/json" });
-    var a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "register-collector-" + slug(st.host) + "-" + new Date().toISOString().slice(0, 10) + ".json";
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
-  }
-
-  // ------------------------------------------------------------------ main
-  function main() {
-    ui();
-    if (!form || !input) {
-      say("This isn't a register search page. Open the council's /public-register page.", "e");
-      return;
-    }
+  function runMetastreet() {
+    if (!form || !input) { say("This isn't a register search page. Open the council's /public-register page.", "e"); return; }
     load().then(function (st) {
       st = st || fresh();
       if (reg && !st.council) st.council = reg.council;
+      var before = summary(st).complete;
       var info = pageInfo(), added = 0, note = "", kind = "";
-      var now = new Date().toISOString();
-
       if (info.q) {
         var key = norm(info.q), d = st.districts[key];
         if (!d) d = st.districts[key] = { status: "todo", extra: true };
         var ex = info.none ? { recs: [], container: null } : extract();
-        ex.recs.forEach(function (r) {
-          var h = hash(r.text);
-          if (!st.records[h]) { r.q = key; r.page = info.page; r.captured_at = now; st.records[h] = r; added++; }
-        });
+        added = storeRecords(st, key, info.page, ex.recs);
         d.pages = d.pages || {};
         d.pages[info.page] = ex.recs.length;
-        d.searched_at = d.searched_at || now;
         d.last_url = cleanUrl(location.href);
         if (info.total != null) d.total = info.total;
-        d.found = Object.keys(st.records).filter(function (h) { return st.records[h].q === key; }).length;
         if (!ex.recs.length && !info.none) {
           d.status = "unparsed";
           if (st.samples.length < 6) st.samples.push({ q: key, url: d.last_url, html: root.innerHTML.slice(0, 60000) });
-          note = "Couldn't read any results on this page. A copy is saved in the file for Claude to look at. " +
-                 "Carry on with the next district.";
+          note = "Couldn't read any results on this page; a copy is kept for Claude to look at. Carry on. ";
           kind = "e";
         } else {
           if (ex.container && st.samples.length < 3) st.samples.push({ q: key, url: d.last_url, html: ex.container.outerHTML.slice(0, 40000) });
@@ -344,21 +443,28 @@
           if (info.next) d.status = "partial";
           else if (info.capped || short) {
             d.status = "capped";
-            if (!/\s/.test(key) && d.extra !== true) {
-              for (var i = 0; i <= 9; i++) {
-                var sk = key + " " + i;
-                if (!st.districts[sk]) st.districts[sk] = { status: "todo", extra: "sector" };
-              }
-              note = key + " has more results than the site shows at once, so its sectors (" + key + " 0 to " + key + " 9) were added. ";
+            if (d.extra !== true && addSectors(st, key)) {
+              note = key + " has more results than the site shows at once, so its sectors were added. ";
               kind = "w";
             }
           } else d.status = "done";
           note = "Saved " + added + " new from " + key + (info.page > 1 ? " page " + info.page : "") + ". " + note;
         }
       }
-
+      function prefill(s) {
+        var nt = nextTodo(s);
+        if (nt) { input.value = nt; input.focus(); }
+        return nt;
+      }
       save(st).then(function () {
         render(st);
+        var now = summary(st);
+        sync(st, now.complete && !before);
+        if (info.challenge) {
+          say(note + "The site wants a check: tick \"I'm not a robot\" (and any pictures), then press Search.", "w");
+          prefill(st);
+          return;
+        }
         if (info.next) {
           info.next.focus();
           info.next.style.outline = "4px solid #f59e0b";
@@ -366,48 +472,164 @@
           say(note + "More pages: press Enter or click the highlighted Next.", kind);
           return;
         }
-        var nt = nextTodo(st);
-        if (nt) {
-          input.value = nt;
-          input.focus();
-          say(note + "Next district " + nt + " is filled in: press Enter (or click Search).", kind);
-        } else {
-          var s = summary(st);
-          say(note + (s.done === s.total
-            ? "All " + s.total + " districts done. Click Download file and drop it in data/inbox (or leave it in Downloads)."
-            : "No districts left to search, but " + (s.total - s.done) + " aren't complete (open Districts). Click Download file when finished."),
-            s.done === s.total ? "" : "w");
-        }
+        var nt = prefill(st);
+        if (nt) say(note + "Next " + nt + " is filled in: press Enter.", kind);
+        else say(note + (now.complete
+          ? "All " + now.total + " districts done." + (hasRuntime ? "" : " Click Download file and run scripts/ingest_inbox.py.")
+          : (now.total - now.done) + " districts aren't complete (open Districts)."), now.complete ? "ok" : "w");
       }).catch(function (e) {
         render(st);
         say("Couldn't save (" + e + "). Storage may be full: click Download file now, then Start again.", "e");
       });
-
-      panel.querySelector(".dl").onclick = function () { download(st); };
-      panel.querySelector(".sk").onclick = function () {
-        var k = info.q && st.districts[norm(info.q)] && st.districts[norm(info.q)].status !== "done" ? norm(info.q) : nextTodo(st);
-        if (!k) return;
-        st.districts[k].status = "skipped";
-        save(st).then(function () {
-          render(st);
-          var nt = nextTodo(st);
-          if (nt) { input.value = nt; input.focus(); }
-          say("Skipped " + k + " (the file will show it as incomplete)." + (nt ? " Next: " + nt + "." : ""), "w");
-        });
-      };
-      var armed = false;
-      panel.querySelector(".rs").onclick = function (ev) {
-        if (!armed) { armed = true; ev.target.textContent = "Click again to wipe"; setTimeout(function () { armed = false; ev.target.textContent = "Start again"; }, 4000); return; }
-        st = fresh();
-        save(st).then(function () { render(st); input.value = nextTodo(st) || ""; say("Started again. Press Enter to search " + input.value + ".", ""); });
-      };
+      wireButtons(function () { return st; }, function (s) { st = s; }, prefill, function () { return info.q ? norm(info.q) : null; });
     });
   }
 
+  // ------------------------------------------------------------------ Tascomi
+  function tascomiEls() {
+    var inputs = Array.from(document.querySelectorAll('input[type="text"],input[type="search"],input:not([type])')).filter(visible);
+    var pc = inputs.find(function (i) { return /post\s*code/i.test(i.name + " " + i.id + " " + (i.placeholder || "") + " " + labelFor(i)); }) || null;
+    var sels = Array.from(document.querySelectorAll("select")).filter(visible);
+    var sel = sels.find(function (s) { return /licen[cs]e.?type/i.test(s.name + " " + s.id + " " + labelFor(s)); }) ||
+      sels.find(function (s) { return /type/i.test(s.name + " " + s.id + " " + labelFor(s)); }) || null;
+    // The search button nearest the postcode box ("Find" on Liverpool's portal).
+    var btn = null, a = pc;
+    while (a && !btn) {
+      btn = Array.from(a.querySelectorAll ? a.querySelectorAll('button,input[type="submit"],input[type="button"],a.button,a.btn') : []).find(isSearchBtn) || null;
+      a = a.parentElement;
+    }
+    return { pc: pc, sel: sel, btn: btn };
+  }
+  function isSearchBtn(b) {
+    if (!b || !visible(b)) return false;
+    var t = (b.textContent || "") + " " + (b.value || "") + " " + (b.name || "") + " " + (b.id || "");
+    return /search|find/i.test(t) && !/clear|reset|details/i.test(t);
+  }
+  function typeOptions(sel) {
+    if (!sel) return [];
+    return Array.from(sel.options).map(function (o) { return o.text.trim(); }).filter(function (t) {
+      return t && /hmo|licen|selective|additional|mandatory|257/i.test(t) && !/^(please|select|choose|all|any)\b/i.test(t);
+    });
+  }
+  function searchValue(d) {
+    // "L1" would also match L10-L19; a trailing space keeps it to L1.
+    var longer = (reg ? reg.districts : []).some(function (o) { return o !== d && o.indexOf(d) === 0 && /\d/.test(o.charAt(d.length)); });
+    return longer ? d + " " : d;
+  }
+
+  function runTascomi() {
+    var els = tascomiEls();
+    function fresh_els() { var e = tascomiEls(); if (e.pc) els = e; return els; } // the portal redraws the form after each search
+    if (!els.pc) { say("Can't find the postcode box on this page. Open the licence register search (" + (reg ? reg.url : "") + ").", "e"); return; }
+    load().then(function (st) {
+      st = st || fresh();
+      if (!st.types || !st.types.length) st.types = (reg && reg.types && reg.types.length) ? reg.types.slice() : typeOptions(els.sel);
+      if (els.sel && !st.types.length) { say("Couldn't find the licence type list on this page.", "e"); return; }
+      var types = st.types.length ? st.types : [""];
+      (reg ? reg.districts : []).forEach(function (d) {
+        types.forEach(function (t) {
+          var k = d + (t ? " · " + t : "");
+          if (!st.districts[k]) st.districts[k] = { status: "todo" };
+        });
+      });
+      var pending = null, before = summary(st).complete;
+      var FAIL_RE = /gateway|time-?d? ?out|\b50[234]\b|error (?:has )?occurred|something went wrong|try again later/i;
+
+      function prefill(s) {
+        var nt = nextTodo(s);
+        if (!nt) return null;
+        fresh_els();
+        var p = splitKey(nt);
+        setValue(els.pc, searchValue(p[0]));
+        if (els.sel && p[1]) {
+          var opt = Array.from(els.sel.options).find(function (o) { return o.text.trim() === p[1]; });
+          if (opt) setValue(els.sel, opt.value);
+        }
+        (els.btn || els.pc).focus();
+        return nt;
+      }
+      function currentKey() {
+        fresh_els();
+        var t = els.sel && els.sel.selectedOptions[0] ? els.sel.selectedOptions[0].text.trim() : "";
+        return norm(els.pc.value) + (t && st.types.length ? " · " + t : "");
+      }
+      function started() {
+        if (pending && Date.now() - pending.at < 1500) return; // one press, several events
+        // Results already on screen belong to the previous search.
+        document.querySelectorAll("table").forEach(function (t) { t.setAttribute("data-msc-seen", "1"); });
+        pending = { key: currentKey(), at: Date.now(), added: "" };
+        if (!st.districts[pending.key]) st.districts[pending.key] = { status: "todo", extra: true };
+        say("Searching " + pending.key + "… this portal can take up to a minute.", "");
+      }
+      document.addEventListener("click", function (e) {
+        var b = e.target && e.target.closest && e.target.closest('button,input[type="submit"],input[type="button"],a');
+        if (b && isSearchBtn(b) && !(b.closest && b.closest("#msc-panel-host"))) started();
+      }, true);
+      document.addEventListener("submit", function () { started(); }, true);
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" && e.target === fresh_els().pc) started();
+      }, true);
+
+      function finish() {
+        if (!pending) return;
+        var ex = fromTables(document.body); // only tables added since the search began
+        var none = !ex.recs.length && NONE_RE.test(pending.added);
+        var failed = !ex.recs.length && FAIL_RE.test(pending.added);
+        if (!ex.recs.length && !none && !failed) return; // still loading
+        var key = pending.key, d = st.districts[key];
+        pending = null;
+        var added = storeRecords(st, key, 1, ex.recs), note, kind = "";
+        if (failed) {
+          d.status = "capped";
+          note = key + " timed out on the council's side (too many licences in one search), so its sectors were added. ";
+          if (d.extra !== true) addSectors(st, key);
+          kind = "w";
+        } else {
+          d.status = "done";
+          if (ex.container && st.samples.length < 3) st.samples.push({ q: key, url: location.href, html: ex.container.outerHTML.slice(0, 40000) });
+          note = "Saved " + added + " new from " + key + (none ? " (no licences)" : "") + ". ";
+        }
+        save(st).then(function () {
+          render(st);
+          var now = summary(st);
+          sync(st, now.complete && !before);
+          before = now.complete;
+          var nt = prefill(st);
+          say(note + (nt ? "Next " + nt + " is filled in: press Enter (or click the search button)."
+            : (now.complete ? "All searches done." : (now.total - now.done) + " searches aren't complete (open Districts).")), nt ? kind : (now.complete ? "ok" : "w"));
+        });
+      }
+      var timer = null;
+      new MutationObserver(function (muts) {
+        if (!pending) return;
+        muts.forEach(function (m) {
+          m.addedNodes.forEach(function (n) {
+            if (n.nodeType === 1 && !(n.closest && n.closest("#msc-panel-host"))) pending.added += "\n" + textOf(n).slice(0, 4000);
+            else if (n.nodeType === 3) pending.added += " " + n.nodeValue;
+          });
+          if (m.type === "characterData" && m.target && m.target.nodeValue) pending.added += " " + m.target.nodeValue;
+        });
+        clearTimeout(timer);
+        timer = setTimeout(finish, 900);
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+
+      save(st).then(function () {
+        render(st);
+        sync(st, false);
+        var nt = prefill(st);
+        var s = summary(st);
+        say(nt ? "Next " + nt + " is filled in: press Enter (or click the search button). Each search can take up to a minute."
+          : (s.complete ? "All searches done." : "Nothing left to search, but some searches aren't complete."), nt ? "" : (s.complete ? "ok" : "w"));
+      });
+      wireButtons(function () { return st; }, function (s) { st = s; }, prefill, function () { return pending ? pending.key : null; });
+    });
+  }
+
+  // ------------------------------------------------------------------ start
+  ui();
   if (!reg && !/\/public-register/.test(location.pathname)) {
-    ui();
-    say("Open a council's Metastreet /public-register page first.", "e");
+    say("Open a council's register search page first (see the Register desk or the admin page).", "e");
     return;
   }
-  main();
+  if (MODE === "tascomi") runTascomi(); else runMetastreet();
 })();

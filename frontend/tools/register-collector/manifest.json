@@ -7,6 +7,12 @@
     "storage",
     "unlimitedStorage"
   ],
+  "host_permissions": [
+    "http://127.0.0.1:8790/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [
     {
       "matches": [
@@ -55,7 +61,10 @@
         "https://thurrock.metastreet.co.uk/public-register*",
         "https://walthamforest.metastreet.co.uk/public-register*",
         "https://westminster.metastreet.co.uk/public-register*",
-        "https://wolverhampton.metastreet.co.uk/public-register*"
+        "https://wolverhampton.metastreet.co.uk/public-register*",
+        "https://lar.liverpool.gov.uk/registers/*",
+        "https://planandregulatory.coventry.gov.uk/registers/*",
+        "https://portal.brent.gov.uk/registers/*"
       ],
       "js": [
         "registers.js",

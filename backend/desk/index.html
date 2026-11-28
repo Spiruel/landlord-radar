@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Register desk</title>
+<style>
+  :root { --bg:#f7f8fa; --card:#fff; --text:#111827; --muted:#6b7280; --line:#e5e7eb; --accent:#1d4ed8; --ok:#15803d; --warn:#b45309; --bad:#b91c1c; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1115; --card:#181b22; --text:#e5e7eb; --muted:#9ca3af; --line:#2a2f3a; --accent:#60a5fa; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif; }
+  main { max-width:1100px; margin:0 auto; padding:20px 16px 80px; }
+  h1 { font-size:1.3rem; margin:0 0 4px; } h2 { font-size:1rem; margin:28px 0 10px; }
+  p { margin:6px 0; color:var(--muted); }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  button, .btn { font:inherit; padding:8px 14px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--text); cursor:pointer; text-decoration:none; display:inline-block; }
+  button.pr, .btn.pr { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  .box { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  code { background:rgba(127,127,127,.15); padding:2px 6px; border-radius:5px; font-size:.85em; word-break:break-all; }
+  ol { margin:6px 0; padding-left:20px; } li { margin:3px 0; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; font-size:13px; }
+  th { font-size:12px; color:var(--muted); font-weight:600; }
+  .chip { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; border:1px solid var(--line); white-space:nowrap; }
+  .chip.ok { color:var(--ok); border-color:currentColor; } .chip.warn { color:var(--warn); border-color:currentColor; } .chip.bad { color:var(--bad); border-color:currentColor; }
+  .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; width:120px; margin-top:4px; } .bar i { display:block; height:100%; background:var(--accent); }
+  .site { margin-bottom:6px; } .muted { color:var(--muted); font-size:12px; }
+  .drop { border:2px dashed var(--line); border-radius:10px; padding:14px; text-align:center; color:var(--muted); }
+  .drop.on { border-color:var(--accent); color:var(--text); }
+  pre { white-space:pre-wrap; word-break:break-word; background:rgba(127,127,127,.1); padding:8px; border-radius:6px; font-size:12px; max-height:260px; overflow:auto; margin:6px 0 0; }
+  input[type=date], select, input[type=search] { font:inherit; padding:7px 9px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--text); }
+  .table-wrap { overflow-x:auto; }
+  @media (max-width:700px) { td.hide-sm, th.hide-sm { display:none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Register desk</h1>
+  <p>Refresh every council register from here. Councils whose register is a search page are collected in your
+    browser: you press Search (and solve any check the site shows); the collector saves the results, moves through
+    the postcode districts, and sends each finished council here to be loaded. Anything else (PDF, spreadsheet,
+    emailed CSV) you drop onto the page.</p>
+
+  <h2>Collect</h2>
+  <div class="box">
+    <ol>
+      <li>Once: in Chrome open <code>chrome://extensions</code>, turn on <em>Developer mode</em>, click <em>Load unpacked</em>
+        and choose <code id="ext">~/Documents/landlord-radar/frontend/tools/register-collector</code>
+        <button id="copy-ext" title="Copy the folder path">Copy</button>. If it's already loaded, press its reload ↻ button after an update.</li>
+      <li>Click <strong>Start collecting</strong>. The stalest register opens with the first district filled in: press
+        <strong>Enter</strong>. Keep pressing Enter: the panel bottom right says what's next (Next page, next district).</li>
+      <li>When a council is complete it's loaded here automatically and the next council opens after 5 seconds.</li>
+    </ol>
+    <div class="row" style="margin-top:10px">
+      <button class="pr" id="start">Start collecting</button>
+      <span class="muted" id="start-note"></span>
+    </div>
+  </div>
+
+  <h2>Drop a register file</h2>
+  <div class="box">
+    <div class="row">
+      <select id="up-council"></select>
+      <label class="muted">Snapshot date (the date the council's data was true) <input type="date" id="up-date"></label>
+    </div>
+    <div class="drop" id="drop" style="margin-top:10px">Drop a CSV, Excel or PDF here, or <label style="text-decoration:underline;cursor:pointer">choose a file<input type="file" id="up-file" accept=".csv,.xlsx,.xls,.pdf" hidden></label></div>
+    <p class="muted">It is saved to the council's inbox folder and loaded straight away. Leave the date empty only if the filename contains it.</p>
+  </div>
+
+  <h2>Activity</h2>
+  <div class="row">
+    <button id="rebuild">Rebuild site data</button>
+    <button id="publish">Publish</button>
+    <span class="muted">Rebuild after loading registers; Publish commits the rebuilt data and pushes it to the live site.</span>
+  </div>
+  <div id="jobs"></div>
+
+  <h2>Councils</h2>
+  <div class="row" style="margin-bottom:8px">
+    <input type="search" id="q" placeholder="Find a council…">
+    <span class="muted">Stalest first. A register older than 180 days stops counting as evidence of a missing licence.</span>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Council</th><th>Register</th><th>How</th><th class="hide-sm">Collection</th><th></th></tr></thead>
+    <tbody id="rows"><tr><td colspan="5">Loading…</td></tr></tbody>
+  </table></div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const api = (p, opt) => fetch(p, opt).then((r) => r.json());
+let councils = [];
+
+function regChip(c) {
+  if (!c.snapshot_date) return `<span class="chip bad">Not loaded</span>`;
+  const cls = c.days_left < 0 ? "bad" : (c.days_left <= 45 ? "warn" : "ok");
+  const txt = c.days_left < 0 ? `Paused ${-c.days_left}d ago` : `${c.days_left}d left`;
+  return `<span class="chip ${cls}">${txt}</span><div class="muted">${esc(c.snapshot_date)}${c.n_licences != null ? ` · ${c.n_licences} licences` : ""}</div>`;
+}
+function siteCell(s) {
+  if (!s.available) return `<div class="site"><span class="chip">Search switched off</span> <span class="muted">${esc(s.note)}</span></div>`;
+  const cap = s.capture;
+  if (!cap) return `<div class="site muted">${esc(s.host)}: not started</div>`;
+  const done = Math.max(0, cap.searches - cap.gaps);
+  const pct = cap.searches ? Math.round(100 * done / cap.searches) : 0;
+  return `<div class="site"><span class="muted">${esc(s.host)}</span><br>${cap.complete ? `<span class="chip ok">Complete</span>` : `${done}/${cap.searches} searches`}
+    · ${cap.records} saved<div class="bar"><i style="width:${pct}%"></i></div>
+    ${!cap.complete && cap.gap_list.length ? `<div class="muted" title="${esc(cap.gap_list.join("\n"))}">Next: ${esc(cap.gap_list[0])}</div>` : ""}</div>`;
+}
+function render() {
+  const q = $("#q").value.trim().toLowerCase();
+  const rows = councils.filter((c) => !q || c.council.toLowerCase().includes(q));
+  $("#rows").innerHTML = rows.map((c) => {
+    const how = c.method === "collector" ? (c.sites.some((s) => s.kind === "tascomi") ? "Collector (Tascomi)" : "Collector") : "File";
+    const open = c.sites.filter((s) => s.available).map((s) => `<a class="btn" href="${esc(s.url)}" target="_blank" rel="noopener">Open${c.sites.length > 1 ? " " + esc(s.host.split(".")[0]) : ""}</a>`).join(" ");
+    const complete = c.sites.length && c.sites.filter((s) => s.available).every((s) => s.capture && s.capture.complete);
+    return `<tr><td><strong>${esc(c.council)}</strong></td><td>${regChip(c)}</td><td>${how}</td>
+      <td class="hide-sm">${c.sites.length ? c.sites.map(siteCell).join("") : `<span class="muted">Drop the file above</span>`}</td>
+      <td><div class="row">${open}${complete ? ` <button data-load="${esc(c.council)}">Load again</button>` : ""}</div></td></tr>`;
+  }).join("") || `<tr><td colspan="5">No councils match.</td></tr>`;
+  const sel = $("#up-council"), cur = sel.value;
+  sel.innerHTML = `<option value="">Council…</option>` + councils.map((c) => c.council).sort().map((n) => `<option>${esc(n)}</option>`).join("");
+  sel.value = cur;
+}
+function refresh() { return api("/api/councils").then((r) => { councils = r.councils || []; render(); }); }
+
+let jobsTimer = null;
+function refreshJobs() {
+  return api("/api/jobs").then((r) => {
+    const jobs = r.jobs || [];
+    $("#jobs").innerHTML = jobs.slice(0, 6).map((j) => `<div class="box" style="margin-top:8px">
+      <div class="row"><strong>${esc(j.name)}</strong><span class="chip ${j.status === "ok" ? "ok" : (j.status === "failed" ? "bad" : "warn")}">${esc(j.status)}</span>
+      <span class="muted">${esc(j.started_at || "")}</span></div>${j.output ? `<pre>${esc(j.output)}</pre>` : ""}</div>`).join("");
+    const busy = jobs.some((j) => j.status === "running" || j.status === "queued");
+    clearTimeout(jobsTimer);
+    jobsTimer = setTimeout(() => { refreshJobs(); if (!busy) refresh(); }, busy ? 1500 : 6000);
+  });
+}
+
+$("#copy-ext").onclick = (e) => navigator.clipboard.writeText($("#ext").textContent).then(() => { e.target.textContent = "Copied"; setTimeout(() => (e.target.textContent = "Copy"), 1200); });
+$("#start").onclick = () => api("/api/next").then((r) => {
+  if (!r.next) { $("#start-note").textContent = "Nothing to collect: every collectable register is fresh or complete."; return; }
+  $("#start-note").textContent = `Opened ${r.next.council}.`;
+  window.open(r.next.url, "_blank", "noopener");
+});
+$("#rebuild").onclick = () => api("/api/rebuild", { method: "POST" }).then(refreshJobs);
+$("#publish").onclick = () => api("/api/publish", { method: "POST" }).then(refreshJobs);
+$("#q").addEventListener("input", render);
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-load]");
+  if (b) api("/api/load?council=" + encodeURIComponent(b.dataset.load), { method: "POST" }).then(refreshJobs);
+});
+
+function upload(file) {
+  const council = $("#up-council").value;
+  if (!council) { alertBox("Choose the council first."); return; }
+  const qs = new URLSearchParams({ council, filename: file.name, snapshot: $("#up-date").value || "" });
+  file.arrayBuffer().then((buf) => api("/api/upload?" + qs, { method: "POST", body: buf }))
+    .then((r) => { alertBox(r.ok ? `Saved ${r.saved}; loading…` : `Not saved: ${r.error}`); refreshJobs(); });
+}
+function alertBox(t) { $("#drop").firstChild.textContent = t + " "; }
+const drop = $("#drop");
+["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("on"); }));
+["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("on"); }));
+drop.addEventListener("drop", (e) => { [...e.dataTransfer.files].forEach(upload); });
+$("#up-file").addEventListener("change", (e) => { [...e.target.files].forEach(upload); e.target.value = ""; });
+
+refresh(); refreshJobs();
+setInterval(refresh, 8000);
+</script>
+</body>
+</html>

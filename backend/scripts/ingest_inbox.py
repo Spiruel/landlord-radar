@@ -226,11 +226,13 @@ def main() -> int:
     ap.add_argument("--no-input", action="store_true", help="Never ask for a date; skip folders without one")
     ap.add_argument("--downloads", type=pathlib.Path, default=pathlib.Path.home() / "Downloads",
                     help="Where to look for register-collector files (default ~/Downloads)")
+    ap.add_argument("--only", default=None, help="Load just this council folder (its name under data/inbox/)")
     args = ap.parse_args()
 
     INBOX.mkdir(parents=True, exist_ok=True)
     collect_captures(args.downloads)
-    folders = sorted(p for p in INBOX.iterdir() if p.is_dir() and not p.name.startswith(("_", ".")))
+    folders = sorted(p for p in INBOX.iterdir() if p.is_dir() and not p.name.startswith(("_", "."))
+                     and (args.only is None or p.name == args.only))
     loose = [p for p in INBOX.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED]
     if loose:
         print("These files are loose in data/inbox/; move each into its council's folder (names on the admin page):")

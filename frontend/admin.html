@@ -99,10 +99,16 @@
         </div></div>
       </div>
 
-      <h2 id="collector-h">Metastreet registers: collect them in your browser</h2>
+      <h2 id="collector-h">Search-page registers: collect them in your browser</h2>
       <div class="how">
+        <div class="note" style="margin:0"><strong>Easiest: the Register desk.</strong> Run
+          <code>uv run python scripts/register_desk.py</code> in <code>backend/</code> and open
+          <a href="http://127.0.0.1:8790" target="_blank" rel="noopener">127.0.0.1:8790</a>. With the extension
+          installed, every council you finish is loaded automatically and the next one opens; any other register file
+          can be dropped onto the desk page.</div>
         <p style="margin:0">About 30 councils (Southwark, Lambeth, Hackney, Birmingham, Oxford…) publish their register on
-          Metastreet. Each search needs a Google reCAPTCHA token, so a script can't fetch it, and there's no
+          Metastreet, and Liverpool, Coventry and Brent on a Tascomi portal. Each Metastreet search needs a Google
+          reCAPTCHA token and Tascomi sits behind a bot check, so a script can't fetch them, and there's no
           download. The <strong>register collector</strong> does the tedious part while you press the buttons: it saves
           the results each search shows, fills in the next postcode district, and keeps a list of which districts are
           done. It never searches or clicks anything itself.</p>
@@ -198,14 +204,6 @@
           steps: ["Download it in a browser and check it isn't a scanned image."],
           links: ["https://www.southampton.gov.uk/media/uzal42ap/hmo-public-register-restricted-copy.pdf"] },
 
-        { council: "Liverpool", method: "request", format: "CSV",
-          why: "The Tascomi portal returns a bot check (AWS WAF) to scripts and its robots.txt disallows crawling.",
-          steps: ["Send the request email for HMO and selective licences in force.", "Fallback: search the portal in a browser by licence type and postcode district, save each results page, and send the pages to Claude (it has a parser for them)."],
-          links: ["https://lar.liverpool.gov.uk/registers/index.html?fa=licence_register"] },
-        { council: "Coventry", method: "request", format: "CSV", why: "Same Tascomi portal and bot check as Liverpool.",
-          steps: ["Request mandatory, additional and s257 licences."], links: ["https://planandregulatory.coventry.gov.uk/registers/index.html?fa=licence_register"] },
-        { council: "Brent", method: "request", format: "CSV", why: "Same Tascomi portal and bot check as Liverpool.",
-          steps: ["Request mandatory, additional and selective licences."], links: ["https://portal.brent.gov.uk/registers/index.html?fa=licence_register"] },
         { council: "Manchester", method: "request", format: "CSV", why: "Verint portal searched ward by ward; the main site blocks scripts.",
           steps: ["Request a CSV, or search each of the 32 wards in both consoles and export the results."],
           links: ["https://manchester.portal.uk.empro.verintcloudservices.com/site/myaccount/request/wc_licence_console_hmo", "https://manchester.portal.uk.empro.verintcloudservices.com/site/myaccount/request/wc_selective_licence_console"],
@@ -254,21 +252,26 @@
         });
         Object.entries(byCouncil).forEach(([council, c]) => {
           const homes = [...c.homes];
-          const links = homes.map((h) => `https://${h}/public-register`);
+          const links = homes.map((h) => (Object.values(R).find((r) => r.home === h) || {}).url || `https://${h}/public-register`);
           if (!c.available) {
             MANUAL.push({ council, method: "request", format: "CSV", why: `Metastreet register: ${c.note}`,
               steps: ["Send the request email, or try the collector if the register comes back."], links,
               last: COLLECT_LAST[council] ? WDTK + COLLECT_LAST[council] : null });
             return;
           }
+          const tascomi = Object.values(R).some((r) => r.council === council && r.kind === "tascomi");
           const steps = [
             `Open the register${homes.length > 1 ? "s (both sites)" : ""} with the collector installed.`,
-            `Press Enter for each district it fills in (${c.districts.length} districts), and on Next when there are more pages.`,
+            tascomi
+              ? `Press Enter on the search button for each district and licence type it fills in (${c.districts.length} districts × each licence type). Each search can take up to a minute.`
+              : `Press Enter for each district it fills in (${c.districts.length} districts), and on Next when there are more pages.`,
             "Click Download file when it says all done, then run the import command.",
           ];
           if (COLLECT_ALT[council]) { steps.push("Alternative: the council's own PDF (second link)."); links.push(COLLECT_ALT[council]); }
           MANUAL.push({ council, method: "collect", format: "Browser",
-            why: "Metastreet register: every search needs a reCAPTCHA, so it can't be scripted; the collector saves each page you search.",
+            why: tascomi
+              ? "Tascomi portal behind a bot check (and robots.txt forbids crawling); the collector saves each search you run."
+              : "Metastreet register: every search needs a reCAPTCHA, so it can't be scripted; the collector saves each page you search.",
             steps, links, last: COLLECT_LAST[council] ? WDTK + COLLECT_LAST[council] : null });
         });
       })();

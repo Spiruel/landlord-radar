@@ -26,7 +26,7 @@ import zipfile
 
 import duckdb
 
-from landlord_radar.metastreet import REGISTERS
+from landlord_radar.metastreet import ALL_REGISTERS, TascomiRegister, register_url
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT.parent / "frontend" / "tools" / "register-collector"
@@ -44,7 +44,7 @@ def main() -> int:
     ap.add_argument("--min-certs", type=int, default=5)
     args = ap.parse_args()
 
-    councils = sorted({r.council for r in REGISTERS})
+    councils = sorted({r.council for r in ALL_REGISTERS})
     con = duckdb.connect()
     df = con.execute(
         """
@@ -63,9 +63,13 @@ def main() -> int:
             raise SystemExit(f"No districts found for {c}: check the EPC council name")
 
     regs = {}
-    for r in REGISTERS:
+    for r in ALL_REGISTERS:
+        tascomi = isinstance(r, TascomiRegister)
         entry = {"council": r.council, "home": r.host, "districts": by_council[r.council],
-                 "available": r.available, "note": r.note}
+                 "available": r.available, "note": r.note, "kind": "tascomi" if tascomi else "metastreet",
+                 "url": register_url(r)}
+        if tascomi:
+            entry["types"] = list(r.types)
         for h in (r.host, *r.aliases):
             regs[h] = entry
     OUT.mkdir(parents=True, exist_ok=True)
@@ -74,7 +78,8 @@ def main() -> int:
         f"var MSC_REGISTERS = {json.dumps(regs, separators=(',', ':'))};\n",
         encoding="utf-8",
     )
-    hosts = sorted({h for r in REGISTERS for h in (r.host, *r.aliases)})
+    hosts = sorted({h for r in ALL_REGISTERS if not isinstance(r, TascomiRegister) for h in (r.host, *r.aliases)})
+    tascomi_hosts = sorted({r.host for r in ALL_REGISTERS if isinstance(r, TascomiRegister)})
     manifest = {
         "manifest_version": 3,
         "name": "Landlord Radar register collector",
@@ -82,18 +87,22 @@ def main() -> int:
         "description": "Saves the results you search on council licence registers (Metastreet). "
                        "It never submits a search itself: you press Search or Next for every page.",
         "permissions": ["storage", "unlimitedStorage"],
+        # Only the Register desk on this computer (scripts/register_desk.py).
+        "host_permissions": ["http://127.0.0.1:8790/*"],
+        "background": {"service_worker": "background.js"},
         "content_scripts": [{
-            "matches": [f"https://{h}/public-register*" for h in hosts],
+            "matches": [f"https://{h}/public-register*" for h in hosts]
+                       + [f"https://{h}/registers/*" for h in tascomi_hosts],
             "js": ["registers.js", "collector.js"],
             "run_at": "document_idle",
         }],
     }
     (OUT / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     with zipfile.ZipFile(OUT.parent / "register-collector.zip", "w", zipfile.ZIP_DEFLATED) as zf:
-        for name in ("manifest.json", "registers.js", "collector.js"):
+        for name in ("manifest.json", "registers.js", "collector.js", "background.js"):
             zf.write(OUT / name, f"register-collector/{name}")
     total = sum(len(v) for v in by_council.values())
-    print(f"{len(councils)} councils, {len(REGISTERS)} sites, {total} districts -> {OUT}")
+    print(f"{len(councils)} councils, {len(ALL_REGISTERS)} sites, {total} districts -> {OUT}")
     for c in councils:
         print(f"  {c}: {len(by_council[c])} districts")
     return 0

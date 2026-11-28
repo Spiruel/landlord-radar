@@ -1,5 +1,6 @@
-"""Councils whose public licence register runs on Metastreet, and the files the
-browser collector (frontend/tools/register-collector) saves from them.
+"""Councils whose public licence register runs on Metastreet (or on a Tascomi
+licensing portal), and the files the browser collector
+(frontend/tools/register-collector) saves from them.
 
 The register search needs a reCAPTCHA token for every search and every page of
 results, so it can't be fetched by a script. The collector runs in the user's own
@@ -76,16 +77,49 @@ REGISTERS: tuple[MetastreetRegister, ...] = (
 )
 
 
-def register_for_host(host: str) -> MetastreetRegister | None:
+@dataclass(frozen=True)
+class TascomiRegister:
+    """A Tascomi licensing portal ("registers/index.html?fa=licence_register").
+
+    The search runs in the page (no reload) behind an AWS WAF bot check, takes up to
+    a minute per postcode district and times out on large ones, so the collector
+    searches district by district and licence type by licence type.
+    """
+
+    council: str
+    host: str
+    types: tuple[str, ...] = ()  # licence types to search; empty = every type the page offers
+    council_area: str | None = None  # the portal's "Council Area" value to keep (shared portals)
+    aliases: tuple[str, ...] = ()
+    available: bool = True
+    note: str = ""
+    path: str = "/registers/index.html?fa=licence_register"
+
+
+TASCOMI: tuple[TascomiRegister, ...] = (
+    TascomiRegister("Liverpool", "lar.liverpool.gov.uk", types=("HMO Licence", "Selective Licensing"),
+                    council_area="LIVERPOOL"),
+    TascomiRegister("Coventry", "planandregulatory.coventry.gov.uk"),
+    TascomiRegister("Brent", "portal.brent.gov.uk"),
+)
+
+ALL_REGISTERS: tuple[MetastreetRegister | TascomiRegister, ...] = REGISTERS + TASCOMI
+
+
+def register_url(r: MetastreetRegister | TascomiRegister) -> str:
+    return f"https://{r.host}{r.path}" if isinstance(r, TascomiRegister) else f"https://{r.host}/public-register"
+
+
+def register_for_host(host: str) -> MetastreetRegister | TascomiRegister | None:
     h = host.lower().strip()
-    for r in REGISTERS:
+    for r in ALL_REGISTERS:
         if h == r.host or h in r.aliases:
             return r
     return None
 
 
 def hosts_for_council(council: str, *, available_only: bool = True) -> list[str]:
-    return [r.host for r in REGISTERS if r.council == council and (r.available or not available_only)]
+    return [r.host for r in ALL_REGISTERS if r.council == council and (r.available or not available_only)]
 
 
 # --------------------------------------------------------------------------- coverage
@@ -99,7 +133,14 @@ def coverage_gaps(capture: dict[str, Any]) -> list[str]:
     count either way.
     """
     ds: dict[str, dict] = capture.get("districts") or {}
+    if not any(not d.get("extra") for d in ds.values()):
+        return ["nothing has been searched yet"]
     gaps: list[str] = []
+
+    def split(k: str) -> tuple[str, str]:  # "L1 0 · HMO Licence" -> ("L1 0", "HMO Licence")
+        prefix, _, kind = k.partition(" · ")
+        return prefix.strip(), kind
+
     for key, d in ds.items():
         if d.get("extra"):  # free searches and sectors are judged through their district
             continue
@@ -107,7 +148,9 @@ def coverage_gaps(capture: dict[str, Any]) -> list[str]:
         if status == "done":
             continue
         if status == "capped":
-            subs = [k for k, v in ds.items() if k.startswith(key + " ") and v.get("extra") == "sector"]
+            pre, kind = split(key)
+            subs = [k for k, v in ds.items() if v.get("extra") == "sector"
+                    and split(k)[1] == kind and split(k)[0].startswith(pre + " ")]
             if subs and all(ds[k].get("status") == "done" for k in subs):
                 continue
             pending = [k for k in subs if ds[k].get("status") != "done"]
@@ -147,7 +190,7 @@ _FIELD_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Licence type", re.compile(r"licen[cs]e\s*type|scheme|^type$|category|licen[cs]e\s*category", re.I)),
     ("Licence status", re.compile(r"status", re.I)),
     ("Postcode", re.compile(r"post\s*code", re.I)),
-    ("Property address", re.compile(r"(property|premises|licensed|site)\s*address|^address$|^property$|^location$|^premises$", re.I)),
+    ("Property address", re.compile(r"(property|premises|licensed|licen[cs]e|site)\s*address|^address$|^property$|^location$|^premises$", re.I)),
     ("Licence holder", re.compile(r"holder|licensee|name\s*of\s*licen", re.I)),
     ("Managing agent", re.compile(r"manag|agent", re.I)),
     ("Date issued", re.compile(r"start|issued|issue\s*date|grant|commenc|valid\s*from|^from$|date\s*of\s*licen", re.I)),
@@ -218,9 +261,26 @@ def record_to_row(rec: dict[str, Any]) -> dict[str, str] | None:
     return row
 
 
+def _keep(rec: dict[str, Any], reg: MetastreetRegister | TascomiRegister | None) -> bool:
+    """Shared Tascomi portals list other councils' licences and lapsed ones too."""
+    if not isinstance(reg, TascomiRegister):
+        return True
+    pairs = {str(k).strip().lower(): str(v) for k, v in (rec.get("pairs") or {}).items()}
+    area = pairs.get("council area")
+    if reg.council_area and area and area.strip().upper() != reg.council_area.upper():
+        return False
+    status = pairs.get("licence status") or pairs.get("status")
+    if status and "in force" not in status.lower():
+        return False
+    return True
+
+
 def capture_to_frame(capture: dict[str, Any]) -> pd.DataFrame:
+    reg = register_for_host(str(capture.get("host") or ""))
     rows, seen = [], set()
     for rec in capture.get("records") or []:
+        if not _keep(rec, reg):
+            continue
         row = record_to_row(rec)
         if row is None:
             continue
