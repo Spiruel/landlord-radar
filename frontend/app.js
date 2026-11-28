@@ -982,6 +982,7 @@
             <span class="chip ${chipCls}">${badgeTxt}</span>
           </div>
           <div class="rule-desc">${esc(ruleDesc)}</div>
+          ${f.identity_note && !isPaused ? `<div class="rule-desc rule-identity-note">${esc(f.identity_note)}</div>` : ""}
           ${f.statute && f.kind !== "shadow_hmo_indicator" ? `<div class="rule-statute">Rule: ${esc(f.statute)}</div>` : ""}
         </div>
       `;

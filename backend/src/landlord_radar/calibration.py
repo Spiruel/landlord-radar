@@ -19,6 +19,8 @@ from typing import Any
 
 from uidgen.data import adjectives as _UIDGEN_ADJECTIVES, nouns as _UIDGEN_NOUNS
 
+from landlord_radar.normalise import display_address, display_street
+
 PRS_EXEMPTIONS_URL = "https://www.view-energy-efficiency-exemptions.service.gov.uk/"
 EPC_TYPE_OF_PROPERTY_URL = "https://find-energy-certificate.service.gov.uk/find-a-certificate/type-of-property"
 FULL_UK_POSTCODE_RE = re.compile(r"^[A-Z]{1,2}\d[A-Z\d]?\s+\d[A-Z]{2}$", re.I)
@@ -317,6 +319,69 @@ def _recover_flag_p_breach(
     return round(_clamp(est, 0.15, 0.92), 4)
 
 
+# Street View narrowing the advert to a run of next-door houses. Only a confident
+# single-house match earns the top identity (0.95); a run, however tight, stops below.
+CLUSTER_MIN_CANDIDATES = 5  # fewer houses viewed and the run is most of what was looked at
+CLUSTER_MIN_MASS = 0.50
+CLUSTER_P_MAX = 0.90
+
+
+def _door_range_label(cluster: dict[str, Any]) -> str:
+    doors = [int(d) for d in cluster.get("doors") or []]
+    street = display_street(cluster.get("street_key"), *(cluster.get("addresses") or []))
+    if not doors:
+        return street
+    span = str(doors[0]) if len(doors) == 1 else f"{min(doors)}-{max(doors)}"
+    return f"{span} {street}".strip()
+
+
+def vision_cluster_identity(
+    sv: dict[str, Any], *, p_old: float, p_in_set: float, requirement: str,
+) -> tuple[float, str] | None:
+    """Identity for a finding that holds for every house in Street View's best run.
+
+    The vision posterior (streetview.candidate_cluster_summary, fitted on the blind
+    test) gives `mass`, the probability that the advertised house is in the run of up
+    to three next-door houses, given that it is among the houses viewed. `p_in_set`, the
+    chance that it is among them at all, is taken as the address match's own identity,
+    which can only understate it. Where the advertised house is in the run the finding
+    holds outright (every house in it is unlicensed, or below band E); elsewhere the
+    previous estimate stands:
+
+        p = M + (1 - M) * p_old,   M = p_in_set * mass,   capped at CLUSTER_P_MAX.
+
+    `requirement` is "unlicensed" or "below_e". Returns None when the run doesn't
+    qualify, with the plain-English reason otherwise.
+    """
+    raw = sv.get("candidate_cluster")
+    if not raw:
+        return None
+    try:
+        info = json.loads(raw) if isinstance(raw, str) else dict(raw)
+    except (TypeError, ValueError):
+        return None
+    c = info.get("cluster") or {}
+    doors = c.get("doors") or []
+    mass = float(c.get("mass") or 0.0)
+    n = int(info.get("n_candidates") or 0)
+    if n < CLUSTER_MIN_CANDIDATES or not doors or len(doors) > 3 or mass < CLUSTER_MIN_MASS:
+        return None
+    if requirement == "unlicensed" and c.get("any_licensed"):
+        return None
+    if requirement == "below_e" and not c.get("all_below_e"):
+        return None
+    m = _clamp(float(p_in_set), 0.0, 1.0) * mass
+    p_new = min(CLUSTER_P_MAX, m + (1.0 - m) * _clamp(float(p_old), 0.0, 1.0))
+    what = "holds a council licence" if requirement == "unlicensed" else "has an EPC of band E or better"
+    houses = "this house" if len(doors) == 1 else f"these {len(doors)} houses"
+    note = (
+        f"Street View narrows the advert photo to {_door_range_label(c)} "
+        f"({mass:.0%} of the photo-match probability across {n} houses checked). None of {houses} {what}, "
+        "so the finding holds whichever of them it is. Only a single-house match would raise this further."
+    )
+    return round(p_new, 4), note
+
+
 def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any]:
     """Recalibrate probabilities, SV refutations, and tier for one property record."""
     p = copy.deepcopy(prop)
@@ -400,6 +465,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
         paused_reason: str | None = None
         flag_freshness = 1.0
         refuted_by_matched_door = False
+        identity_note: str | None = None
         matched_door = sv.get("sv_reverse_address") or "the matched house"
         if sv_status == "confirmed_match" and scope == "licence" and sv.get("door_licensed"):
             # Street View pinned the advert to a door that is on the council register.
@@ -486,6 +552,14 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
             if is_prov_flag and not solid_sweep:
                 p_id_eff *= 0.85
 
+            if sv_status != "confirmed_match":
+                cl = vision_cluster_identity(sv, p_old=p_id_eff, p_in_set=top_p_id, requirement="unlicensed")
+                if cl is not None:
+                    # A stale register makes "none of them is licensed" provisional too.
+                    p_cl = cl[0] * (0.85 if is_prov_flag else 1.0)
+                    if p_cl > p_id_eff:
+                        p_id_eff, identity_note = p_cl, cl[1]
+
             if register_status == "missing":
                 paused_reason = "Paused: council unresolved or no HMO register snapshot indexed yet."
             elif register_status == "stale":
@@ -493,7 +567,19 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
                     f"Paused: {council} register snapshot is {p.get('register_age_days')} days old (>180-day limit)."
                 )
         else:  # scope == "door"
-            if sv_status == "refuted_wrong_uprn":
+            cl = None
+            if kind == "mees_breach" and sv_status != "confirmed_match":
+                cl = vision_cluster_identity(
+                    sv, p_old=0.05 if sv_status == "refuted_wrong_uprn" else top_p_id,
+                    p_in_set=top_p_id, requirement="below_e",
+                )
+            if cl is not None:
+                # Every house in the run is below band E, so the MEES finding stands even
+                # though the first suggested house may be the wrong one.
+                p_id_eff, identity_note = cl
+                if sv_status != "refuted_wrong_uprn":
+                    p_id_eff = max(p_id_eff, top_p_id)
+            elif sv_status == "refuted_wrong_uprn":
                 p_id_eff = 0.05
                 sv_refuted_any = True
                 sv_addr = sv.get("sv_reverse_address") or "another building"
@@ -526,6 +612,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
             "statute": meta["statute"],
             "qualifier": qualifier,
             "p_identity": p_id_eff,
+            "identity_note": identity_note,
             "p_breach": p_breach,
             "freshness_factor": round(flag_freshness, 4),
             "p_joint": p_joint_cal,
@@ -1184,6 +1271,51 @@ def _compute_authority_coverage(
     }
 
 
+_ADDRESS_FIELDS = ("address", "determined_address", "epc_address")
+_SV_ADDRESS_FIELDS = ("sv_reverse_address", "contrast_address")
+_NO_REWRITE_KEYS = {"listing_id", "street_key", "url", "cluster_id", "panoid", "contrast_panoid", "epc_lmk_key",
+                    "ray_confirmed_uprn", "kind", "scope", "status", "category", "family", "verdict_tier"}
+
+
+def prettify_property_text(p: dict[str, Any]) -> None:
+    """Readable street names in the public text, in place.
+
+    Texts built from the normalised street key read "on all hallows rd"; each mention
+    of the key becomes the street's own name ("All Hallows Road", taken from the
+    advert or EPC address where it appears there). Address fields in capitals or all
+    lowercase are title-cased. Identifier fields are left alone.
+    """
+    key = str(p.get("street_key") or "").strip()
+    for f in _ADDRESS_FIELDS:
+        if isinstance(p.get(f), str):
+            p[f] = display_address(p[f])
+    sv = p.get("sv_verification")
+    if isinstance(sv, dict):
+        for f in _SV_ADDRESS_FIELDS:
+            if isinstance(sv.get(f), str):
+                sv[f] = display_address(sv[f])
+    if not key:
+        return
+    pretty = display_street(key, p.get("address"), p.get("determined_address"), p.get("epc_address"))
+    if not pretty or pretty == key:
+        return
+    pat = re.compile(r"(?<![\w/])" + re.escape(key) + r"(?![\w/])")
+
+    def fix(obj: Any, k: str | None = None) -> Any:
+        if k in _NO_REWRITE_KEYS or (k and (k.endswith("_url") or k.endswith("_rel"))):
+            return obj
+        if isinstance(obj, str):
+            return pat.sub(pretty, obj)
+        if isinstance(obj, list):
+            return [fix(x) for x in obj]
+        if isinstance(obj, dict):
+            return {kk: fix(v, kk) for kk, v in obj.items()}
+        return obj
+
+    for k in list(p.keys()):
+        p[k] = fix(p[k], k)
+
+
 def sanitise_public_payload(
     raw_data: dict[str, Any],
     *,
@@ -1267,6 +1399,8 @@ def sanitise_public_payload(
             p["cluster_id"] = f"alias:{p['agent_name']}"
         if p.get("evidence"):
             p["evidence"] = [_scrub_text(str(item)) for item in p["evidence"]]
+        sv.pop("candidate_cluster", None)  # the candidate list stays private; its finding is in identity_note
+        prettify_property_text(p)
         kept_props.append(p)
 
     # Rebuild landlords cleanly from kept high-confidence properties only.

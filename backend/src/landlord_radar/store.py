@@ -449,6 +449,9 @@ _MIGRATIONS = [
     "ALTER TABLE streetview_verifications ADD COLUMN IF NOT EXISTS match_source TEXT",
     "ALTER TABLE streetview_verifications ADD COLUMN IF NOT EXISTS door_licensed BOOLEAN",
     "ALTER TABLE streetview_verifications ADD COLUMN IF NOT EXISTS door_epc_bands TEXT",
+    # Vision probabilities over the candidate houses and the best run of next-door
+    # houses (JSON, see streetview.candidate_cluster_summary).
+    "ALTER TABLE streetview_verifications ADD COLUMN IF NOT EXISTS candidate_cluster TEXT",
 ]
 
 
@@ -2511,6 +2514,7 @@ def upsert_streetview_verifications(conn: duckdb.DuckDBPyConnection, rows: list[
         "match_source",
         "door_licensed",
         "door_epc_bands",
+        "candidate_cluster",
     ]
     normalised = [{c: r.get(c) for c in cols} for r in rows]
     df = pd.DataFrame(normalised)

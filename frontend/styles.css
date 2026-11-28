@@ -664,6 +664,11 @@ a {
   margin-top: 4px;
 }
 
+.rule-identity-note {
+  border-left: 2px solid var(--accent-border);
+  padding-left: 8px;
+}
+
 /* Temporal Freshness Box */
 .freshness-box {
   background: var(--bg-subtle);

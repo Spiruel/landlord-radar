@@ -213,6 +213,9 @@ class StreetViewVerificationResult:
     match_source: str | None = None
     door_licensed: bool | None = None
     door_epc_bands: str | None = None
+    # JSON from candidate_cluster_summary: vision probabilities over the candidate houses
+    # and the best run of next-door houses.
+    candidate_cluster: str | None = None
     target_sv_image_path: str | None = None
     contrast_sv_image_path: str | None = None
     openrent_ext_image_path: str | None = None
@@ -1493,6 +1496,10 @@ class SweepFrontage:
     address: str | None = None
     uprn: str | None = None
     seeds: tuple[str, ...] = ()
+    street_key: str | None = None
+    postcode_outward: str | None = None
+    step: int = 2  # door numbers between neighbours: 2 on odd/even streets, 1 on consecutive ones
+    epc_band: str | None = None
 
 
 def street_houses_near(
@@ -1526,7 +1533,8 @@ def street_houses_near(
             continue
         key = (int(r["door"]), str(r["suffix"]))
         if key not in houses or d < houses[key]["dist_m"]:
-            houses[key] = {**r, "door": int(r["door"]), "dist_m": d}
+            houses[key] = {**r, "door": int(r["door"]), "dist_m": d, "street_key": street_key,
+                           "postcode_outward": postcode_outward}
     return sorted(houses.values(), key=lambda h: h["dist_m"])[:limit]
 
 
@@ -1702,6 +1710,7 @@ def seeded_candidate_houses(
                 continue
             uid = str(h["uprn"])
             cur = picked.setdefault(uid, {**h, "uprn": uid, "seeds": [], "seed_rank": rank, "door_gap": gap,
+                                          "step": 1 if consecutive else 2,
                                           "dist_m": _haversine_m(pin_lat, pin_lng, float(h["lat"]), float(h["lng"]))})
             if gap == 0 and s.source not in cur["seeds"]:
                 cur["seeds"].append(s.source)
@@ -1759,9 +1768,109 @@ def sweep_street_houses(
             panoid=pid, lat=plat, lng=plng, heading_deg=heading, similarity=br.total_similarity,
             orb_inliers=br.orb_inliers, image_path=str(save_path), door=int(h["door"]),
             address=str(h.get("address") or "") or None, uprn=str(h["uprn"]),
-            seeds=tuple(h.get("seeds") or ()),
+            seeds=tuple(h.get("seeds") or ()), street_key=h.get("street_key"),
+            postcode_outward=h.get("postcode_outward"), step=int(h.get("step") or 2),
+            epc_band=(str(h["band"]) if h.get("band") else None),
         ))
     return out
+
+
+# How sure the frontage scores make us of each house, as probabilities. A softmax
+# over the candidates' similarity scores with this temperature was fitted by maximum
+# likelihood on the blind self-supervised test (data/vision_calibration/trials.jsonl,
+# 78 trials, each the true house and its same-side neighbours up to 3 doors away):
+# log-likelihood -90.1 against -100.8 for no information. The probabilities it gives
+# are conservative: the best run of 3 neighbouring doors claimed 78% on average and
+# held the true house 93% of the time (94% where it claimed 70% or more).
+VISION_TEMPERATURE = 0.10
+CLUSTER_MAX_HOUSES = 3
+
+
+def candidate_posterior(views: list[SweepFrontage], *, temperature: float = VISION_TEMPERATURE) -> list[float]:
+    """Probability that each viewed house is the advertised one, given the advert photo."""
+    if not views:
+        return []
+    top = max(v.similarity for v in views)
+    w = [math.exp((v.similarity - top) / temperature) for v in views]
+    z = sum(w)
+    return [x / z for x in w]
+
+
+def best_door_cluster(
+    views: list[SweepFrontage], posterior: list[float], *, max_houses: int = CLUSTER_MAX_HOUSES,
+) -> list[int]:
+    """Indices of the run of up to `max_houses` next-door houses holding the most probability.
+
+    A run only joins houses that are actually next door to each other (door numbers one
+    step apart on the same side), all of which were viewed, so no unchecked house can
+    sit inside it.
+    """
+    groups: dict[tuple, list[int]] = {}
+    for i, v in enumerate(views):
+        if v.door is None:
+            continue
+        side = v.door % 2 if v.step == 2 else 0
+        groups.setdefault((v.street_key, v.postcode_outward, v.step, side), []).append(i)
+    best: list[int] = []
+    best_mass = -1.0
+    for (_, _, step, _), idx in groups.items():
+        idx = sorted(idx, key=lambda i: views[i].door)
+        runs: list[list[int]] = [[idx[0]]]
+        for i in idx[1:]:
+            if views[i].door - views[runs[-1][-1]].door == step:
+                runs[-1].append(i)
+            elif views[i].door != views[runs[-1][-1]].door:
+                runs.append([i])
+        for run in runs:
+            for a in range(len(run)):
+                for b in range(a + 1, min(a + max_houses, len(run)) + 1):
+                    mass = sum(posterior[i] for i in run[a:b])
+                    if mass > best_mass + 1e-12 or (abs(mass - best_mass) <= 1e-12 and b - a < len(best)):
+                        best, best_mass = run[a:b], mass
+    return best
+
+
+def candidate_cluster_summary(conn: duckdb.DuckDBPyConnection, views: list[SweepFrontage]) -> dict[str, Any] | None:
+    """The vision probabilities over the candidates and the best run of next-door houses.
+
+    Each candidate is checked against the council register (same street, postcode
+    district and door as the matched-door lookup) and carries its EPC band, so the
+    calibration can ask whether every house in the run is unlicensed, or below band E.
+    """
+    views = [v for v in views if v.door is not None]
+    if len(views) < 2:
+        return None
+    post = candidate_posterior(views)
+    licensed: set[tuple[str | None, str | None, int]] = set()
+    keys = {(v.street_key, v.postcode_outward) for v in views if v.street_key and v.postcode_outward}
+    for street, outward in keys:
+        df = conn.execute(
+            "SELECT DISTINCT primary_number FROM licences WHERE street_key = ? AND postcode_outward = ? "
+            "AND primary_number IS NOT NULL",
+            [street, outward],
+        ).fetchdf()
+        licensed |= {(street, outward, int(d)) for d in df["primary_number"].tolist()}
+    cands = [
+        {"door": v.door, "address": v.address, "uprn": v.uprn, "street_key": v.street_key,
+         "similarity": round(v.similarity, 4), "posterior": round(p, 4),
+         "licensed": (v.street_key, v.postcode_outward, v.door) in licensed, "epc_band": v.epc_band}
+        for v, p in zip(views, post)
+    ]
+    run = best_door_cluster(views, post)
+    members = [cands[i] for i in run]
+    return {
+        "temperature": VISION_TEMPERATURE,
+        "n_candidates": len(cands),
+        "candidates": sorted(cands, key=lambda c: -c["posterior"]),
+        "cluster": {
+            "doors": [m["door"] for m in members],
+            "addresses": [m["address"] for m in members],
+            "street_key": members[0]["street_key"] if members else None,
+            "mass": round(sum(m["posterior"] for m in members), 4),
+            "any_licensed": any(m["licensed"] for m in members),
+            "all_below_e": bool(members) and all((m["epc_band"] or "").upper() in ("F", "G") for m in members),
+        },
+    }
 
 
 # Decision thresholds, calibrated on the blind self-supervised test
@@ -2125,6 +2234,8 @@ def verify_listing_via_streetview(
 
             is_confirmed_frontage = is_confirmed_frontage_match(target_sim, contrast_margin)
 
+        cluster_info = candidate_cluster_summary(conn, house_views) if house_views else None
+
         # 6b. Street sweep: look for the advertised house among every house on the street.
         match_source = "pin_target" if is_confirmed_frontage else None
         sweep_note: str | None = None
@@ -2427,6 +2538,7 @@ def verify_listing_via_streetview(
             match_source=match_source if status == "confirmed_match" else None,
             door_licensed=sv_door_has_licence if resolved_door is not None else None,
             door_epc_bands="/".join(dict.fromkeys(sv_door_epc_bands)) or None,
+            candidate_cluster=json.dumps(cluster_info) if cluster_info else None,
             target_sv_image_path=str(target_sv_path) if target_sv_path.exists() else None,
             contrast_sv_image_path=str(listing_cache / "contrast_sv.jpg")
             if (listing_cache / "contrast_sv.jpg").exists()

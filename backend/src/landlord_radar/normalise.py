@@ -420,3 +420,104 @@ class NormalisationStats:
             "postcode_rate": round(1 - self.no_postcode / t, 4),
             "expanded_units": self.expanded_units,
         }
+
+
+# ---------------------------------------------------------------------------
+# Display: street keys and addresses back to readable text
+# ---------------------------------------------------------------------------
+
+_STREET_TYPE_WORDS = {
+    "rd": "Road", "st": "Street", "ave": "Avenue", "ln": "Lane", "dr": "Drive", "cl": "Close",
+    "gv": "Grove", "ter": "Terrace", "pl": "Place", "ct": "Court", "cres": "Crescent",
+    "gdns": "Gardens", "sq": "Square", "wlk": "Walk", "pk": "Park", "mt": "Mount", "vw": "View",
+    "pde": "Parade", "bldgs": "Buildings",
+}
+_COMPASS_WORDS = {"n": "North", "s": "South", "e": "East", "w": "West"}
+_SMALL_WORDS = {"and", "of", "on", "the", "upon", "in", "under", "le", "la", "de"}
+_WORD_RE = re.compile(r"[A-Za-z0-9'&-]+")
+_POSTCODE_TEXT_RE = re.compile(r"^[A-Z]{1,2}\d[A-Z\d]?(?:\s*\d[A-Z]{2})?$", re.IGNORECASE)
+
+
+def _title_word(w: str, first: bool) -> str:
+    lw = w.lower()
+    if not first and lw in _SMALL_WORDS:
+        return lw
+    if _POSTCODE_TEXT_RE.match(w) and any(ch.isdigit() for ch in w):
+        return w.upper()
+    if re.match(r"^\d[a-z]{2}$", lw) and lw[1:] not in ("st", "nd", "rd", "th"):
+        return w.upper()  # inward half of a postcode: "8ry" -> "8RY", but "3rd" stays
+    if lw.startswith("mc") and len(lw) > 2:
+        return "Mc" + lw[2:].capitalize()
+    # "o'neill" -> "O'Neill", "bishop's" -> "Bishop's", "saxe-coburg" -> "Saxe-Coburg"
+    out = "-".join(p[:1].upper() + p[1:] for p in lw.split("-"))
+    m = re.match(r"^([a-z])'([a-z]{2,})$", lw)
+    if m:
+        out = f"{m.group(1).upper()}'{m.group(2).capitalize()}"
+    return out
+
+
+def title_case_text(text: str) -> str:
+    """Title-case a lowercase or ALL-CAPS address, keeping postcodes in capitals."""
+    i = 0
+
+    def repl(m: re.Match) -> str:
+        nonlocal i
+        w = _title_word(m.group(0), first=(i == 0))
+        i += 1
+        return w
+
+    return _WORD_RE.sub(repl, text)
+
+
+def display_address(text: str | None) -> str | None:
+    """Readable form of an address: ALL-CAPS or all-lowercase text is title-cased."""
+    if not text:
+        return text
+    letters = [c for c in text if c.isalpha()]
+    if letters and (all(c.isupper() for c in letters) or all(c.islower() for c in letters)):
+        return title_case_text(text)
+    return text
+
+
+def display_street(street_key: str | None, *sources: str | None) -> str:
+    """The street's name as people write it, from its normalised key.
+
+    Looks for the street in `sources` (the advert or EPC address, say) and uses that
+    spelling, title-cased if it is in capitals; otherwise expands the abbreviated
+    type ("rd" -> "Road") and title-cases the key.
+    """
+    if not street_key:
+        return ""
+    key = street_key.split()
+    for src in sources:
+        if not src:
+            continue
+        words = [(m.start(), m.end(), m.group(0)) for m in _WORD_RE.finditer(src)]
+        canon = []
+        for a, b, w in words:
+            t = w.lower().replace("'", "")
+            canon.append(None if t in _NOISE_TOKENS else _STREET_TYPES.get(t, t))
+        for i in range(len(words)):
+            got: list[str] = []
+            j = i
+            while j < len(words) and len(got) < len(key):
+                if canon[j] is not None:
+                    got.append(canon[j])
+                    if got[-1] != key[len(got) - 1]:
+                        break
+                j += 1
+            if got == key and canon[i] is not None:
+                found = src[words[i][0]:words[j - 1][1]]
+                return display_address(found) or found
+    out = []
+    for n, t in enumerate(key):
+        last = n == len(key) - 1
+        if t in _STREET_TYPE_WORDS and n > 0:
+            out.append(_STREET_TYPE_WORDS[t])
+        elif t in _COMPASS_WORDS and last and n > 0:
+            out.append(_COMPASS_WORDS[t])
+        elif t == "st" and n == 0:
+            out.append("St")
+        else:
+            out.append(_title_word(t, first=(n == 0)))
+    return " ".join(out)
