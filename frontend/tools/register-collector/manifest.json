@@ -1,0 +1,67 @@
+{
+  "manifest_version": 3,
+  "name": "Landlord Radar register collector",
+  "version": "1.0.0",
+  "description": "Saves the results you search on council licence registers (Metastreet). It never submits a search itself: you press Search or Next for every page.",
+  "permissions": [
+    "storage",
+    "unlimitedStorage"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://birmingham.metastreet.co.uk/public-register*",
+        "https://charnwood.metastreet.co.uk/public-register*",
+        "https://croydon.metastreet.co.uk/public-register*",
+        "https://durham.metastreet.co.uk/public-register*",
+        "https://ealing.metastreet.co.uk/public-register*",
+        "https://enfield.metastreet.co.uk/public-register*",
+        "https://gateshead.metastreet.co.uk/public-register*",
+        "https://greenwich.metastreet.co.uk/public-register*",
+        "https://hackney.metastreet.co.uk/public-register*",
+        "https://haringey.metastreet.co.uk/public-register*",
+        "https://havering.metastreet.co.uk/public-register*",
+        "https://hmolicensing.lambeth.gov.uk/public-register*",
+        "https://hmolicensing.portsmouth.gov.uk/public-register*",
+        "https://hmolicensing.reading.gov.uk/public-register*",
+        "https://housingpropertylicence.havering.gov.uk/public-register*",
+        "https://islington.metastreet.co.uk/public-register*",
+        "https://lambeth.metastreet.co.uk/public-register*",
+        "https://landlordlicensing.croydon.gov.uk/public-register*",
+        "https://lbbd.metastreet.co.uk/public-register*",
+        "https://lbcroydon.metastreet.co.uk/public-register*",
+        "https://lewisham.metastreet.co.uk/public-register*",
+        "https://luton.metastreet.co.uk/public-register*",
+        "https://medway.metastreet.co.uk/public-register*",
+        "https://newcastle.metastreet.co.uk/public-register*",
+        "https://northumberland.metastreet.co.uk/public-register*",
+        "https://oldham.metastreet.co.uk/public-register*",
+        "https://oxford.metastreet.co.uk/public-register*",
+        "https://portsmouth.metastreet.co.uk/public-register*",
+        "https://propertylicensing.croydon.gov.uk/public-register*",
+        "https://propertylicensing.durham.gov.uk/public-register*",
+        "https://propertylicensing.hackney.gov.uk/public-register*",
+        "https://propertylicensing.haringey.gov.uk/public-register*",
+        "https://propertylicensing.islington.gov.uk/public-register*",
+        "https://propertylicensing.luton.gov.uk/public-register*",
+        "https://propertylicensing.southend.gov.uk/public-register*",
+        "https://propertylicensing.walthamforest.gov.uk/public-register*",
+        "https://rbkc.metastreet.co.uk/public-register*",
+        "https://reading.metastreet.co.uk/public-register*",
+        "https://redbridge.metastreet.co.uk/public-register*",
+        "https://slough.metastreet.co.uk/public-register*",
+        "https://southend.metastreet.co.uk/public-register*",
+        "https://southwark.metastreet.co.uk/public-register*",
+        "https://thurrock.metastreet.co.uk/public-register*",
+        "https://walthamforest.metastreet.co.uk/public-register*",
+        "https://westminster.metastreet.co.uk/public-register*",
+        "https://wolverhampton.metastreet.co.uk/public-register*"
+      ],
+      "js": [
+        "registers.js",
+        "collector.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

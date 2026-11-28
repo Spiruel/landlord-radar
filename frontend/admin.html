@@ -71,7 +71,8 @@
       </div>
       <p class="adm-lead">
         These councils can't be refreshed by a script: their site blocks automated access (bot checks, CAPTCHA),
-        they only publish a PDF, or there's no public register at all. Each card says where to get the data. A
+        they only publish a PDF, or there's no public register at all. Metastreet registers can be collected in
+        your browser with the register collector (below). Each card says where to get the data. A
         register older than 180 days stops counting as evidence of a missing licence, so the most urgent councils
         are listed first.
       </p>
@@ -98,6 +99,39 @@
         </div></div>
       </div>
 
+      <h2 id="collector-h">Metastreet registers: collect them in your browser</h2>
+      <div class="how">
+        <p style="margin:0">About 30 councils (Southwark, Lambeth, Hackney, Birmingham, Oxford…) publish their register on
+          Metastreet. Each search needs a Google reCAPTCHA token, so a script can't fetch it, and there's no
+          download. The <strong>register collector</strong> does the tedious part while you press the buttons: it saves
+          the results each search shows, fills in the next postcode district, and keeps a list of which districts are
+          done. It never searches or clicks anything itself.</p>
+        <div class="how-step"><span class="step-n">1</span><div>
+          <strong>Install it once in Chrome</strong> (recommended): open <code>chrome://extensions</code>, switch on
+          <em>Developer mode</em> (top right), click <em>Load unpacked</em> and choose this folder:
+          <div class="cmd"><code id="ext-path">~/Documents/landlord-radar/frontend/tools/register-collector</code><button class="btn btn-sm" data-copy-id="ext-path">Copy</button></div>
+          <p>On another computer, download <a href="./tools/register-collector.zip">register-collector.zip</a>, unzip it
+            and load that folder instead. Or, without installing anything, drag this button to your bookmarks bar and
+            click it on each results page: <a class="btn btn-sm" id="bm-link" href="#collector-h" title="Drag to your bookmarks bar">Collect register</a>
+            <span class="why" id="bm-note">(loading…)</span></p>
+        </div></div>
+        <div class="how-step"><span class="step-n">2</span><div>
+          <strong>Open a council's register</strong> from its card below. A panel appears bottom right with the first
+          postcode district filled in. <strong>Press Enter</strong>. When the results show, it saves them and either
+          highlights <em>Next</em> (press Enter again) or fills in the next district (press Enter again). A council
+          takes 4 to 50 searches. You can stop any time and carry on later; progress is kept in the browser.
+          <p>If a district has more results than the site shows at once, the collector adds its sectors (e.g. SE15 0
+            to SE15 9) to the list automatically.</p>
+        </div></div>
+        <div class="how-step"><span class="step-n">3</span><div>
+          <strong>Click Download file</strong> when the panel says all districts are done, then run the same import
+          command as above. It finds the file in Downloads and puts it in the right council folder on its own. It only
+          loads a register that covers every district, and tells you which are missing if not: a partial register would
+          make every listing in a missing district look unlicensed.
+          <div class="cmd"><code id="cmd-ingest-2">uv run python scripts/ingest_inbox.py</code><button class="btn btn-sm" data-copy-id="cmd-ingest-2">Copy</button></div>
+        </div></div>
+      </div>
+
       <h2 id="manual-h">Councils you refresh by hand</h2>
       <div class="note">
         Councils must keep their HMO register open to inspection and supply a copy on request
@@ -109,6 +143,7 @@
         <div class="seg" id="seg">
           <button data-f="all" class="on">All</button>
           <button data-f="urgent">Due or paused</button>
+          <button data-f="collect">Collect in browser</button>
           <button data-f="download">Download</button>
           <button data-f="request">Request</button>
         </div>
@@ -131,6 +166,7 @@
       </div>
     </main>
 
+    <script src="./tools/register-collector/registers.js"></script>
     <script>
       const AUTO = [
         { council: "Nottingham", source: "Monthly XLS + selective map layer" },
@@ -157,15 +193,6 @@
           why: "Two large PDFs; the online search is offline and the file link changes each release.",
           steps: ["Download the HMO and selective PDFs from the licensing page."],
           links: ["https://www.newham.gov.uk/landlords-newham/rented-property-licensing/6"] },
-        { council: "Greenwich", method: "download", format: "PDF",
-          why: "Monthly PDF. The Metastreet search portal has reCAPTCHA.",
-          steps: ["Download the latest monthly register PDF.", "Snapshot date = the month-end it states."],
-          links: ["https://www.royalgreenwich.gov.uk/housing/letting-out-your-property/search-landlord-licence-public-register", "https://greenwich.metastreet.co.uk/public-register"],
-          last: WDTK + "hmo_licence_register_full_csvexc_2#incoming-3486692" },
-        { council: "County Durham", method: "download", format: "PDF",
-          why: "Long PDF with one licence per block; the Metastreet portal has reCAPTCHA.",
-          steps: ["Download the PDF. If it parses 0 licences, send it to Claude or request a CSV."],
-          links: ["https://durham.gov.uk/media/47961/HMO-Public-register-of-licences/pdf/HMO-RegisterOfLicences.pdf", "https://propertylicensing.durham.gov.uk/public-register"] },
         { council: "Southampton", method: "download", format: "PDF",
           why: "Only a 'restricted copy' PDF behind bot protection; contents not yet checked.",
           steps: ["Download it in a browser and check it isn't a scanned image."],
@@ -184,30 +211,6 @@
           links: ["https://manchester.portal.uk.empro.verintcloudservices.com/site/myaccount/request/wc_licence_console_hmo", "https://manchester.portal.uk.empro.verintcloudservices.com/site/myaccount/request/wc_selective_licence_console"],
           last: WDTK + "freedom_of_information_request_h_378#incoming-3585870" },
         ...[
-          ["Birmingham", "https://birmingham.metastreet.co.uk/public-register", "hmo_register_current_licences_wi#incoming-3606804"],
-          ["Southwark", "https://southwark.metastreet.co.uk/public-register", "foi_request_full_hmo_licensing_r_9#incoming-3399734"],
-          ["Lambeth", "https://hmolicensing.lambeth.gov.uk/public-register", "hmo_licence_register_full_csvexc_7#incoming-3500822"],
-          ["Barking and Dagenham", "https://lbbd.metastreet.co.uk/public-register", "hmo_licence_register_full_csvexc_4#incoming-3516690"],
-          ["Waltham Forest", "https://propertylicensing.walthamforest.gov.uk/public-register", null],
-          ["Redbridge", "https://redbridge.metastreet.co.uk/public-register", "foi_request_register_of_licensed_4#incoming-3621157"],
-          ["Hackney", "https://propertylicensing.hackney.gov.uk/public-register", "hmo_licence_register_full_csvexc_3#incoming-3508817"],
-          ["Haringey", "https://propertylicensing.haringey.gov.uk/public-register", null],
-          ["Enfield", "https://enfield.metastreet.co.uk/public-register", null],
-          ["Lewisham", "https://lewisham.metastreet.co.uk/public-register", null],
-          ["Croydon", "https://landlordlicensing.croydon.gov.uk/public-register", null],
-          ["Ealing", "https://ealing.metastreet.co.uk/public-register", null],
-          ["Portsmouth", "https://hmolicensing.portsmouth.gov.uk/public-register", null],
-          ["Oxford", "https://oxford.metastreet.co.uk/public-register", null],
-          ["Reading", "https://hmolicensing.reading.gov.uk/public-register", null],
-        ].map(([council, url, last]) => ({
-          council, method: "request", format: "CSV",
-          why: "Metastreet register: searchable in a browser, but the form has reCAPTCHA and caps each search at 750 results.",
-          steps: ["Send the request email (to the council or Metastreet)."],
-          links: [url], last: last ? WDTK + last : null,
-        })),
-        ...[
-          ["Kensington and Chelsea", "hmo_licence_register_full_csvexc_6#incoming-3477304"],
-          ["Westminster", "hmo_licence_register_full_csvexc#incoming-3495072"],
           ["Cheltenham", "hmo_register_2026_2027#incoming-3584129"],
         ].map(([council, last]) => ({
           council, method: "request", format: "CSV",
@@ -218,12 +221,66 @@
         { council: "Leeds", method: "request", format: "CSV", why: "Open-data HMO datasets were withdrawn (404); no register linked on leeds.gov.uk.", steps: ["Send the request email."], links: [] },
         { council: "Stockport", method: "request", format: "CSV", why: "No online register.", steps: ["Send the request email or re-run FOI."], links: [], last: WDTK + "registered_hmo_9#incoming-3375184" },
         { council: "Salford", method: "request", format: "CSV", why: "Only selective licences are published (map layer); the HMO PDFs were removed.", steps: ["Request the HMO register."], links: [] },
-        { council: "Newcastle upon Tyne", method: "request", format: "CSV", why: "Its Metastreet register says it is currently unavailable.", steps: ["Send the request email."], links: [] },
         { council: "Tower Hamlets", method: "request", format: "CSV", why: "Its Metastreet register returns no results for any search.", steps: ["Send the request email."], links: [] },
         { council: "Plymouth", method: "request", format: "CSV", why: "No online register; the Idox licensing portal doesn't cover HMOs.", steps: ["Send the request email."], links: [] },
         { council: "Bradford", method: "request", format: "CSV", why: "Contact-the-council only.", steps: ["Send the request email."], links: [] },
         { council: "Kingston upon Hull, City of", method: "request", format: "Paid copy", why: "Only offered as a paid copy (£55.50).", steps: ["Decide whether to buy it."], links: [] },
       ];
+
+      // Metastreet councils, from tools/register-collector/registers.js (built by
+      // backend/scripts/build_register_collector.py). Where the copy loaded now came from:
+      const COLLECT_LAST = {
+        "Birmingham": "hmo_register_current_licences_wi#incoming-3606804",
+        "Southwark": "foi_request_full_hmo_licensing_r_9#incoming-3399734",
+        "Lambeth": "hmo_licence_register_full_csvexc_7#incoming-3500822",
+        "Barking and Dagenham": "hmo_licence_register_full_csvexc_4#incoming-3516690",
+        "Redbridge": "foi_request_register_of_licensed_4#incoming-3621157",
+        "Hackney": "hmo_licence_register_full_csvexc_3#incoming-3508817",
+        "Greenwich": "hmo_licence_register_full_csvexc_2#incoming-3486692",
+        "Kensington and Chelsea": "hmo_licence_register_full_csvexc_6#incoming-3477304",
+        "Westminster": "hmo_licence_register_full_csvexc#incoming-3495072",
+      };
+      const COLLECT_ALT = {
+        "Greenwich": "https://www.royalgreenwich.gov.uk/housing/letting-out-your-property/search-landlord-licence-public-register",
+        "County Durham": "https://durham.gov.uk/media/47961/HMO-Public-register-of-licences/pdf/HMO-RegisterOfLicences.pdf",
+      };
+      (function addCollectorCards() {
+        const R = (typeof MSC_REGISTERS !== "undefined") ? MSC_REGISTERS : {};
+        const byCouncil = {};
+        Object.values(R).forEach((r) => {
+          const c = (byCouncil[r.council] ||= { homes: new Set(), districts: r.districts, available: true, note: "" });
+          c.homes.add(r.home);
+          if (!r.available) { c.available = false; c.note = r.note; }
+        });
+        Object.entries(byCouncil).forEach(([council, c]) => {
+          const homes = [...c.homes];
+          const links = homes.map((h) => `https://${h}/public-register`);
+          if (!c.available) {
+            MANUAL.push({ council, method: "request", format: "CSV", why: `Metastreet register: ${c.note}`,
+              steps: ["Send the request email, or try the collector if the register comes back."], links,
+              last: COLLECT_LAST[council] ? WDTK + COLLECT_LAST[council] : null });
+            return;
+          }
+          const steps = [
+            `Open the register${homes.length > 1 ? "s (both sites)" : ""} with the collector installed.`,
+            `Press Enter for each district it fills in (${c.districts.length} districts), and on Next when there are more pages.`,
+            "Click Download file when it says all done, then run the import command.",
+          ];
+          if (COLLECT_ALT[council]) { steps.push("Alternative: the council's own PDF (second link)."); links.push(COLLECT_ALT[council]); }
+          MANUAL.push({ council, method: "collect", format: "Browser",
+            why: "Metastreet register: every search needs a reCAPTCHA, so it can't be scripted; the collector saves each page you search.",
+            steps, links, last: COLLECT_LAST[council] ? WDTK + COLLECT_LAST[council] : null });
+        });
+      })();
+
+      // Bookmarklet: the collector plus the council list, run on the page when clicked.
+      Promise.all(["./tools/register-collector/registers.js", "./tools/register-collector/collector.js"].map((u) => fetch(u).then((r) => r.text())))
+        .then(([regsJs, colJs]) => {
+          const a = document.getElementById("bm-link");
+          a.href = "javascript:" + encodeURIComponent("(function(){" + regsJs + "\n" + colJs + "\n})();void 0;");
+          document.getElementById("bm-note").textContent = "(the bookmarklet keeps progress in that site's storage; use the extension for very large councils)";
+        })
+        .catch(() => { document.getElementById("bm-note").textContent = "(couldn't build the bookmarklet here; use the extension)"; });
 
       const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
       const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -271,15 +328,15 @@ Kind regards,
         document.getElementById("cards").innerHTML = items.length ? items.map((m, i) => `
           <div class="card ${m.f.cls === "stale" ? "paused" : (m.f.cls === "aging" ? "due" : "")}">
             <div class="card-head"><h3>${esc(m.council)}</h3>
-              <div class="chips"><span class="chip ${m.f.cls}">${esc(m.f.label)}</span><span class="chip">${m.method === "download" ? "Download" : "Request"} · ${esc(m.format)}</span></div></div>
+              <div class="chips"><span class="chip ${m.f.cls}">${esc(m.f.label)}</span><span class="chip">${m.method === "download" ? "Download" : (m.method === "collect" ? "Collect in browser" : "Request")} · ${esc(m.format)}</span></div></div>
             <div class="why">${esc(m.why)}</div>
             <ol>${m.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
-            ${m.links.length ? `<div class="label">${m.method === "download" ? "Download from" : "Register"}</div><div class="links">${m.links.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\//, ""))} ↗</a>`).join("")}</div>` : ""}
+            ${m.links.length ? `<div class="label">${m.method === "download" ? "Download from" : (m.method === "collect" ? "Open the register" : "Register")}</div><div class="links">${m.links.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\//, ""))} ↗</a>`).join("")}</div>` : ""}
             ${m.last ? `<div class="label">Current copy came from</div><div class="links"><a href="${esc(m.last)}" target="_blank" rel="noopener">WhatDoTheyKnow reply ↗</a></div>` : ""}
             <div class="label">Save files to</div>
             <div class="cmd"><code>${esc(m.folder)}</code><button class="btn btn-sm" data-copy-text="${esc(m.folder)}">Copy</button></div>
             <div class="actions">
-              ${m.method === "request" ? `<button class="btn btn-sm" data-copy-text="${esc(emailFor(m.council))}">Copy request email</button>` : ""}
+              <button class="btn btn-sm" data-copy-text="${esc(emailFor(m.council))}">${m.method === "request" ? "Copy request email" : "Copy request email (fallback)"}</button>
             </div>
           </div>`).join("") : `<div class="empty">No councils match.</div>`;
       }

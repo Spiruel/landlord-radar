@@ -19,6 +19,14 @@ For each folder this:
 
 A folder that fails is left where it is with the reason printed, and the
 others still run. Optional `source.txt` records where the files came from.
+
+Files saved by the browser register collector (register-collector-*.json, see the
+admin page) can be left in ~/Downloads: they are moved into the right council
+folder automatically. A collector file is only loaded when it covers every postcode
+district of the council (and, for Croydon, both of its sites); otherwise the
+districts still to search are listed and nothing is loaded, because a partial
+register would make listings in the missing districts look unlicensed. Its
+snapshot date is the day the first page was saved.
 """
 
 from __future__ import annotations
@@ -29,8 +37,20 @@ import datetime as dt
 import pathlib
 import re
 import shutil
+import json
 import subprocess
 import sys
+
+import pandas as pd
+
+from landlord_radar.metastreet import (
+    CAPTURE_FORMAT,
+    capture_snapshot_date,
+    capture_to_frame,
+    coverage_gaps,
+    hosts_for_council,
+    register_for_host,
+)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
@@ -126,6 +146,75 @@ def snapshot_date_for(folder: pathlib.Path, files: list[pathlib.Path], *, intera
     return None, "no date found (add snapshot.txt with YYYY-MM-DD)"
 
 
+def collect_captures(downloads: pathlib.Path | None) -> None:
+    """Move register-collector files from Downloads (and the inbox root) into council folders."""
+    sources = [INBOX]
+    if downloads is not None and downloads.is_dir():
+        sources.append(downloads)
+    for src in sources:
+        for f in sorted(src.glob("register-collector-*.json")):
+            try:
+                cap = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                print(f"  ✗ {f.name}: not a readable collector file")
+                continue
+            reg = register_for_host(str(cap.get("host") or ""))
+            council = reg.council if reg else cap.get("council")
+            if not council:
+                print(f"  ✗ {f.name}: doesn't say which council it is from")
+                continue
+            dest_dir = INBOX / slugify(council)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest = dest_dir / f.name
+            if dest.exists():
+                dest.unlink()
+            shutil.move(str(f), dest)
+            print(f"  moved {f.name} -> data/inbox/{dest_dir.name}/")
+
+
+def prepare_captures(folder: pathlib.Path, council: str) -> tuple[dt.date | None, str | None, str | None]:
+    """Turn collector files in a folder into one register CSV.
+
+    Returns (snapshot date, source text, error). Nothing is written on error.
+    """
+    caps = []
+    for f in sorted(folder.glob("register-collector-*.json")):
+        try:
+            cap = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None, None, f"{f.name} isn't a readable collector file"
+        if cap.get("format") != CAPTURE_FORMAT:
+            return None, None, f"{f.name} isn't a register-collector file"
+        caps.append(cap)
+    if not caps:
+        return None, None, None
+    # Latest file per site wins (the collector keeps everything collected so far).
+    by_host: dict[str, dict] = {}
+    for cap in caps:
+        h = str(cap.get("host"))
+        if h not in by_host or str(cap.get("exported_at")) > str(by_host[h].get("exported_at")):
+            by_host[h] = cap
+    missing_sites = sorted(set(hosts_for_council(council)) - set(by_host))
+    if missing_sites:
+        return None, None, f"{council} also needs a collector file from {', '.join(missing_sites)}"
+    for h, cap in by_host.items():
+        gaps = coverage_gaps(cap)
+        if gaps:
+            more = f" and {len(gaps) - 8} more" if len(gaps) > 8 else ""
+            return None, None, (f"{h} isn't complete; still to search: {'; '.join(gaps[:8])}{more}. "
+                                "Open the register, finish those districts and download the file again")
+    frames = [capture_to_frame(cap) for cap in by_host.values()]
+    df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+    if df.empty:
+        return None, None, "the collector files hold no licences the parser can read; send them to Claude"
+    df.to_csv(folder / f"register-collector-{slugify(council)}.csv", index=False)
+    days = [d for d in (capture_snapshot_date(c) for c in by_host.values()) if d]
+    sites = ", ".join(f"https://{h}/public-register" for h in sorted(by_host))
+    source = f"Public register ({sites}), searched district by district in a browser with the register collector"
+    print(f"  collector: {len(df)} licences from {len(by_host)} site(s)")
+    return (min(days) if days else None), source, None
+
+
 def run(cmd: list[str]) -> tuple[int, str]:
     proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     return proc.returncode, (proc.stdout + proc.stderr).strip()
@@ -135,9 +224,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--store", type=pathlib.Path, default=DATA_DIR / "landlord_radar.duckdb")
     ap.add_argument("--no-input", action="store_true", help="Never ask for a date; skip folders without one")
+    ap.add_argument("--downloads", type=pathlib.Path, default=pathlib.Path.home() / "Downloads",
+                    help="Where to look for register-collector files (default ~/Downloads)")
     args = ap.parse_args()
 
     INBOX.mkdir(parents=True, exist_ok=True)
+    collect_captures(args.downloads)
     folders = sorted(p for p in INBOX.iterdir() if p.is_dir() and not p.name.startswith(("_", ".")))
     loose = [p for p in INBOX.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED]
     if loose:
@@ -152,27 +244,37 @@ def main() -> int:
     interactive = sys.stdin.isatty() and not args.no_input
     done, failed = [], []
     for folder in folders:
-        files = sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED)
-        other = sorted(p.name for p in folder.iterdir() if p.is_file() and p.suffix.lower() not in SUPPORTED
-                       and p.name not in ("snapshot.txt", "source.txt") and not p.name.startswith("."))
         print(f"\n== {folder.name}")
         council = council_for_folder(folder.name, councils)
         if council is None:
             failed.append((folder.name, "folder name doesn't match a council; use the folder name shown on the admin page"))
             print(f"  ✗ {failed[-1][1]}")
             continue
+        cap_snap, cap_source, cap_error = prepare_captures(folder, council)
+        if cap_error:
+            failed.append((folder.name, cap_error))
+            print(f"  ✗ {cap_error}")
+            continue
+        files = sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED)
+        other = sorted(p.name for p in folder.iterdir() if p.is_file() and p.suffix.lower() not in SUPPORTED
+                       and p.name not in ("snapshot.txt", "source.txt") and not p.name.startswith(".")
+                       and not p.name.startswith("register-collector-"))
         if not files:
             why = "no CSV, Excel or PDF files" + (f" (found {', '.join(other)}; send those to Claude)" if other else "")
             failed.append((folder.name, why))
             print(f"  ✗ {why}")
             continue
-        snap, how = snapshot_date_for(folder, files, interactive=interactive)
+        if cap_snap is not None and not (folder / "snapshot.txt").exists():
+            snap, how = cap_snap, "the day the collector saved the first page"
+        else:
+            snap, how = snapshot_date_for(folder, files, interactive=interactive)
         if snap is None:
             failed.append((folder.name, how))
             print(f"  ✗ {how}")
             continue
         print(f"  council: {council} | snapshot date: {snap.isoformat()} (from {how}) | files: {', '.join(f.name for f in files)}")
-        source = (folder / "source.txt").read_text().strip() if (folder / "source.txt").exists() else "Manual download via data/inbox"
+        source = ((folder / "source.txt").read_text().strip() if (folder / "source.txt").exists()
+                  else cap_source or "Manual download via data/inbox")
 
         code, out = run([sys.executable, "scripts/add_manual_register.py", "--council", council,
                          "--snapshot-date", snap.isoformat(), "--source", source, "--store", str(args.store),
