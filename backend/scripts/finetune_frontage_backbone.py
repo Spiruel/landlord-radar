@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-"""Fine-tune DINOv2-small's last blocks to pick the true house out of its neighbours.
+"""Fine-tune DINOv2's last blocks to pick the true house out of its neighbours.
 
-    uv run python scripts/finetune_frontage_backbone.py --blocks 2 --epochs 6
+    uv run python scripts/finetune_frontage_backbone.py --cv                 # 5-fold, held-out scores saved
+    uv run python scripts/finetune_frontage_backbone.py --fit-all            # train on every trial, save weights
+    uv run python scripts/finetune_frontage_backbone.py --cv --backbone facebook/dinov2-base --blocks 2
 
-Same task and trials as train_frontage_matcher.py, but the backbone's last `--blocks`
-transformer blocks are trained too. Trials are split 80/20 by house (one street per
-trial); the held-out fifth is scored against the current matcher. Writes
-data/vision_model/finetune_report.json and, with --save, the weights.
+Same task and trials as train_frontage_matcher.py (one street per trial; the target
+plus its same-side neighbours), but the backbone's last `--blocks` transformer blocks
+are trained too, with a softmax loss over each trial's candidates and augmented
+queries standing in for advert photos.
+
+--cv writes data/vision_model/cv_<tag>.json: the pooled report and every trial's
+held-out scores, which scripts/calibrate_frontage_model.py turns into decision
+thresholds. --fit-all writes the trained weights to models/frontage_matcher.pt
+(or --out). `--max-trials` fixes the dataset to the first N trials in the file so
+results are reproducible while more trials are being generated.
 """
 
 from __future__ import annotations
@@ -15,43 +23,14 @@ import argparse
 import json
 import random
 import time
+from pathlib import Path
 
-import numpy as np
 import torch
 import torch.nn.functional as F
 from PIL import Image
 
 import train_frontage_matcher as T
-
-
-class Net(torch.nn.Module):
-    def __init__(self, blocks: int) -> None:
-        super().__init__()
-        from transformers import AutoModel
-
-        self.bb = AutoModel.from_pretrained("facebook/dinov2-small")
-        for p in self.bb.parameters():
-            p.requires_grad = False
-        for blk in self.bb.encoder.layer[-blocks:] if blocks else []:
-            for p in blk.parameters():
-                p.requires_grad = True
-        for p in self.bb.layernorm.parameters():
-            p.requires_grad = blocks > 0
-        self.proj = torch.nn.Linear(768, 256, bias=False)
-        self.log_scale = torch.nn.Parameter(torch.tensor(np.log(10.0), dtype=torch.float32))
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        tok = self.bb(pixel_values=x).last_hidden_state
-        return F.normalize(self.proj(torch.cat([tok[:, 0], tok[:, 1:].mean(1)], -1)), dim=-1)
-
-
-MEAN = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
-STD = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
-
-
-def tensor(img: Image.Image) -> torch.Tensor:
-    x = torch.from_numpy(np.asarray(img.convert("RGB").resize((T.W, T.H), Image.BILINEAR), dtype=np.float32) / 255.0)
-    return (x.permute(2, 0, 1) - MEAN) / STD
+from landlord_radar.frontage_model import DEFAULT_WEIGHTS, build_net, preprocess, save_trained
 
 
 def trial_images(t: dict) -> tuple[Image.Image, list[Image.Image]]:
@@ -60,77 +39,13 @@ def trial_images(t: dict) -> tuple[Image.Image, list[Image.Image]]:
     return q, c
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--blocks", type=int, default=2)
-    ap.add_argument("--epochs", type=int, default=6)
-    ap.add_argument("--lr", type=float, default=2e-5)
-    ap.add_argument("--save", action="store_true")
-    ap.add_argument("--cv", action="store_true", help="5-fold cross-validation instead of one 80/20 split")
-    args = ap.parse_args()
-    dev = T.device()
-    trials = T.load_trials()
-    rng = random.Random(7)
-    order = list(range(len(trials)))
-    rng.shuffle(order)
-    n_test = len(order) // 5
-    test, train = [trials[i] for i in order[:n_test]], [trials[i] for i in order[n_test:]]
-    print(f"train {len(train)}  test {len(test)}", flush=True)
-    imgs = {t["uprn"]: trial_images(t) for t in trials}
-
-    if args.cv:
-        folds = [order[k::5] for k in range(5)]
-        pooled, pooled_old = [], []
-        for k, f in enumerate(folds):
-            fs = set(f)
-            te = [trials[i] for i in f]
-            tr = [trials[i] for i in order if i not in fs]
-            sc = fit_and_score(args, tr, te, imgs, dev, rng, verbose=False)
-            pooled += sc
-            pooled_old += [(t["_old_pos"], t["_old_negs"], t["_gaps"]) for t in te if t["_old_negs"] is not None]
-            print(f"fold {k + 1}/5", flush=True)
-        report = {"current_matcher": {"window_3_houses": T.evaluate(pooled_old, window=T.WINDOW_GAP),
-                                      "all_neighbours": T.evaluate(pooled_old, window=None)},
-                  "finetuned_cv": {"window_3_houses": T.evaluate(pooled, window=T.WINDOW_GAP),
-                                   "all_neighbours": T.evaluate(pooled, window=None)},
-                  "blocks": args.blocks, "epochs": args.epochs, "n_trials": len(trials)}
-        print(json.dumps(report, indent=1))
-        T.OUT.mkdir(parents=True, exist_ok=True)
-        (T.OUT / f"finetune_cv_b{args.blocks}_e{args.epochs}.json").write_text(json.dumps(report, indent=2))
-        return 0
-    fit_and_score(args, train, test, imgs, dev, rng, verbose=True)
-    return 0
-
-
-def fit_and_score(args, train, test, imgs, dev, rng, *, verbose: bool):
-    """Train a fresh network on `train`; return held-out (target, neighbours, gaps) scores for `test`."""
-    net = Net(args.blocks).to(dev)
-    head_params = list(net.proj.parameters()) + [net.log_scale]
-    bb_params = [p for p in net.bb.parameters() if p.requires_grad]
-    opt = torch.optim.AdamW([{"params": head_params, "lr": 1e-3}, {"params": bb_params, "lr": args.lr}],
-                            weight_decay=1e-4)
-
-    def scores(t: dict) -> list[float]:
-        q, c = imgs[t["uprn"]]
-        with torch.no_grad():
-            e = net(torch.stack([tensor(q)] + [tensor(x) for x in c]).to(dev))
-        return (e[1:] @ e[0]).tolist()
-
-    def held_scores() -> list:
-        net.eval()
-        sc = []
-        for t in test:
-            s = scores(t)
-            sc.append((s[0], s[1:], t["_gaps"]))
-        net.train()
-        return sc
-
-    def held_out() -> dict:
-        sc = held_scores()
-        return {"window_3_houses": T.evaluate(sc, window=T.WINDOW_GAP), "all_neighbours": T.evaluate(sc, window=None)}
-
-    if verbose:
-        print("epoch 0", json.dumps(held_out()), flush=True)
+def fit(args, train: list[dict], imgs, dev, rng: random.Random, *, seed: int):
+    torch.manual_seed(seed)
+    net = build_net(args.backbone, args.blocks).to(dev)
+    head = list(net.proj.parameters()) + [net.log_scale]
+    bb = [p for p in net.bb.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW([{"params": head, "lr": 1e-3}, {"params": bb, "lr": args.lr}], weight_decay=1e-4)
+    train = list(train)
     t0 = time.time()
     for ep in range(1, args.epochs + 1):
         rng.shuffle(train)
@@ -140,18 +55,76 @@ def fit_and_score(args, train, test, imgs, dev, rng, *, verbose: bool):
             loss = torch.tensor(0.0, device=dev)
             for t in batch:
                 q, c = imgs[t["uprn"]]
-                x = torch.stack([tensor(T.augment(q, rng))] + [tensor(im) for im in c]).to(dev)
+                x = torch.stack([preprocess(T.augment(q, rng))] + [preprocess(im) for im in c]).to(dev)
                 e = net(x)
                 logits = net.log_scale.exp() * (e[1:] @ e[0])
                 loss = loss + F.cross_entropy(logits.unsqueeze(0), torch.zeros(1, dtype=torch.long, device=dev))
             opt.zero_grad()
             (loss / len(batch)).backward()
             opt.step()
-        if verbose:
-            print(f"epoch {ep} ({time.time() - t0:.0f}s)", json.dumps(held_out()), flush=True)
-    if args.save:
-        torch.save(net.state_dict(), T.OUT / f"finetuned_b{args.blocks}.pt")
-    return held_scores()
+        print(f"    epoch {ep} ({time.time() - t0:.0f}s)", flush=True)
+    return net.eval()
+
+
+def score(net, test: list[dict], imgs, dev) -> list[dict]:
+    out = []
+    with torch.no_grad():
+        for t in test:
+            q, c = imgs[t["uprn"]]
+            e = net(torch.stack([preprocess(q)] + [preprocess(im) for im in c]).to(dev))
+            s = (e[1:] @ e[0]).float().cpu().tolist()
+            out.append({"uprn": t["uprn"], "target": s[0], "negs": s[1:], "gaps": t["_gaps"],
+                        "old_target": t["_old_pos"], "old_negs": t["_old_negs"]})
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--backbone", default="facebook/dinov2-small")
+    ap.add_argument("--blocks", type=int, default=4)
+    ap.add_argument("--epochs", type=int, default=4)
+    ap.add_argument("--lr", type=float, default=2e-5)
+    ap.add_argument("--max-trials", type=int, default=0)
+    ap.add_argument("--cv", action="store_true")
+    ap.add_argument("--fit-all", action="store_true")
+    ap.add_argument("--out", type=Path, default=DEFAULT_WEIGHTS)
+    args = ap.parse_args()
+    dev = T.device()
+    trials = T.load_trials()
+    if args.max_trials:
+        trials = trials[:args.max_trials]
+    tag = f"{args.backbone.split('/')[-1]}_b{args.blocks}_e{args.epochs}_n{len(trials)}"
+    print(f"{len(trials)} trials, {tag}", flush=True)
+    imgs = {t["uprn"]: trial_images(t) for t in trials}
+    rng = random.Random(7)
+
+    if args.cv:
+        order = list(range(len(trials)))
+        rng.shuffle(order)
+        rows: list[dict] = []
+        for k in range(5):
+            test_idx = set(order[k::5])
+            net = fit(args, [trials[i] for i in order if i not in test_idx], imgs, dev, rng, seed=k)
+            rows += score(net, [trials[i] for i in order[k::5]], imgs, dev)
+            print(f"  fold {k + 1}/5", flush=True)
+            del net
+        new = [(r["target"], r["negs"], r["gaps"]) for r in rows]
+        old = [(r["old_target"], r["old_negs"], r["gaps"]) for r in rows if r["old_negs"] is not None]
+        report = {"tag": tag, "n_trials": len(trials),
+                  "current_matcher": {"window_3_houses": T.evaluate(old, window=T.WINDOW_GAP),
+                                      "all_neighbours": T.evaluate(old, window=None)},
+                  "finetuned_cv": {"window_3_houses": T.evaluate(new, window=T.WINDOW_GAP),
+                                   "all_neighbours": T.evaluate(new, window=None)}}
+        print(json.dumps({k: v for k, v in report.items()}, indent=1), flush=True)
+        T.OUT.mkdir(parents=True, exist_ok=True)
+        (T.OUT / f"cv_{tag}.json").write_text(json.dumps({**report, "rows": rows}))
+
+    if args.fit_all:
+        net = fit(args, trials, imgs, dev, rng, seed=0)
+        save_trained(net, args.out, meta={"tag": tag, "n_trials": len(trials), "epochs": args.epochs,
+                                          "lr": args.lr, "trained_on": "data/vision_calibration/trials.jsonl"})
+        print(f"Saved {args.out} ({args.out.stat().st_size / 1e6:.1f} MB)")
+    return 0
 
 
 if __name__ == "__main__":

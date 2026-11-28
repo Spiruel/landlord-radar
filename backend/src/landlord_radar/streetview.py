@@ -1500,6 +1500,9 @@ class SweepFrontage:
     postcode_outward: str | None = None
     step: int = 2  # door numbers between neighbours: 2 on odd/even streets, 1 on consecutive ones
     epc_band: str | None = None
+    # Weighted sum of `similarity` and the trained matcher's score (see apply_trained_scores);
+    # probabilities over candidates use it, at temperature 1, when every candidate has one.
+    combined: float | None = None
 
 
 def street_houses_near(
@@ -1576,11 +1579,18 @@ def _street_houses(conn: duckdb.DuckDBPyConnection, street_key: str, outward: st
         [street_key, outward],
     ).fetchdf()
     houses: dict[tuple[int, str], dict[str, Any]] = {}
-    for r in df.to_dict("records"):
-        key = (int(r["door"]), str(r["suffix"]))
-        # Flats in one building share a door; keep one point per door.
+    # Plain doors first, so "12a" folds into "12" when they are one building.
+    for r in sorted(df.to_dict("records"), key=lambda r: (int(r["door"]), str(r["suffix"]))):
+        door = int(r["door"])
+        plain = houses.get((door, ""))
+        # 487 and 487a within a few metres are flats in one building, seen in one view:
+        # as two candidates they would tie with each other and split the probability.
+        if plain is not None and _haversine_m(float(plain["lat"]), float(plain["lng"]),
+                                              float(r["lat"]), float(r["lng"])) <= 8.0:
+            continue
+        key = (door, str(r["suffix"]))
         if key not in houses:
-            houses[key] = {**r, "door": int(r["door"]), "street_key": street_key, "postcode_outward": outward,
+            houses[key] = {**r, "door": door, "street_key": street_key, "postcode_outward": outward,
                            "band": (str(r["band"]).upper() if pd.notna(r["band"]) else None)}
     return list(houses.values())
 
@@ -1759,6 +1769,8 @@ def sweep_street_houses(
         if dist > max_pano_dist_m:
             continue
         heading = _compass_bearing_deg(plat, plng, hlat, hlng)
+        if any(o.panoid == pid and _angular_diff_deg(o.heading_deg, heading) < 3.0 for o in out):
+            continue  # the same view as a house already compared: one building, not a rival
         save_path = cache_dir / f"sweep_house_{h['uprn']}.jpg"
         img = fetch_streetview_perspective(pid, heading_deg=heading, pitch_deg=pitch_deg, save_path=save_path, client=client)
         if img is None:
@@ -1787,11 +1799,18 @@ CLUSTER_MAX_HOUSES = 3
 
 
 def candidate_posterior(views: list[SweepFrontage], *, temperature: float = VISION_TEMPERATURE) -> list[float]:
-    """Probability that each viewed house is the advertised one, given the advert photo."""
+    """Probability that each viewed house is the advertised one, given the advert photo.
+
+    Uses the combined score (temperature 1, fitted with it) when every view has one,
+    otherwise the hand-weighted similarity at `temperature`."""
     if not views:
         return []
-    top = max(v.similarity for v in views)
-    w = [math.exp((v.similarity - top) / temperature) for v in views]
+    if all(v.combined is not None for v in views):
+        xs, temperature = [float(v.combined) for v in views], 1.0
+    else:
+        xs = [v.similarity for v in views]
+    top = max(xs)
+    w = [math.exp((x - top) / temperature) for x in xs]
     z = sum(w)
     return [x / z for x in w]
 
@@ -1828,6 +1847,53 @@ def best_door_cluster(
                     if mass > best_mass + 1e-12 or (abs(mass - best_mass) <= 1e-12 and b - a < len(best)):
                         best, best_mass = run[a:b], mass
     return best
+
+
+def apply_trained_scores(
+    views: list[SweepFrontage], advert: Image.Image,
+) -> tuple[list[SweepFrontage], dict[str, Any] | None]:
+    """Add the trained matcher's combined score to each view, if the model is installed.
+
+    Returns the views and the model's calibration (None, and the views unchanged, when
+    models/frontage_matcher.pt or its calibration is missing or a view can't be read).
+    """
+    from dataclasses import replace
+
+    from landlord_radar.frontage_model import load_frontage_scorer
+
+    scorer = load_frontage_scorer()
+    if scorer is None or not views:
+        return views, None
+    try:
+        imgs = [Image.open(v.image_path).convert("RGB") for v in views]
+    except Exception:
+        return views, None
+    cal = scorer.calibration
+    wo, wn = float(cal["combine_old_weight"]), float(cal["combine_new_weight"])
+    new = scorer.similarities(advert, imgs)
+    return [replace(v, combined=wo * v.similarity + wn * n) for v, n in zip(views, new)], cal
+
+
+def trained_decision(
+    views: list[SweepFrontage], *, target_uprn: str | None, target_door: int | None, cal: dict[str, Any],
+) -> dict[str, Any]:
+    """The trained matcher's verdicts over the houses viewed (calibrate_frontage_model.py).
+
+    A house is confirmed when it is the most probable and its probability is at least
+    `combined_p_confirm`; the suggested house is ruled out when its probability times the
+    number of houses is at most `combined_refute_ratio` (1.0 being an even share).
+    """
+    post = candidate_posterior(views)
+    n = len(post)
+    target = next((i for i, v in enumerate(views) if target_uprn and v.uprn == target_uprn), None)
+    if target is None and target_door is not None:
+        target = next((i for i, v in enumerate(views) if v.door == target_door), None)
+    top = max(range(n), key=lambda i: post[i]) if n else None
+    p_conf = cal.get("combined_p_confirm")
+    confirmed = top if (top is not None and n >= 2 and p_conf is not None and post[top] >= float(p_conf)) else None
+    ruled_out = target is not None and n >= 2 and post[target] * n <= float(cal.get("combined_refute_ratio") or 0.0)
+    return {"posterior": post, "target": target, "top": top, "confirmed": confirmed, "target_ruled_out": ruled_out,
+            "p_confirm": p_conf}
 
 
 def candidate_cluster_summary(conn: duckdb.DuckDBPyConnection, views: list[SweepFrontage]) -> dict[str, Any] | None:
@@ -2173,6 +2239,7 @@ def verify_listing_via_streetview(
         is_confirmed_frontage = False
         house_views: list[SweepFrontage] = []
         seeds: list[CandidateSeed] = []
+        trained: dict[str, Any] | None = None
         target_sim_breakdown: FrontageSimilarityBreakdown | None = None
         if has_exterior and best_ext_img is not None and target_sv_img is not None:
             target_sim_breakdown = model.compare_frontages(best_ext_img, target_sv_img)
@@ -2200,6 +2267,10 @@ def verify_listing_via_streetview(
                 pano_graph, houses, openrent_exterior_image=best_ext_img, pitch_deg=pitch,
                 vision_model=model, cache_dir=listing_cache, client=http,
             )
+            house_views, trained_cal = apply_trained_scores(house_views, best_ext_img)
+            if trained_cal is not None:
+                trained = trained_decision(house_views, target_uprn=target_uprn, target_door=target_door,
+                                           cal=trained_cal)
             other_views = [
                 v for v in house_views
                 if not ((target_uprn and v.uprn == target_uprn) or (target_door is not None and v.door == target_door))
@@ -2232,7 +2303,10 @@ def verify_listing_via_streetview(
                 contrast_sim = hardest.similarity
                 contrast_margin = round(target_sim - contrast_sim, 4)
 
-            is_confirmed_frontage = is_confirmed_frontage_match(target_sim, contrast_margin)
+            if trained is not None and trained["target"] is not None:
+                is_confirmed_frontage = trained["confirmed"] == trained["target"]
+            else:
+                is_confirmed_frontage = is_confirmed_frontage_match(target_sim, contrast_margin)
 
         cluster_info = candidate_cluster_summary(conn, house_views) if house_views else None
 
@@ -2242,8 +2316,14 @@ def verify_listing_via_streetview(
         sweep_winner: SweepFrontage | None = None
         if street_sweep and has_exterior and best_ext_img is not None and not is_confirmed_frontage:
             sweep = house_views
-            winner, runner_up = pick_sweep_match(sweep, other_similarities=[])
-            ranked = sorted(sweep, key=lambda x: -x.similarity)
+            if trained is not None:
+                order = sorted(range(len(sweep)), key=lambda i: -trained["posterior"][i])
+                ranked = [sweep[i] for i in order]
+                winner = sweep[trained["confirmed"]] if trained["confirmed"] is not None else None
+                runner_up = ranked[1].similarity if len(ranked) > 1 else None
+            else:
+                winner, runner_up = pick_sweep_match(sweep, other_similarities=[])
+                ranked = sorted(sweep, key=lambda x: -x.similarity)
             seed_desc = ", ".join(
                 f"{src} {', '.join(str(x.door) for x in seeds if x.source == src)}"
                 for src in dict.fromkeys(x.source for x in seeds)
@@ -2436,6 +2516,17 @@ def verify_listing_via_streetview(
             contrast_margin=contrast_margin,
             is_confirmed_frontage=is_confirmed_frontage,
         )
+        if trained is not None and trained["target"] is not None and not is_confirmed_frontage and has_exterior:
+            is_frontage_mismatch = bool(trained["target_ruled_out"])
+            is_partial_terrace_match = not is_frontage_mismatch
+        if trained is not None and house_views:
+            post = trained["posterior"]
+            top_v = house_views[trained["top"]]
+            ev_parts.append(
+                f"TRAINED MATCHER: most likely {top_v.address or top_v.door} (p={post[trained['top']]:.2f} over "
+                f"{len(post)} houses; a single house is confirmed at p>={trained['p_confirm']})"
+                + (f"; suggested house p={post[trained['target']]:.2f}" if trained["target"] is not None else "")
+            )
 
         if is_confirmed_frontage:
             status = "confirmed_match"
