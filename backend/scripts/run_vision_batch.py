@@ -1,30 +1,32 @@
 #!/usr/bin/env python3
 """Run LocalFrontageVisionModel (CLIP + DINOv2 + OpenCV ORB/RANSAC) + Google Street View
-verification across ALL high-priority & likely-illegal alerts in `docs/data.json` with live ETA.
+verification across ALL high-priority & likely-illegal alerts with live ETA.
+
+Targets are chosen from the payload as built from the store, each verdict is written to
+the store as it lands, and the run ends by re-exporting the site from the store
+(webapp.publish_site_from_store, the same path as scripts/rebuild_site.py), so the
+public data never depends on an earlier docs/data.json.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
-import json
 from pathlib import Path
-import shutil
 import sys
 import time
 from typing import Any
-import urllib.parse
 
 import pandas as pd
 import requests
 
-from landlord_radar.calibration import needs_streetview_check, recalibrate_payload, sanitise_public_payload
-from landlord_radar.sv_assets import copy_published_assets, publish_evidence_assets
+from landlord_radar.calibration import needs_streetview_check, recalibrate_payload
 from landlord_radar.store import connect, upsert_streetview_verifications
 from landlord_radar.streetview import (
     LocalFrontageVisionModel,
     verify_listing_via_streetview,
 )
+from landlord_radar.webapp import build_site_payload, publish_site_from_store
 
 
 def _fmt_secs(secs: float) -> str:
@@ -61,38 +63,15 @@ def _ensure_listing_in_db(conn: Any, prop: dict[str, Any]) -> None:
     )
 
 
-def _copy_asset(src: Path, *dst_dirs: Path, filename: str) -> str | None:
-    if not src.exists() or src.stat().st_size < 256:
-        return None
-    for d in dst_dirs:
-        d.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, d / filename)
-    return f"sv_assets/{src.parent.name}/{filename}"
-
-
-def _build_streetview_url(lat: float | None, lng: float | None, heading: float | None, pitch: float | None) -> str | None:
-    if lat is None or lng is None:
-        return None
-    params = {
-        "api": "1",
-        "map_action": "pano",
-        "viewpoint": f"{lat},{lng}",
-    }
-    if heading is not None:
-        params["heading"] = f"{heading:.2f}"
-    if pitch is not None:
-        params["pitch"] = f"{pitch:.2f}"
-    return f"https://www.google.com/maps/@?{urllib.parse.urlencode(params)}"
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, default=Path("docs/data.json"))
+    parser.add_argument("--docs-dir", type=Path, default=Path("docs"),
+                        help="Where the re-export writes the raw payload (data.json) and its photos")
     parser.add_argument("--output-public", type=Path, default=Path("../frontend/data.json"))
     parser.add_argument("--db", type=Path, default=Path("data/landlord_radar.duckdb"))
+    parser.add_argument("--scraper-db", type=Path, default=Path("openrent_hmo_scraper/hmo_properties.db"),
+                        help="OpenRent scraper DB for the Shadow HMO model scores (skipped if missing)")
     parser.add_argument("--cache-dir", type=Path, default=Path("data/streetview_cache"))
-    parser.add_argument("--backend-assets", type=Path, default=Path("docs/sv_assets"))
-    parser.add_argument("--frontend-assets", type=Path, default=Path("../frontend/sv_assets"))
     parser.add_argument("--delay", type=float, default=0.35)
     parser.add_argument("--limit", type=int, default=0, help="0 = process all high-priority & likely-illegal")
     parser.add_argument("--refresh-all", action="store_true", help="Re-run even if already verified with assets")
@@ -120,8 +99,15 @@ def main() -> int:
     if args.ids:
         args.refresh_all = True
 
-    raw_data = json.loads(args.input.read_text(encoding="utf-8"))
+    scraper_db = args.scraper_db if args.scraper_db.exists() else None
+    raw_data = build_site_payload(args.db, scraper_db=scraper_db)
     calibrated = recalibrate_payload(raw_data)
+
+    def publish() -> dict[str, Any]:
+        return publish_site_from_store(
+            args.db, args.docs_dir, args.output_public,
+            streetview_cache_dir=args.cache_dir, scraper_db=scraper_db,
+        )
 
     raw_by_id = {str(p["listing_id"]): p for p in raw_data.get("properties") or []}
     targets: list[dict[str, Any]] = []
@@ -155,8 +141,8 @@ def main() -> int:
             continue
         lid = str(p["listing_id"])
         sv = p.get("sv_verification") or {}
-        has_img_on_disk = (args.frontend_assets / lid / "target_sv.jpg").exists()
-        # Re-verify if unverified OR if target image missing on disk for non-missing-coverage items
+        has_img_on_disk = (args.cache_dir / lid / "target_sv.jpg").exists()
+        # Re-verify if unverified OR if target image missing from the cache for non-missing-coverage items
         needs_run = (not sv or not sv.get("status")) if args.only_unverified else (
             args.refresh_all
             or not sv
@@ -165,23 +151,6 @@ def main() -> int:
         )
         if needs_run:
             targets.append(p)
-        else:
-            # Ensure existing cached assets are copied to both backend and frontend if present in cache
-            cache_sub = args.cache_dir / lid
-            if cache_sub.exists():
-                b_dir = args.backend_assets / lid
-                f_dir = args.frontend_assets / lid
-                raw_p = raw_by_id.get(lid)
-                if raw_p and raw_p.get("sv_verification"):
-                    for key, fname in (
-                        ("openrent_img_rel", "openrent_exterior.jpg"),
-                        ("sv_target_img_rel", "target_sv.jpg"),
-                        ("sv_contrast_img_rel", "contrast_sv.jpg"),
-                    ):
-                        rel = _copy_asset(cache_sub / fname, b_dir, f_dir, filename=fname)
-                        if rel:
-                            raw_p["sv_verification"][key] = rel
-                    publish_evidence_assets(raw_p["sv_verification"], lid, args.cache_dir, args.backend_assets)
 
     # Highest-confidence alerts first, so --limit N means "the top N".
     targets.sort(key=lambda p: -(p.get("p_calibrated") or 0.0))
@@ -191,10 +160,7 @@ def main() -> int:
     n_total = len(targets)
     if n_total == 0:
         print("All high-priority and likely-illegal properties already have Street View verifications.")
-        cal_final = recalibrate_payload(raw_data)
-        pub_final = sanitise_public_payload(cal_final)
-        args.output_public.write_text(json.dumps(pub_final, separators=(",", ":"), allow_nan=False), encoding="utf-8")
-        copy_published_assets(pub_final, args.backend_assets.parent, args.frontend_assets.parent)
+        publish()
         return 0
 
     est_per_item = 5.5
@@ -238,29 +204,9 @@ def main() -> int:
                     max_gallery_photos=args.max_gallery_photos,
                     street_sweep=args.street_sweep,
                 )
+                # The store is the record: the closing re-export publishes this verdict,
+                # its photos (from the cache) and its Street View link.
                 upsert_streetview_verifications(conn, [res.to_store_row()])
-
-                cache_sub = args.cache_dir / lid
-                b_dir = args.backend_assets / lid
-                f_dir = args.frontend_assets / lid
-                openrent_rel = _copy_asset(cache_sub / "openrent_exterior.jpg", b_dir, f_dir, filename="openrent_exterior.jpg")
-                target_rel = _copy_asset(cache_sub / "target_sv.jpg", b_dir, f_dir, filename="target_sv.jpg")
-                contrast_rel = _copy_asset(cache_sub / "contrast_sv.jpg", b_dir, f_dir, filename="contrast_sv.jpg")
-
-                sv_dict = res.to_store_row()
-                sv_dict["verified_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
-                sv_dict["sv_lat"] = res.openrent_sv_lat
-                sv_dict["sv_lng"] = res.openrent_sv_lng
-                sv_dict["sv_heading"] = res.openrent_sv_heading
-                sv_dict["openrent_img_rel"] = openrent_rel
-                sv_dict["sv_target_img_rel"] = target_rel
-                sv_dict["sv_contrast_img_rel"] = contrast_rel
-                publish_evidence_assets(sv_dict, lid, args.cache_dir, args.backend_assets)
-
-                raw_p["sv_verification"] = sv_dict
-                sv_url = _build_streetview_url(res.openrent_sv_lat, res.openrent_sv_lng, res.openrent_sv_heading, res.openrent_sv_pitch)
-                if sv_url:
-                    raw_p["streetview_url"] = sv_url
 
                 st = res.status
                 status_counts[st] = status_counts.get(st, 0) + 1
@@ -282,26 +228,18 @@ def main() -> int:
                 flush=True,
             )
 
-            if idx % 10 == 0:
-                args.input.write_text(json.dumps(raw_data, separators=(",", ":")), encoding="utf-8")
-
             if args.delay > 0 and idx < n_total:
                 time.sleep(args.delay)
     finally:
         session.close()
         conn.close()
 
-    args.input.write_text(json.dumps(raw_data, separators=(",", ":")), encoding="utf-8")
-    corpus_counts = None
-    cal_final = recalibrate_payload(raw_data, corpus_counts_by_agent=corpus_counts)
-    pub_final = sanitise_public_payload(cal_final)
-    args.output_public.write_text(json.dumps(pub_final, separators=(",", ":"), allow_nan=False), encoding="utf-8")
-    copy_published_assets(pub_final, args.backend_assets.parent, args.frontend_assets.parent)
+    pub_final = publish()
 
     total_elapsed = time.perf_counter() - t_start
     print(f"\nCompleted {len(durations)} listing(s) in {_fmt_secs(total_elapsed)} (avg {total_elapsed / max(1, len(durations)):.2f}s/item).")
     print("Status breakdown:", status_counts)
-    print(f"Updated backend -> {args.input} and public -> {args.output_public} ({len(pub_final['properties'])} public alerts)")
+    print(f"Re-exported from {args.db} -> {args.docs_dir} and public -> {args.output_public} ({len(pub_final['properties'])} public alerts)")
     return 0
 
 

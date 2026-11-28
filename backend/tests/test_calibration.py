@@ -7,6 +7,8 @@ import math
 import re
 from pathlib import Path
 
+import pytest
+
 from landlord_radar.calibration import (
     FRESHNESS_LAMBDA_PER_DAY,
     TOTAL_EW_HOUSING_AUTHORITIES,
@@ -165,6 +167,8 @@ def test_recalibrate_real_docs_snapshot_invariants():
     if not raw_path.exists():
         return
     raw = json.loads(raw_path.read_text(encoding="utf-8"))
+    if any("calibrated_flags" in p for p in raw.get("properties") or []):
+        pytest.skip("docs/data.json predates the raw export; rebuild it with scripts/rebuild_site.py")
     out = recalibrate_payload(raw)
     assert out["stats"]["flagged_properties"] == len(out["properties"])
     assert sum(out["stats"]["tier_counts"].values()) == len(out["properties"])

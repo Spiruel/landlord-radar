@@ -12,12 +12,9 @@ Publishing (commit and push) is a separate step.
 from __future__ import annotations
 
 import collections
-import json
 import pathlib
 
-from landlord_radar.calibration import recalibrate_payload, sanitise_public_payload
-from landlord_radar.sv_assets import copy_published_assets
-from landlord_radar.webapp import export_static_site
+from landlord_radar.webapp import publish_site_from_store
 
 BACKEND = pathlib.Path(__file__).resolve().parent.parent
 FRONTEND = BACKEND.parent / "frontend"
@@ -25,20 +22,14 @@ FRONTEND = BACKEND.parent / "frontend"
 
 def main() -> int:
     scraper_db = BACKEND / "openrent_hmo_scraper" / "hmo_properties.db"
-    export_static_site(
-        str(BACKEND / "data" / "landlord_radar.duckdb"), str(BACKEND / "docs"),
-        streetview_cache_dir=str(BACKEND / "data" / "streetview_cache"),
-        scraper_db=str(scraper_db) if scraper_db.exists() else None,
+    pub = publish_site_from_store(
+        BACKEND / "data" / "landlord_radar.duckdb", BACKEND / "docs", FRONTEND / "data.json",
+        streetview_cache_dir=BACKEND / "data" / "streetview_cache",
+        scraper_db=scraper_db if scraper_db.exists() else None,
     )
-    raw = json.loads((BACKEND / "docs" / "data.json").read_text(encoding="utf-8"))
-    pub = sanitise_public_payload(recalibrate_payload(raw))
-
-    copied = copy_published_assets(pub, BACKEND / "docs", FRONTEND)
-    (FRONTEND / "data.json").write_text(json.dumps(pub, separators=(",", ":"), allow_nan=False), encoding="utf-8")
 
     props = pub["properties"]
     print(f"public alerts: {len(props)} {dict(collections.Counter(p.get('verdict_tier') for p in props))}")
-    print(f"Street View images copied: {copied}")
     regs = sorted(pub.get("registers") or [], key=lambda r: str(r.get("snapshot_date")))
     print("registers:", ", ".join(f"{r.get('council')} {r.get('snapshot_date')}" for r in regs))
     return 0

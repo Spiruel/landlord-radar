@@ -1398,7 +1398,7 @@ def review_queue(
         f"""
         WITH covering AS (
             SELECT postcode_outward,
-                   string_agg(DISTINCT council, ', ') AS council,
+                   string_agg(DISTINCT council, ', ' ORDER BY council) AS council,
                    min(snapshot_date) AS register_snapshot_date
             FROM licences
             WHERE postcode_outward IS NOT NULL
@@ -1939,6 +1939,20 @@ def property_rollup(
         if group_by_agent
         else "max_p_joint DESC, n_distinct_flag_kinds DESC"
     )
+    # Every representative column comes from the same flag: the strongest; on a tie, one
+    # on an advert that has had a Street View check (so its verdict stays attached), then
+    # on the most recently seen advert, then the latest recorded. A total order, so the
+    # result never depends on DuckDB's scan order.
+    top_key = "f.p_joint, sv.listing_id IS NOT NULL, lp.last_seen, f.id"
+    top = f"({top_key})"
+    council = "COALESCE(pa.council, pa_ow.council, c.council)"
+    reason = (
+        "f.kind || CASE WHEN f.stale_ground_truth THEN ' [provisional]'"
+        " WHEN f.geo_matched AND f.street_level_aggregate THEN ' [geo-street]'"
+        " WHEN f.geo_matched THEN ' [geo]'"
+        " WHEN f.street_level_aggregate THEN ' [street-level]' ELSE '' END"
+        " || ' (' || printf('%.2f', f.p_joint) || ')'"
+    )
     df = conn.execute(
         f"""
         WITH latest_listing AS (
@@ -1963,52 +1977,42 @@ def property_rollup(
         ),
         covering AS (
             SELECT postcode_outward,
-                   string_agg(DISTINCT council, ', ') AS council,
+                   string_agg(DISTINCT council, ', ' ORDER BY council) AS council,
                    min(snapshot_date) AS register_snapshot_date
             FROM licences
             WHERE postcode_outward IS NOT NULL
             GROUP BY postcode_outward
         )
         SELECT lp.property_candidate_id,
-               max_by(lp.listing_id, f.p_joint) AS listing_id,
-               max_by(lp.address_raw, f.p_joint) AS address_raw,
-               max_by(lp.rent_pcm, f.p_joint) AS rent_pcm,
-               max_by(lp.bedrooms, f.p_joint) AS bedrooms,
-               max_by(lp.url, f.p_joint) AS url,
-               max_by(lp.agent, f.p_joint) AS agent_name,
+               max_by(lp.listing_id, {top}) AS listing_id,
+               max_by(lp.address_raw, {top}) AS address_raw,
+               max_by(lp.rent_pcm, {top}) AS rent_pcm,
+               max_by(lp.bedrooms, {top}) AS bedrooms,
+               max_by(lp.url, {top}) AS url,
+               max_by(lp.agent, {top}) AS agent_name,
                count(DISTINCT lp.listing_id) AS n_listing_ids,
-               list(DISTINCT lp.listing_id) AS listing_ids,
-               string_agg(DISTINCT lp.url, '; ') AS urls,
+               list(DISTINCT lp.listing_id ORDER BY lp.listing_id) AS listing_ids,
+               string_agg(DISTINCT lp.url, '; ' ORDER BY lp.url) AS urls,
                min(lp.first_seen) AS first_seen,
                max(lp.last_seen) AS last_seen,
                max(f.p_joint) AS max_p_joint,
-               max_by(f.p_identity, f.p_joint) AS top_p_identity,
-               max_by(f.p_breach, f.p_joint) AS top_p_breach,
-               max_by(f.severity, f.p_joint) AS top_severity,
-               max_by(f.evidence, f.p_joint) AS top_evidence,
+               max_by(f.p_identity, {top}) AS top_p_identity,
+               max_by(f.p_breach, {top}) AS top_p_breach,
+               max_by(f.severity, {top}) AS top_severity,
+               max_by(f.evidence, {top}) AS top_evidence,
                count(DISTINCT f.kind) AS n_distinct_flag_kinds,
-               any_value(COALESCE(pa.council, pa_ow.council, c.council)) AS council,
+               max_by({council}, ({council} IS NOT NULL, {top_key})) AS council,
                any_value(c.register_snapshot_date) AS register_snapshot_date,
-               string_agg(
-                   DISTINCT f.kind ||
-                   CASE
-                       WHEN f.stale_ground_truth THEN ' [provisional]'
-                       WHEN f.geo_matched AND f.street_level_aggregate THEN ' [geo-street]'
-                       WHEN f.geo_matched THEN ' [geo]'
-                       WHEN f.street_level_aggregate THEN ' [street-level]'
-                       ELSE ''
-                   END ||
-                   ' (' || printf('%.2f', f.p_joint) || ')',
-                   '; '
-               ) AS reasons
+               string_agg(DISTINCT {reason}, '; ' ORDER BY {reason}) AS reasons
         FROM flags f
         JOIN listing_property lp ON lp.listing_id = f.listing_id
         LEFT JOIN covering c ON c.postcode_outward = lp.postcode_outward
         LEFT JOIN postcode_areas pa ON pa.postcode = upper(lp.postcode_outward || lp.postcode_inward)
         LEFT JOIN postcode_areas pa_ow ON pa_ow.postcode = lp.postcode_outward
+        LEFT JOIN (SELECT DISTINCT listing_id FROM streetview_verifications) sv ON sv.listing_id = lp.listing_id
         WHERE {" AND ".join(conditions)}
         GROUP BY lp.property_candidate_id
-        ORDER BY {order_clause}
+        ORDER BY {order_clause}, lp.property_candidate_id
         LIMIT ?
         """,
         [*params, top_n],

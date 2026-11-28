@@ -25,7 +25,8 @@ from typing import Any
 import duckdb
 import pandas as pd
 
-from landlord_radar.sv_assets import publish_evidence_assets
+from landlord_radar.sv_assets import copy_published_assets, publish_evidence_assets
+from landlord_radar.view_set import view_set
 from fasthtml.common import (
     A,
     Aside,
@@ -71,6 +72,7 @@ from .calibration import (
     build_epc_postcode_search_url,
     extract_full_postcode,
     recalibrate_payload,
+    sanitise_public_payload,
 )
 from .text_rules import detect_hmo_statutory_exemption
 from .schema import Tenure
@@ -340,18 +342,16 @@ _UK_POSTCODE_RE = re.compile(
 def _parse_reasons(reasons_str: str | None) -> list[dict[str, Any]]:
     if not reasons_str:
         return []
-    out: list[dict[str, Any]] = []
-    seen_kinds: set[str] = set()
+    # One entry per kind and qualifier, with its strongest score (the same flag can be
+    # recorded with different scores by several runs or several adverts of one property).
+    by_key: dict[str, dict[str, Any]] = {}
     for m in _REASON_TOKEN_RE.finditer(str(reasons_str)):
         kind = m.group(1)
         qualifier = m.group(2) or ""
         score = float(m.group(3))
-        key = f"{kind}:{qualifier}"
-        if key in seen_kinds:
-            continue
-        seen_kinds.add(key)
-        out.append({"kind": kind, "qualifier": qualifier, "score": score})
-    return out
+        prev = by_key.setdefault(f"{kind}:{qualifier}", {"kind": kind, "qualifier": qualifier, "score": score})
+        prev["score"] = max(prev["score"], score)
+    return list(by_key.values())
 
 
 def _compute_uncertainty_radius_m(
@@ -386,6 +386,20 @@ def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
         * math.sin(dlng / 2.0) ** 2
     )
     return 2.0 * r * math.asin(math.sqrt(max(0.0, min(1.0, a))))
+
+
+def streetview_pano_url(
+    lat: float | None, lng: float | None, heading: float | None = None, pitch: float | None = None,
+) -> str | None:
+    """Google Maps link that opens Street View at a camera pose, or None without a position."""
+    if lat is None or lng is None:
+        return None
+    params = {"api": "1", "map_action": "pano", "viewpoint": f"{lat},{lng}"}
+    if heading is not None:
+        params["heading"] = f"{heading:.2f}"
+    if pitch is not None:
+        params["pitch"] = f"{pitch:.2f}"
+    return f"https://www.google.com/maps/@?{urllib.parse.urlencode(params)}"
 
 
 def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool = True) -> dict[str, Any]:
@@ -449,12 +463,17 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
     # Street View verifications if table exists
     sv_by_id: dict[str, dict[str, Any]] = {}
     try:
-        sv_rows = conn.execute("SELECT * FROM streetview_verifications").fetchdf()
+        sv_rows = conn.execute("SELECT * FROM streetview_verifications ORDER BY listing_id").fetchdf()
         for r in sv_rows.to_dict("records"):
-            sv_by_id[str(r["listing_id"])] = {
+            sv = {
                 k: (None if pd.isna(v) else (v.isoformat() if hasattr(v, "isoformat") else v))
                 for k, v in r.items()
             }
+            # The advert's Street View camera pose under the names the dashboard reads.
+            sv["sv_lat"] = sv.get("openrent_sv_lat")
+            sv["sv_lng"] = sv.get("openrent_sv_lng")
+            sv["sv_heading"] = sv.get("openrent_sv_heading")
+            sv_by_id[str(r["listing_id"])] = sv
     except Exception:
         sv_by_id = {}
 
@@ -465,7 +484,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
         cl_df = conn.execute(
             """
             SELECT cluster_id,
-                   max_by(raw_name, n_properties) AS canonical_name,
+                   max_by(raw_name, (n_properties, raw_name)) FILTER (WHERE n_properties IS NOT NULL) AS canonical_name,
                    string_agg(DISTINCT raw_name, '; ' ORDER BY raw_name) AS member_names,
                    string_agg(DISTINCT council, ', ' ORDER BY council)
                        FILTER (WHERE council IS NOT NULL AND council != '') AS councils,
@@ -474,6 +493,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             FROM landlord_clusters
             WHERE raw_name IS NOT NULL
             GROUP BY cluster_id
+            ORDER BY cluster_id
             """
         ).fetchdf()
         for r in cl_df.to_dict("records"):
@@ -558,14 +578,15 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             SELECT * FROM street_matches
         )
         SELECT listing_id,
-               max_by(lmk_key, (match_rank, lodgement_date)) AS lmk_key,
-               max_by(current_band, (match_rank, lodgement_date)) AS current_band,
-               max_by(epc_address, (match_rank, lodgement_date)) AS epc_address,
-               max_by(epc_postcode, (match_rank, lodgement_date)) AS epc_postcode,
-               max_by(total_floor_area, (match_rank, lodgement_date)) AS total_floor_area,
+               max_by(lmk_key, (match_rank, lodgement_date, lmk_key)) AS lmk_key,
+               max_by(current_band, (match_rank, lodgement_date, lmk_key)) AS current_band,
+               max_by(epc_address, (match_rank, lodgement_date, lmk_key)) AS epc_address,
+               max_by(epc_postcode, (match_rank, lodgement_date, lmk_key)) AS epc_postcode,
+               max_by(total_floor_area, (match_rank, lodgement_date, lmk_key)) AS total_floor_area,
                max(match_rank) AS epc_match_rank
         FROM all_matches
         GROUP BY listing_id
+        ORDER BY listing_id
         """
         epc_df = conn.execute(epc_query).fetchdf()
         for r in epc_df.to_dict("records"):
@@ -586,9 +607,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
         target_epc AS (
             SELECT e.street_key, e.postcode_outward,
                    coalesce(cast(e.primary_number as varchar), e.building_name, e.uprn) as door_id,
-                   max_by(e.current_band, e.lodgement_date) as current_band,
-                   max_by(e.habitable_rooms, e.lodgement_date) as habitable_rooms,
-                   max_by(e.total_floor_area, e.lodgement_date) as total_floor_area
+                   max_by(e.current_band, (e.lodgement_date, e.lmk_key)) FILTER (WHERE e.lodgement_date IS NOT NULL) as current_band,
+                   max_by(e.habitable_rooms, (e.lodgement_date, e.lmk_key)) FILTER (WHERE e.lodgement_date IS NOT NULL) as habitable_rooms,
+                   max_by(e.total_floor_area, (e.lodgement_date, e.lmk_key)) FILTER (WHERE e.lodgement_date IS NOT NULL) as total_floor_area
             FROM epc_records e
             JOIN target_streets t ON t.street_key = e.street_key AND (t.postcode_outward = e.postcode_outward OR t.postcode_outward IS NULL)
             GROUP BY e.street_key, e.postcode_outward, door_id
@@ -619,6 +640,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
           ON e.street_key = l.street_key 
          AND (e.postcode_outward = l.postcode_outward OR (e.postcode_outward IS NULL AND l.postcode_outward IS NULL))
          AND e.door_id = l.door_id
+        ORDER BY 1, 2 NULLS FIRST, 3
         """
         doors_df = conn.execute(doors_query).fetchdf()
         for r in doors_df.to_dict("records"):
@@ -720,7 +742,13 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
 
         f_lat = round(float(lat), 6)
         f_lng = round(float(lng), 6)
-        sv_pano_url = f"https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={f_lat},{f_lng}"
+        sv_pano_url = (
+            streetview_pano_url(
+                sv_info.get("openrent_sv_lat"), sv_info.get("openrent_sv_lng"),
+                sv_info.get("openrent_sv_heading"), sv_info.get("openrent_sv_pitch"),
+            )
+            if sv_info else None
+        ) or f"https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={f_lat},{f_lng}"
 
         epc_meta = epc_by_id.get(lid, {})
         epc_rank = int(epc_meta.get("epc_match_rank") or 0)
@@ -5387,33 +5415,71 @@ def create_app(store_path: str | Path = "data/landlord_radar.duckdb") -> FastHTM
     return app
 
 
-def export_static_site(
-    store_path: str | Path,
-    out_dir: str | Path,
-    *,
-    streetview_cache_dir: str | Path | None = None,
-    scraper_db: str | Path | None = None,
-) -> Path:
-    """Export the FastHTML application and embedded DuckDB payload to a
-    self-contained static directory suitable for GitHub Pages (`spiruel.github.io`).
+_SV_COMPARISON_IMAGES = (
+    (("openrent_exterior.jpg", "openrent_ext.jpg"), "openrent_exterior.jpg", "openrent_img_rel"),
+    (("target_sv.jpg", "sv_target.jpg"), "target_sv.jpg", "sv_target_img_rel"),
+    (("contrast_sv.jpg", "sv_contrast.jpg"), "contrast_sv.jpg", "sv_contrast_img_rel"),
+)
 
-    With `scraper_db` (the OpenRent scraper's DuckDB file), the Shadow HMO model is
-    trained on this export's verdicts and each property gets its model score.
+
+def attach_streetview_assets(payload: dict[str, Any], cache_dir: str | Path, assets_dir: str | Path) -> None:
+    """Copy each verified listing's cached Street View photos into assets_dir/<listing_id>/
+    and record their paths on its `sv_verification`.
+
+    Covers the comparison images (advert photo, suggested house, neighbour) and the
+    photos behind a door run or a house number read in the advert. A photo that isn't
+    in the cache, or is too small to be an image, gets no path.
     """
     import shutil
 
-    out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+    cache, assets = Path(cache_dir), Path(assets_dir)
+    for p in payload.get("properties") or []:
+        sv = p.get("sv_verification")
+        lid = str(p.get("listing_id") or "")
+        src_dir = cache / lid
+        if not sv or not lid or not src_dir.is_dir():
+            continue
+        for names, dst_name, key in _SV_COMPARISON_IMAGES:
+            src = next((src_dir / n for n in names if (src_dir / n).exists()), None)
+            if src is None or src.stat().st_size < 256:
+                continue
+            (assets / lid).mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, assets / lid / dst_name)
+            sv[key] = f"sv_assets/{lid}/{dst_name}"
+        publish_evidence_assets(sv, lid, cache, assets)
+
+
+def build_site_payload(
+    store_path: str | Path,
+    *,
+    streetview_cache_dir: str | Path | None = None,
+    scraper_db: str | Path | None = None,
+    assets_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """The site's raw payload, built from the store alone and not yet calibrated.
+
+    `recalibrate_payload` must run on it exactly once: it reads fields it also
+    rewrites (top_p_identity, flag_kinds, refuted_flags, epc_address, ...), so a
+    second pass gives different verdicts.
+
+    With `scraper_db`, each property gets its Shadow HMO model score (the model is
+    trained on this payload's calibrated verdicts). With `streetview_cache_dir` and
+    `assets_dir`, the Street View photos are copied and their paths recorded.
+    """
     conn = connect(Path(store_path))
     try:
         raw_payload = build_frontend_payload(conn, calibrate=False)
+        # Houses next door that a confirmed match's advert photo could also show.
+        for prop in raw_payload.get("properties", []):
+            sv = prop.get("sv_verification")
+            if sv and sv.get("status") == "confirmed_match":
+                vs = view_set(conn, sv, prop.get("street_key"), prop.get("postcode_outward"))
+                if vs:
+                    sv["view_set"] = vs
     finally:
         conn.close()
-    payload = recalibrate_payload(raw_payload)
 
     if scraper_db is not None and Path(scraper_db).exists():
-        import duckdb
-
         from .shadow_model import apply_shadow_model_to_payload
 
         sconn = duckdb.connect(str(scraper_db), read_only=True)
@@ -5424,7 +5490,7 @@ def export_static_site(
         # Train on the calibrated verdicts, then copy the scores onto the raw records so the
         # published payload is calibrated exactly once.
         scored = apply_shadow_model_to_payload(
-            payload,
+            recalibrate_payload(raw_payload),
             scraper_df,
             eval_out_path=Path(store_path).parent / "shadow_model_eval.json",
         )
@@ -5435,37 +5501,62 @@ def export_static_site(
         for p in raw_payload["properties"]:
             p.update(scores_by_id.get(p["listing_id"], {}))
         raw_payload["stats"]["shadow_model_eval"] = scored["stats"]["shadow_model_eval"]
-        payload = recalibrate_payload(raw_payload)
 
-    # Copy any cached Street View comparison images into out_dir/sv_assets/<listing_id>/
-    if streetview_cache_dir is not None and Path(streetview_cache_dir).exists():
-        sv_root = Path(streetview_cache_dir)
-        assets_dir = out / "sv_assets"
-        assets_dir.mkdir(parents=True, exist_ok=True)
-        for p in payload.get("properties", []):
-            sv = p.get("sv_verification")
-            if not sv or not sv.get("has_exterior_photo"):
-                continue
-            lid = p["listing_id"]
-            src_dir = sv_root / lid
-            if src_dir.is_dir():
-                dst_dir = assets_dir / lid
-                dst_dir.mkdir(parents=True, exist_ok=True)
-                for candidates_names, dst_name, key_name in [
-                    (("openrent_exterior.jpg", "openrent_ext.jpg"), "openrent_exterior.jpg", "openrent_img_rel"),
-                    (("target_sv.jpg", "sv_target.jpg"), "target_sv.jpg", "sv_target_img_rel"),
-                    (("contrast_sv.jpg", "sv_contrast.jpg"), "contrast_sv.jpg", "sv_contrast_img_rel"),
-                ]:
-                    for cand_name in candidates_names:
-                        src_img = src_dir / cand_name
-                        if src_img.exists():
-                            shutil.copy2(src_img, dst_dir / dst_name)
-                            sv[key_name] = f"sv_assets/{lid}/{dst_name}"
-                            break
-                publish_evidence_assets(sv, lid, sv_root, assets_dir)
+    if streetview_cache_dir is not None and assets_dir is not None and Path(streetview_cache_dir).exists():
+        attach_streetview_assets(raw_payload, streetview_cache_dir, assets_dir)
 
-    html_str = render_dashboard_html(payload)
+    # Through JSON, so every caller calibrates exactly what docs/data.json holds.
+    return json.loads(json.dumps(raw_payload))
+
+
+def export_static_site(
+    store_path: str | Path,
+    out_dir: str | Path,
+    *,
+    streetview_cache_dir: str | Path | None = None,
+    scraper_db: str | Path | None = None,
+) -> Path:
+    """Export the FastHTML application and embedded DuckDB payload to a
+    self-contained static directory suitable for GitHub Pages (`spiruel.github.io`).
+
+    out_dir/data.json is the raw payload (`build_site_payload`), to be calibrated
+    once by whoever publishes it; index.html embeds the calibrated payload.
+    """
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    raw_payload = build_site_payload(
+        store_path,
+        streetview_cache_dir=streetview_cache_dir,
+        scraper_db=scraper_db,
+        assets_dir=out / "sv_assets",
+    )
+    html_str = render_dashboard_html(recalibrate_payload(raw_payload))
     index_path = out / "index.html"
     index_path.write_text(html_str, encoding="utf-8")
-    (out / "data.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    (out / "data.json").write_text(json.dumps(raw_payload, indent=2), encoding="utf-8")
     return index_path
+
+
+def publish_site_from_store(
+    store_path: str | Path,
+    docs_dir: str | Path,
+    public_path: str | Path,
+    *,
+    streetview_cache_dir: str | Path | None = None,
+    scraper_db: str | Path | None = None,
+) -> dict[str, Any]:
+    """Re-export everything from the store and write the public data.
+
+    The one way the public data is made (scripts/rebuild_site.py and the Street View
+    batch both end here): docs_dir gets the raw payload and its photos, the payload is
+    calibrated once and sanitised into public_path, and the photos the public data
+    refers to are copied next to it. Returns the public payload.
+    """
+    docs, public = Path(docs_dir), Path(public_path)
+    export_static_site(store_path, docs, streetview_cache_dir=streetview_cache_dir, scraper_db=scraper_db)
+    raw = json.loads((docs / "data.json").read_text(encoding="utf-8"))
+    pub = sanitise_public_payload(recalibrate_payload(raw))
+    public.parent.mkdir(parents=True, exist_ok=True)
+    public.write_text(json.dumps(pub, separators=(",", ":"), allow_nan=False), encoding="utf-8")
+    copy_published_assets(pub, docs, public.parent)
+    return pub
