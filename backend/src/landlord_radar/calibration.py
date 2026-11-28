@@ -322,6 +322,16 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
     p = copy.deepcopy(prop)
     sv = p.get("sv_verification") or {}
     sv_status = sv.get("status")
+    # A "wrong house" verdict reached on EPC grounds (the advert's own Street View points
+    # at a door whose EPC passes) says nothing about the licence finding unless that door
+    # is itself licensed; a photo that doesn't match the house is different evidence.
+    _sv_ev = str(sv.get("evidence_summary") or "")
+    sv_epc_refutation = (
+        sv_status == "refuted_wrong_uprn"
+        and sv.get("door_licensed") is not None
+        and any(t in _sv_ev for t in ("REFUTED MEES BREACH", "REFUTED EPC IMPUTATION", "REFUTED NEIGHBOUR IMPUTATION"))
+        and "FRONTAGE MISMATCH" not in _sv_ev
+    )
     street_alt = p.get("street_alternative_status") or "neutral"
     top_p_id = float(p.get("top_p_identity") or 0.0)
     top_p_br = float(p.get("top_p_breach") or 0.0)
@@ -403,6 +413,11 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
                 f"Street View matched the advert to {matched_door} instead."
             )
             refuted_by_matched_door = True
+        elif sv_epc_refutation and scope == "licence" and sv.get("door_licensed"):
+            refuted_reason = (
+                f"The advert's own Street View points at {matched_door}, which holds a council licence."
+            )
+            refuted_by_matched_door = True
 
         exemption_code = p.get("hmo_exemption_code")
         exemption_reason = p.get("hmo_exemption_reason")
@@ -445,12 +460,17 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
                     )
                 else:
                     p_id_eff = max(top_p_id, 0.92)
-                if sv_status == "refuted_wrong_uprn":
+                if sv_status == "refuted_wrong_uprn" and not sv_epc_refutation:
                     # Candidate frontage did not match; cap at 0.85 to reflect residual
                     # geocoding risk that the OpenRent pin fell near an adjacent street.
                     p_id_eff = min(p_id_eff, 0.85)
             elif sv_status == "confirmed_match":
                 p_id_eff = max(top_p_id, 0.95)
+            elif sv_epc_refutation:
+                # Street View ruled out the EPC record, not the licence finding: the door
+                # it points at was checked against the register (door_licensed) and is
+                # not on it, so the licence evidence stands as it was.
+                p_id_eff = top_p_id
             elif sv_status == "refuted_wrong_uprn":
                 sv_after = sv.get("p_identity_after")
                 p_id_eff = float(sv_after) if sv_after is not None else 0.15

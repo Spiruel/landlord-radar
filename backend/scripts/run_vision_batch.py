@@ -112,7 +112,11 @@ def main() -> int:
     parser.add_argument("--max-gallery-photos", type=int, default=8)
     parser.add_argument("--only-unverified", action="store_true",
                         help="Only listings with no Street View verification at all (ignore missing-asset re-runs)")
+    parser.add_argument("--ids", nargs="+", default=None,
+                        help="Re-run exactly these listing ids (any tier), replacing earlier verdicts")
     args = parser.parse_args()
+    if args.ids:
+        args.refresh_all = True
 
     raw_data = json.loads(args.input.read_text(encoding="utf-8"))
     calibrated = recalibrate_payload(raw_data)
@@ -121,6 +125,10 @@ def main() -> int:
     targets: list[dict[str, Any]] = []
     catalog = calibrated.get("rule_catalog") or {}
     for p in calibrated.get("properties") or []:
+        if args.ids:
+            if str(p["listing_id"]) in args.ids:
+                targets.append(p)
+            continue
         if args.rerun_exterior:
             if (p.get("sv_verification") or {}).get("has_exterior_photo"):
                 targets.append(p)

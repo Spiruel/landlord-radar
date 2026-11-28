@@ -2050,6 +2050,9 @@ def verify_listing_via_streetview(
                 refuted_epc_jump = True
             elif (
                 top_ray.has_epc
+                # The advert's Street View must be at the property: a view tens or
+                # hundreds of metres from the map pin says nothing about its door.
+                and top_ray.dist_from_pin_m <= 25.0
                 and pano_graph.inferred_door_number is not None
                 and top_ray.epc_primary_number is not None
                 and abs(pano_graph.inferred_door_number - top_ray.epc_primary_number) >= 4

@@ -169,7 +169,9 @@ def test_recalibrate_real_docs_snapshot_invariants():
     assert out["stats"]["flagged_properties"] == len(out["properties"])
     assert sum(out["stats"]["tier_counts"].values()) == len(out["properties"])
     assert out["stats"]["sv_stats"]["exterior_compared"] == out["stats"]["sv_verified_count"]
-    for lid in ("openrent-2992050", "openrent-2858828", "openrent-2890649", "openrent-3024615"):
+    # openrent-2858828 left this list when the calibrated Street View rules (blind test)
+    # stopped treating a -0.007 photo margin as a mismatch; it is now a look-alike terrace.
+    for lid in ("openrent-2992050", "openrent-2890649", "openrent-3024615"):
         match = next(p for p in out["properties"] if p["listing_id"] == lid)
         assert match["verdict_tier"] in ("needs_review", "downgraded"), lid
 
@@ -475,3 +477,34 @@ def test_street_view_matched_door_facts_override_carried_findings():
     )
     assert "no_licence_mandatory" in res2["flag_kinds"]
     assert "room_count_inflation" not in res2["flag_kinds"]
+
+
+def test_epc_based_refutation_keeps_licence_finding_unless_door_is_licensed():
+    """Street View pointing at a door with a passing EPC rules out the EPC finding,
+    not the licence finding; that falls only if the door it points at is licensed."""
+    ev = "Target building door: '20 Long Down Avenue' (door 20) | REFUTED MEES BREACH: Exact SV door is EPC Band B."
+    sv = {"status": "refuted_wrong_uprn", "has_exterior_photo": False, "sv_reverse_address": "20 Long Down Avenue",
+          "inferred_door_number": 20, "door_licensed": False, "p_identity_after": 0.4, "evidence_summary": ev}
+    flags = dict(
+        street_alternative_status="neutral",
+        flag_kinds=["no_licence_selective", "mees_breach"],
+        reasons_parsed=[
+            {"kind": "no_licence_selective", "qualifier": "street-level", "score": 0.90},
+            {"kind": "mees_breach", "qualifier": "geo", "score": 0.60},
+        ],
+    )
+    res = recalibrate_property(_base_prop(sv_verification=sv, **flags), "2026-11-17")
+    assert "no_licence_selective" in res["flag_kinds"]
+    assert "mees_breach" not in res["flag_kinds"]
+
+    res_lic = recalibrate_property(_base_prop(sv_verification={**sv, "door_licensed": True}, **flags), "2026-11-17")
+    assert "no_licence_selective" not in res_lic["flag_kinds"]
+    assert any("holds a council licence" in rf["reason"] for rf in res_lic["refuted_flags"])
+
+    # A photo that doesn't match the house is different evidence and still weakens it.
+    sv_photo = {**sv, "evidence_summary": "FRONTAGE MISMATCH: OpenRent exterior photo does not match"}
+    res_photo = recalibrate_property(_base_prop(sv_verification=sv_photo, **flags), "2026-11-17")
+    lic = [f for f in res_photo.get("calibrated_flags", []) if f["kind"] == "no_licence_selective"]
+    assert not lic or lic[0]["p_identity"] <= 0.4
+    kept = next(f for f in res["calibrated_flags"] if f["kind"] == "no_licence_selective")
+    assert kept["p_identity"] > 0.4
