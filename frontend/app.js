@@ -1419,18 +1419,42 @@
     state.selectedAgent = p.agent_name && p.agent_name !== "Unattributed Agent" ? p.agent_name : null;
     updateUrlParams(p.listing_id, state.selectedAgent);
 
-    if (flyTo && state.view === "properties") {
-      map.flyTo([p.lat, p.lng], Math.max(map.getZoom(), 16), { duration: 0.55 });
-      setTimeout(() => {
-        if (markerById[p.listing_id]) markerById[p.listing_id].openPopup();
-      }, 420);
-    }
-
     renderDossier(p);
+    const dossierEl = document.getElementById("dossier-panel");
+    if (dossierEl) dossierEl.scrollTop = 0;
     renderPropertiesView();
     if (switchMobile && window.innerWidth <= 860) {
       setMobileTab("dossier");
     }
+
+    if (flyTo && state.view === "properties") {
+      // A hidden map (phone layout, list or details tab showing) has no size, and
+      // Leaflet's flyTo throws on a zero-size map; move it when it's next shown.
+      if (mapIsVisible()) {
+        focusMapOn(p, true);
+      } else {
+        state.pendingMapFocus = p.listing_id;
+      }
+    }
+  }
+
+  function mapIsVisible() {
+    const el = map.getContainer();
+    return el.offsetWidth > 0 && el.offsetHeight > 0;
+  }
+
+  function focusMapOn(p, animate) {
+    try {
+      const zoom = Math.max(map.getZoom(), 16);
+      if (animate) map.flyTo([p.lat, p.lng], zoom, { duration: 0.55 });
+      else map.setView([p.lat, p.lng], zoom, { animate: false });
+    } catch (e) {
+      console.warn("Map move skipped", e);
+      return;
+    }
+    setTimeout(() => {
+      if (markerById[p.listing_id]) markerById[p.listing_id].openPopup();
+    }, animate ? 420 : 60);
   }
 
   function updateUrlParams(listingId, agentName) {
@@ -1644,7 +1668,15 @@
     const ws = document.getElementById("view-properties");
     ws.setAttribute("data-mobile-tab", tabName);
     document.querySelectorAll(".mobile-tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.mobile === tabName));
-    if (tabName === "map") setTimeout(() => map.invalidateSize(), 60);
+    if (tabName === "map") {
+      setTimeout(() => {
+        map.invalidateSize();
+        const pendingId = state.pendingMapFocus;
+        state.pendingMapFocus = null;
+        const p = pendingId && ((state.data && state.data.properties) || []).find((x) => x.listing_id === pendingId);
+        if (p && mapIsVisible()) focusMapOn(p, false);
+      }, 60);
+    }
   }
 
   window.__selectProp = (id, fly) => selectProperty(id, fly, true);
