@@ -65,3 +65,68 @@ def test_confirmed_match_names_the_house_and_drops_other_doors_epc():
     assert out["determined_address"] == "49 Gilroy Road"
     assert out["epc_address"] is None and out["epc_lmk_key"] is None
     assert "/energy-certificate/" not in out["epc_url"]
+
+
+def _frame(n_share=(0.07, 0.10, 0.07), licensed=(False, False, False), bands=("C", "D", "C"), viewed=(True, True, True)):
+    roles = ("lower", "match", "higher")
+    return {"status": "confirmed_match", "view_set": {"step": 2, "houses": [
+        {"door": 81 + 2 * i, "role": r, "address": f"{81 + 2 * i} Empress Road", "licensed": lic,
+         "epc_band": b, "vision_share": s if v else None}
+        for i, (r, s, lic, b, v) in enumerate(zip(roles, n_share, licensed, bands, viewed))]}}
+
+
+def test_view_set_shares_renormalise_and_unviewed_neighbour_matches_the_match():
+    from landlord_radar.calibration import view_set_shares
+
+    sh = [x for _, x in view_set_shares(_frame())]
+    assert abs(sum(sh) - 1) < 1e-9 and sh[1] > sh[0]
+    sh = [x for _, x in view_set_shares(_frame(viewed=(False, True, True)))]
+    assert abs(sh[0] - sh[1]) < 1e-9  # the photo can't rule the unviewed neighbour out
+
+
+def test_house_number_does_not_shift_shares_within_the_frame():
+    from landlord_radar.calibration import view_set_shares
+
+    sv = _frame()
+    sv["evidence_summary"] = "ADVERT SHOWS DOOR NUMBER: 83 read in openrent_photo_1.jpg"
+    assert [x for _, x in view_set_shares(sv)] == [x for _, x in view_set_shares(_frame())]
+
+
+def test_licence_finding_keeps_full_confidence_when_no_house_in_frame_is_licensed():
+    from landlord_radar.calibration import view_set_identity
+
+    p, note = view_set_identity(_frame(), p_conf=0.95, kind="no_licence_selective", scope="licence")
+    assert p == 0.95 and "Neither holds a council licence" in note
+
+
+def test_licensed_neighbour_takes_its_share_off():
+    from landlord_radar.calibration import view_set_identity, view_set_shares
+
+    sv = _frame(licensed=(False, False, True))
+    share85 = view_set_shares(sv)[2][1]
+    p, note = view_set_identity(sv, p_conf=0.95, kind="no_licence_selective", scope="licence")
+    assert abs(p - 0.95 * (1 - share85)) < 1e-3 and "85 Empress Road holds a council licence" in note
+
+
+def test_mees_counts_only_neighbours_below_band_e():
+    from landlord_radar.calibration import view_set_identity
+
+    p_all, _ = view_set_identity(_frame(bands=("F", "G", "G")), p_conf=0.95, kind="mees_breach", scope="door")
+    p_some, _ = view_set_identity(_frame(bands=("C", "G", "F")), p_conf=0.95, kind="mees_breach", scope="door")
+    assert p_all == 0.95 and p_some < p_all
+
+
+def test_other_door_findings_never_count_a_neighbour():
+    from landlord_radar.calibration import view_set_identity, view_set_shares
+
+    sv = _frame()
+    p, _ = view_set_identity(sv, p_conf=0.95, kind="room_count_inflation", scope="door")
+    assert abs(p - 0.95 * view_set_shares(sv)[1][1]) < 1e-3
+
+
+def test_no_neighbours_in_frame_leaves_the_match_alone():
+    from landlord_radar.calibration import view_set_identity
+
+    sv = _frame()
+    sv["view_set"]["houses"] = [h for h in sv["view_set"]["houses"] if h["role"] == "match"]
+    assert view_set_identity(sv, p_conf=0.95, kind="no_licence_selective", scope="licence") is None

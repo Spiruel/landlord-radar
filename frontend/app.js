@@ -148,7 +148,7 @@
       if (p.streetview_url) links.push(["Street View of this house", p.streetview_url]);
       return {
         key: "confirmed", label: "Address locked by Street View", cls: "fresh",
-        text: `The advert's photo of the outside matches Google Street View of ${door}${sims}. That pins the finding to one specific house, so it can be checked directly against that house's licence and EPC records.`,
+        text: `The advert's photo of the outside matches Google Street View of ${door}${sims}, so its licence and EPC records can be checked directly.${sv.view_set && (sv.view_set.houses || []).length > 1 ? " The photo may also show the house next door, so each finding also allows for the neighbours (see Street View below)." : ""}`,
         links,
       };
     }
@@ -375,6 +375,30 @@
       </svg>
     `;
 
+    const frameHouse = (x, label, share, ok) => {
+      const c = ok ? "var(--illegal)" : "var(--ok)";
+      const bg = ok ? "var(--illegal-bg)" : "var(--ok-bg)";
+      return `
+        <polygon points="${x + 30},20 ${x + 56},40 ${x + 4},40" fill="${bg}" stroke="${c}" stroke-width="1.5"/>
+        <rect x="${x + 9}" y="40" width="42" height="30" fill="${bg}" stroke="${c}" stroke-width="1.5"/>
+        <text x="${x + 30}" y="60" text-anchor="middle" font-size="10" font-weight="800" fill="${c}">${share}</text>
+        <text x="${x + 30}" y="84" text-anchor="middle" font-size="9" fill="var(--text-1)">${label}</text>`;
+    };
+    const svgFrame = `
+      <svg viewBox="0 0 360 112" style="width:100%;height:auto;" aria-hidden="true">
+        <rect x="4" y="4" width="352" height="104" rx="6" fill="var(--bg-1)" stroke="var(--border)"/>
+        <rect x="16" y="12" width="200" height="80" rx="4" fill="none" stroke="var(--accent)" stroke-dasharray="4 3"/>
+        <text x="20" y="10" font-size="8.5" fill="var(--accent)" dy="0">advert photo's frame</text>
+        ${frameHouse(20, "door 81", "30%", true)}
+        ${frameHouse(86, "83 (match)", "41%", true)}
+        ${frameHouse(152, "door 85", "29%", false)}
+        <text x="226" y="34" font-size="9" fill="var(--text-1)">red: fails the test</text>
+        <text x="226" y="48" font-size="9" fill="var(--text-1)">green: could be legal</text>
+        <text x="226" y="70" font-size="9.5" font-weight="700" fill="var(--text-0)">certainty ≈ 95% × 71%</text>
+        <text x="16" y="102" font-size="9" fill="var(--text-2)">Illustration: if 85 held a licence, its 29% share would no longer count.</text>
+      </svg>
+    `;
+
     return `
       <div class="explainer-diagram-card">
         <h4>1. Street-Wide Check (No False Door Guesses)</h4>
@@ -393,7 +417,7 @@
         <ul>
           <li><strong>Address doesn't matter:</strong> no building on the street could make the advert legal, so it's illegal whichever house it is.</li>
           <li><strong>Few legal options:</strong> only a handful of buildings could make it legal, so the chance it's an illegal one is still high (85%+).</li>
-          <li><strong>Address locked by Street View:</strong> the advert's photo matches one house, which can then be checked directly.</li>
+          <li><strong>Address locked by Street View:</strong> the advert's photo matches one house, which can then be checked directly. The photo can also take in the houses next door, so a finding keeps full confidence only if those neighbours fail the same test (see card 4).</li>
           <li><strong>Other evidence:</strong> the house number is in the advert, or an EPC record matches. Findings about the advert itself don't need an address.</li>
           <li><strong>Not settled:</strong> otherwise, address-dependent findings carry reduced confidence until Street View settles them.</li>
         </ul>
@@ -402,6 +426,16 @@
         <h4>3. Street View &amp; Vision Confirmation</h4>
         ${svgSv}
         <p>Street View settles the remaining cases, where some houses on a street are licensed and the advert doesn't say which one it is. Camera rays and CLIP + DINOv2 compare the advert's photo of the outside with the candidate door and a neighbouring house. If the match is a different house that isn't licensed, the finding stands; if it lands on a compliant house, the listing is cleared.</p>
+        <p>Where a house number can be read in the advert's own photos (on a door, plaque or bin) and fits a door on the advertised street next to the map pin, that door is used for the register and EPC checks.</p>
+      </div>
+      <div class="explainer-diagram-card">
+        <h4>4. Which house in the photo is let</h4>
+        ${svgFrame}
+        <p>A photo of the outside often shows more than one house: a pair of terraced front doors, or a semi and its twin. Matching the photo to one house on Street View doesn't rule out the house next door in the same frame. Image matching can't reliably tell adjacent terraces apart either: on hand-checked adverts it puts the right house first only about half the time.</p>
+        <p>So a confirmed match puts the let among the houses in the frame: the matched house and the next door on each side, on the same side of the street. Each gets a share of the probability from how closely its Street View matches the photo, a scale fitted on a blind test. A next-door house that wasn't photographed gets the same share as the matched house, because the photo can't rule it out. A house number read in the advert shows which houses are in the frame, but not which of them is let, so it doesn't change the shares.</p>
+        <p>A finding then counts only the shares of houses it holds for. A licence finding holds for a neighbour without a council licence; a cold-homes (MEES) finding for a neighbour with an EPC of band F or G. Other findings rest on the matched house's own records, so a neighbour never counts in their favour:</p>
+        <p class="method-formula">house certainty = chance the let is in the frame × total share of the houses the finding holds for</p>
+        <p>Next-door houses are found from official address records (EPC certificates), so a neighbour with no certificate can't be placed and isn't counted; where the matched house itself has none, its neighbours can't be checked and the match stands alone. If every house in the frame fails the same test, the finding keeps the full confidence of the match. If a neighbour could make the advert legal, confidence falls by that neighbour's share. When Street View can only narrow the photo to a short run of next-door houses rather than one, the same rule applies to the run, at a lower ceiling.</p>
       </div>
     `;
   }
@@ -939,6 +973,25 @@
         ].join("")}</div>
       </div>` : "";
 
+    // The houses the advert photo could show around a confirmed match, and their shares.
+    const frame = sv.view_set && (sv.view_set.houses || []).length > 1 ? sv.view_set.houses : null;
+    const roleTxt = { match: "Matched house", lower: "Next door", higher: "Next door" };
+    const frameHtml = frame ? `
+      <div class="sv-evidence-block">
+        <p class="sv-compare-explainer"><strong>Houses the photo could show:</strong> an outside photo often takes in the house next door too, so the let could be any of these. Each share is the chance the let is that house, from how closely its Street View matches the advert photo${frame.some((h) => !h.photo_checked) ? " (a house without its own Street View view gets the same share as the matched house, because the photo can't rule it out)" : ""}. A finding keeps its full weight only for the houses it also holds for.</p>
+        <table class="sv-frame-table">
+          <thead><tr><th>House</th><th>Share</th><th>Council licence</th><th>EPC band</th></tr></thead>
+          <tbody>${frame.map((h) => `
+            <tr${h.role === "match" ? ' class="sv-frame-match"' : ""}>
+              <td>${esc(h.address || "Door " + h.door)}<br><span class="sv-frame-role">${roleTxt[h.role] || ""}</span></td>
+              <td>${Math.round((h.share || 0) * 100)}%</td>
+              <td>${h.licensed ? "Licensed" : "None found"}</td>
+              <td>${esc(h.epc_band || "No EPC")}</td>
+            </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>` : "";
+
     const marginStr = sv.contrast_margin != null
       ? `${sv.contrast_margin >= 0 ? "+" : ""}${(sv.contrast_margin * 100).toFixed(1)}%`
       : "N/A";
@@ -975,6 +1028,7 @@
           ${svWasCompared(p) ? metricsHtml : ""}
           ${numberHtml}
           ${galleryHtml}
+          ${frameHtml}
           ${runHtml}
           ${summaryNote}
           ${techLogHtml}

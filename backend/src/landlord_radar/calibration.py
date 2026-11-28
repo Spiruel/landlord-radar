@@ -19,7 +19,7 @@ from typing import Any
 
 from uidgen.data import adjectives as _UIDGEN_ADJECTIVES, nouns as _UIDGEN_NOUNS
 
-from landlord_radar.normalise import display_address, display_street
+from landlord_radar.normalise import display_address, display_street, normalise_address
 from landlord_radar.sv_assets import public_door_run
 
 PRS_EXEMPTIONS_URL = "https://www.view-energy-efficiency-exemptions.service.gov.uk/"
@@ -336,6 +336,91 @@ def _door_range_label(cluster: dict[str, Any]) -> str:
     return f"{span} {street}".strip()
 
 
+def view_set_shares(sv: dict[str, Any]) -> list[tuple[dict[str, Any], float]] | None:
+    """Probability that the let is each house in the confirmed match's view set.
+
+    The shares come from the Street View sweep's photo-match posterior (fitted on the
+    blind test), renormalised over the houses in view. A neighbour the sweep didn't view
+    can't be told apart from the matched house by the photo, so it gets the matched
+    house's weight.
+
+    A house number read in the advert puts the matched house in the frame, but not
+    which of the houses in the frame is let: a photo of two front doors can show the
+    number of either. With nothing yet to measure how often the number is on the let's
+    own door, it doesn't shift the shares within the frame.
+    """
+    vs = sv.get("view_set") or {}
+    houses = vs.get("houses") or []
+    match = next((h for h in houses if h.get("role") == "match"), None)
+    if match is None:
+        return None
+    w_match = match.get("vision_share")
+    if w_match is None:
+        w = [1.0 for _ in houses]
+    else:
+        w = [float(h["vision_share"]) if h.get("vision_share") is not None else float(w_match) for h in houses]
+    z = sum(w) or 1.0
+    return [(h, x / z) for h, x in zip(houses, w)]
+
+
+def view_set_identity(sv: dict[str, Any], *, p_conf: float, kind: str, scope: str) -> tuple[float, str] | None:
+    """Identity for a finding on a confirmed match, allowing for next-door houses in the photo.
+
+    The let is the matched house or a neighbour in the same frame, with the shares from
+    view_set_shares. The finding is about the matched house (its breach probability is
+    scored separately), and holds for a neighbour only if that house fails the same
+    test: no council licence for a licence finding, an EPC of band F or G for a MEES
+    finding. A neighbour's other records (rooms, floor area) aren't assessed, so for
+    other findings a neighbour never counts in the finding's favour:
+
+        p = p_conf * sum(share_h for the houses h the finding holds for).
+
+    p_conf, the chance that the let is one of the houses in view, stays the ceiling, so
+    the maximum is reached only when every house in view fails the test.
+    """
+    pairs = view_set_shares(sv)
+    if not pairs or len(pairs) < 2:
+        return None
+
+    def holds(h: dict[str, Any]) -> bool | None:
+        if h.get("role") == "match":
+            return True
+        if scope == "licence":
+            return not h.get("licensed")
+        if kind == "mees_breach":
+            band = (h.get("epc_band") or "").upper()
+            return band in ("F", "G") if band else None
+        return None
+
+    covered = sum(x for h, x in pairs if holds(h))
+    p = _clamp(float(p_conf), 0.0, 1.0) * covered
+    from landlord_radar.normalise import display_address as _disp
+
+    nbrs = [h for h, _ in pairs if h.get("role") != "match"]
+    names = " and ".join(_disp(h.get("address")) or f"door {h.get('door')}" for h in nbrs)
+    against = [(h, x) for h, x in pairs if not holds(h)]
+    if not against:
+        if scope == "licence":
+            test = "Neither holds a council licence" if len(nbrs) == 2 else "It doesn't hold a council licence either"
+        else:
+            test = "Both have an EPC of band F or G too" if len(nbrs) == 2 else "It has an EPC of band F or G too"
+        houses = "houses next door" if len(nbrs) == 2 else "house next door"
+        note = (f"The advert photo may also show the {houses} ({names}). {test}, "
+                "so the finding holds whichever of them it is.")
+    else:
+        bits = []
+        for h, x in against:
+            st = holds(h)
+            why = ("holds a council licence" if scope == "licence" and h.get("licensed")
+                   else "has an EPC of band E or better" if st is False
+                   else "has no EPC record to check" if kind == "mees_breach"
+                   else "hasn't had its own records checked")
+            bits.append(f"{_disp(h.get('address')) or 'door ' + str(h.get('door'))} {why} ({x:.0%} chance the let is that house)")
+        note = ("The advert photo may also show the house next door. " + "; ".join(bits)
+                + ", so the finding is less certain than the match alone suggests.")
+    return round(p, 4), note
+
+
 def vision_cluster_identity(
     sv: dict[str, Any], *, p_old: float, p_in_set: float, requirement: str,
 ) -> tuple[float, str] | None:
@@ -384,9 +469,11 @@ def vision_cluster_identity(
 
 
 def _door_of(address: Any) -> tuple[str, str] | None:
-    """The leading door number of an address ("49 Gilroy Road" -> ("49", "")), or None."""
-    m = re.match(r"\s*(\d+)\s*([A-Za-z])?\b", str(address or ""))
-    return (m.group(1), (m.group(2) or "").lower()) if m else None
+    """The building's door number ("49 Gilroy Road" -> ("49", ""); "Flat 5, 6 Ullet Road" -> ("6", "")), or None."""
+    canon = normalise_address(str(address or ""))
+    if canon.primary_number is None:
+        return None
+    return (str(canon.primary_number), str(canon.number_suffix or "").lower())
 
 
 def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any]:
@@ -539,6 +626,9 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
                     p_id_eff = min(p_id_eff, 0.85)
             elif sv_status == "confirmed_match":
                 p_id_eff = max(top_p_id, 0.95)
+                vsi = view_set_identity(sv, p_conf=p_id_eff, kind=kind, scope=scope)
+                if vsi is not None:
+                    p_id_eff, identity_note = vsi
             elif sv_epc_refutation:
                 # Street View ruled out the EPC record, not the licence finding: the door
                 # it points at was checked against the register (door_licensed) and is
@@ -596,6 +686,9 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
                 )
             elif sv_status == "confirmed_match":
                 p_id_eff = max(top_p_id, 0.95)
+                vsi = view_set_identity(sv, p_conf=p_id_eff, kind=kind, scope=scope)
+                if vsi is not None:
+                    p_id_eff, identity_note = vsi
             else:
                 p_id_eff = top_p_id
                 if has_blind_spot:
@@ -1095,7 +1188,17 @@ def recalibrate_payload(
     *,
     corpus_counts_by_agent: dict[str, int] | None = None,
 ) -> dict[str, Any]:
-    """Recalibrate a complete Landlord Radar payload and recompute rollups."""
+    """Calibrate a raw Landlord Radar payload (webapp.build_site_payload) and recompute rollups.
+
+    Runs exactly once per raw payload: calibration overwrites fields it also reads
+    (max_p_joint, top_p_identity, top_p_breach, flag_kinds, refuted_flags, addresses),
+    so a second pass recovers breach probabilities from calibrated numbers and moves
+    verdicts. An already calibrated payload is refused.
+    """
+    if any("calibrated_flags" in p for p in raw_data.get("properties") or []):
+        raise ValueError(
+            "payload is already calibrated; calibrate the raw export (webapp.build_site_payload) exactly once"
+        )
     data = copy.deepcopy(raw_data)
     audit_date = str(data.get("generated_at") or dt.date.today().isoformat())[:10]
 
@@ -1424,12 +1527,22 @@ def sanitise_public_payload(
             p["evidence"] = [_scrub_text(str(item)) for item in p["evidence"]]
         # The candidate list stays private; a door run that carries a finding is published
         # with its houses' Street View photos, so the claim can be checked by eye.
-        run_note = next((f.get("identity_note") for f in active_flags if f.get("identity_note")), None)
+        run_note = next((f.get("identity_note") for f in active_flags
+                         if str(f.get("identity_note") or "").startswith("Street View narrows")), None)
         run = public_door_run(sv, run_note) if run_note and sv.get("candidate_cluster") else None
         if run:
             sv["door_run"] = run
         sv.pop("candidate_cluster", None)
         sv.pop("run_img_rels", None)
+        pairs = view_set_shares(sv) if sv.get("view_set") else None
+        if pairs:
+            sv["view_set"] = {"houses": [
+                {"door": h.get("door"), "role": h.get("role"), "address": display_address(h.get("address")),
+                 "licensed": bool(h.get("licensed")), "epc_band": h.get("epc_band"),
+                 "photo_checked": h.get("vision_share") is not None, "share": round(x, 4)}
+                for h, x in pairs]}
+        else:
+            sv.pop("view_set", None)
         prettify_property_text(p)
         kept_props.append(p)
 

@@ -1218,6 +1218,43 @@ a {
   gap: 8px;
 }
 
+.sv-frame-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.72rem;
+}
+
+.sv-frame-table th,
+.sv-frame-table td {
+  text-align: left;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.sv-frame-table th {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.sv-frame-match td {
+  font-weight: 700;
+}
+
+.sv-frame-role {
+  font-weight: 400;
+  color: var(--text-2);
+}
+
+.method-formula {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+}
+
 .sv-evidence-block {
   margin: 10px 0;
 }
