@@ -1,0 +1,41 @@
+{
+  "current_matcher": {
+    "window_3_houses": {
+      "n": 467,
+      "top1": 0.413,
+      "mean_ll": -1.2935,
+      "uniform_ll": -1.3398,
+      "pair_auc": 0.627,
+      "tau": 0.2168
+    },
+    "all_neighbours": {
+      "n": 480,
+      "top1": 0.335,
+      "mean_ll": -1.7791,
+      "uniform_ll": -1.9046,
+      "pair_auc": 0.664,
+      "tau": 0.1388
+    }
+  },
+  "finetuned_cv": {
+    "window_3_houses": {
+      "n": 467,
+      "top1": 0.478,
+      "mean_ll": -1.2217,
+      "uniform_ll": -1.3398,
+      "pair_auc": 0.658,
+      "tau": 0.3388
+    },
+    "all_neighbours": {
+      "n": 480,
+      "top1": 0.369,
+      "mean_ll": -1.7,
+      "uniform_ll": -1.9046,
+      "pair_auc": 0.692,
+      "tau": 0.2711
+    }
+  },
+  "blocks": 4,
+  "epochs": 4,
+  "n_trials": 480
+}

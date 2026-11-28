@@ -1,0 +1,75 @@
+{
+  "n_trials": 480,
+  "current_matcher": {
+    "window_3_houses": {
+      "n": 467,
+      "top1": 0.413,
+      "mean_ll": -1.2935,
+      "uniform_ll": -1.3398,
+      "pair_auc": 0.627,
+      "tau": 0.2168
+    },
+    "all_neighbours": {
+      "n": 480,
+      "top1": 0.335,
+      "mean_ll": -1.7791,
+      "uniform_ll": -1.9046,
+      "pair_auc": 0.664,
+      "tau": 0.1388
+    }
+  },
+  "dinov2_raw_cosine": {
+    "window_3_houses": {
+      "n": 467,
+      "top1": 0.394,
+      "mean_ll": -1.2976,
+      "uniform_ll": -1.3398,
+      "pair_auc": 0.6,
+      "tau": 0.2168
+    },
+    "all_neighbours": {
+      "n": 480,
+      "top1": 0.298,
+      "mean_ll": -1.7986,
+      "uniform_ll": -1.9046,
+      "pair_auc": 0.642,
+      "tau": 0.1388
+    }
+  },
+  "trained_head_cv": {
+    "window_3_houses": {
+      "n": 467,
+      "top1": 0.405,
+      "mean_ll": -1.2786,
+      "uniform_ll": -1.3398,
+      "pair_auc": 0.608,
+      "tau": 15.0463
+    },
+    "all_neighbours": {
+      "n": 480,
+      "top1": 0.292,
+      "mean_ll": -1.7907,
+      "uniform_ll": -1.9046,
+      "pair_auc": 0.634,
+      "tau": 12.0371
+    }
+  },
+  "trained_combiner_cv": {
+    "window_3_houses": {
+      "n": 467,
+      "top1": 0.439,
+      "mean_ll": -1.263,
+      "uniform_ll": -1.3398,
+      "pair_auc": 0.648,
+      "tau": 1.2925
+    },
+    "all_neighbours": {
+      "n": 480,
+      "top1": 0.356,
+      "mean_ll": -1.725,
+      "uniform_ll": -1.9046,
+      "pair_auc": 0.689,
+      "tau": 1.034
+    }
+  }
+}
