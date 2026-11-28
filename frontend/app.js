@@ -1009,7 +1009,10 @@
       </div>
     `;
 
-    const summaryNote = sv.status === "refuted_wrong_uprn"
+    const runShown = Boolean(sv.door_run && (sv.door_run.houses || []).some((h) => h.img_rel));
+    const summaryNote = sv.status === "refuted_wrong_uprn" && runShown
+      ? `<div class="sv-summary-box"><strong>No single house matched:</strong> the photo didn't match the first house suggested for this advert, but Street View narrowed it to the next-door houses shown above. We don't name one of them, so the location stays at street level (<strong>${esc(dispAddr)}</strong>).</div>`
+      : sv.status === "refuted_wrong_uprn"
       ? `<div class="sv-summary-box"><strong>Candidate door ruled out:</strong> Street View matching ruled out the first candidate door, so the location stays at street level (<strong>${esc(dispAddr)}</strong>). ${(p.flag_kinds || []).some((k) => k.startsWith("no_licence_"))
           ? "The licence alert still stands because no building on this street holds a matching HMO licence."
           : "The remaining alert is about the advert itself, so it doesn't depend on which house it is."}</div>`

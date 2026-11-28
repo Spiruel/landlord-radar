@@ -5469,9 +5469,16 @@ def build_site_payload(
     conn = connect(Path(store_path))
     try:
         raw_payload = build_frontend_payload(conn, calibrate=False)
-        # Houses next door that a confirmed match's advert photo could also show.
         for prop in raw_payload.get("properties", []):
             sv = prop.get("sv_verification")
+            # verified_at is stored as UTC (store.upsert_streetview_verifications); say so.
+            if sv and sv.get("verified_at") is not None:
+                va = sv["verified_at"]
+                va = va.isoformat() if hasattr(va, "isoformat") else str(va).replace(" ", "T")
+                if not re.search(r"(Z|[+-]\d\d:\d\d)$", va):
+                    va += "+00:00"
+                sv["verified_at"] = va
+            # Houses next door that a confirmed match's advert photo could also show.
             if sv and sv.get("status") == "confirmed_match":
                 vs = view_set(conn, sv, prop.get("street_key"), prop.get("postcode_outward"))
                 if vs:

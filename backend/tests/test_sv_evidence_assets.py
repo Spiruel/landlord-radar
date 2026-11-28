@@ -130,3 +130,10 @@ def test_no_neighbours_in_frame_leaves_the_match_alone():
     sv = _frame()
     sv["view_set"]["houses"] = [h for h in sv["view_set"]["houses"] if h["role"] == "match"]
     assert view_set_identity(sv, p_conf=0.95, kind="no_licence_selective", scope="licence") is None
+
+
+def test_short_house_label_names_the_building():
+    from landlord_radar.sv_assets import short_house_label
+
+    assert short_house_label(8, "ullet rd", "Flat 4, 8 Ullet Road, Princes Park") == "8 Ullet Road"
+    assert short_house_label(None, None, "8 ULLET ROAD") == "8 Ullet Road"

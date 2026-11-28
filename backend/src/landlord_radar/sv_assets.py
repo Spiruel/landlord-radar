@@ -75,10 +75,18 @@ def publish_evidence_assets(sv: dict[str, Any], listing_id: str, cache_dir: Path
             sv["door_number_read"] = m.group(1)
 
 
+def short_house_label(door: Any, street_key: str | None, address: str | None) -> str | None:
+    """'8 Ullet Road' rather than 'Flat 4, 8 Ullet Road, Princes Park': the building, not the flat."""
+    from landlord_radar.normalise import display_address, display_street
+
+    if door is None:
+        return display_address(address)
+    street = display_street(street_key, address) if street_key else None
+    return f"{door} {street}" if street else display_address(address)
+
+
 def public_door_run(sv: dict[str, Any], note: str) -> dict[str, Any] | None:
     """The door run as published: its houses with their Street View photos and probabilities."""
-    from landlord_radar.normalise import display_address
-
     members = run_members(sv)
     rels = sv.get("run_img_rels") or {}
     if not members:
@@ -90,7 +98,7 @@ def public_door_run(sv: dict[str, Any], note: str) -> dict[str, Any] | None:
         "n_candidates": int(info.get("n_candidates") or 0),
         "mass": float((info.get("cluster") or {}).get("mass") or 0.0),
         "houses": [
-            {"door": m.get("door"), "address": display_address(m.get("address")),
+            {"door": m.get("door"), "address": short_house_label(m.get("door"), m.get("street_key"), m.get("address")),
              "posterior": m.get("posterior"), "img_rel": rels.get(str(m.get("uprn") or ""))}
             for m in members
         ],

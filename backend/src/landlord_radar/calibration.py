@@ -20,7 +20,7 @@ from typing import Any
 from uidgen.data import adjectives as _UIDGEN_ADJECTIVES, nouns as _UIDGEN_NOUNS
 
 from landlord_radar.normalise import display_address, display_street, normalise_address
-from landlord_radar.sv_assets import public_door_run
+from landlord_radar.sv_assets import public_door_run, short_house_label
 
 PRS_EXEMPTIONS_URL = "https://www.view-energy-efficiency-exemptions.service.gov.uk/"
 EPC_TYPE_OF_PROPERTY_URL = "https://find-energy-certificate.service.gov.uk/find-a-certificate/type-of-property"
@@ -394,10 +394,11 @@ def view_set_identity(sv: dict[str, Any], *, p_conf: float, kind: str, scope: st
 
     covered = sum(x for h, x in pairs if holds(h))
     p = _clamp(float(p_conf), 0.0, 1.0) * covered
-    from landlord_radar.normalise import display_address as _disp
+    def _disp(h: dict[str, Any]) -> str:
+        return short_house_label(h.get("door"), h.get("street_key"), h.get("address")) or f"door {h.get('door')}"
 
     nbrs = [h for h, _ in pairs if h.get("role") != "match"]
-    names = " and ".join(_disp(h.get("address")) or f"door {h.get('door')}" for h in nbrs)
+    names = " and ".join(_disp(h) for h in nbrs)
     against = [(h, x) for h, x in pairs if not holds(h)]
     if not against:
         if scope == "licence":
@@ -415,7 +416,7 @@ def view_set_identity(sv: dict[str, Any], *, p_conf: float, kind: str, scope: st
                    else "has an EPC of band E or better" if st is False
                    else "has no EPC record to check" if kind == "mees_breach"
                    else "hasn't had its own records checked")
-            bits.append(f"{_disp(h.get('address')) or 'door ' + str(h.get('door'))} {why} ({x:.0%} chance the let is that house)")
+            bits.append(f"{_disp(h)} {why} ({x:.0%} chance the let is that house)")
         note = ("The advert photo may also show the house next door. " + "; ".join(bits)
                 + ", so the finding is less certain than the match alone suggests.")
     return round(p, 4), note
@@ -1534,10 +1535,12 @@ def sanitise_public_payload(
             sv["door_run"] = run
         sv.pop("candidate_cluster", None)
         sv.pop("run_img_rels", None)
+        sv.pop("rejected_epc_address", None)  # internal: the door Street View ruled out
         pairs = view_set_shares(sv) if sv.get("view_set") else None
         if pairs:
             sv["view_set"] = {"houses": [
-                {"door": h.get("door"), "role": h.get("role"), "address": display_address(h.get("address")),
+                {"door": h.get("door"), "role": h.get("role"),
+                 "address": short_house_label(h.get("door"), h.get("street_key"), h.get("address")),
                  "licensed": bool(h.get("licensed")), "epc_band": h.get("epc_band"),
                  "photo_checked": h.get("vision_share") is not None, "share": round(x, 4)}
                 for h, x in pairs]}

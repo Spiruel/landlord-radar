@@ -2527,11 +2527,11 @@ def upsert_streetview_verifications(conn: duckdb.DuckDBPyConnection, rows: list[
     update_set = ", ".join(f"{c} = excluded.{c}" for c in cols if c != "listing_id")
     conn.execute(
         f"""
-        INSERT INTO streetview_verifications ({col_csv})
-        SELECT {col_csv} FROM _sv_rows
+        INSERT INTO streetview_verifications ({col_csv}, verified_at)
+        SELECT {col_csv}, (now() AT TIME ZONE 'UTC') FROM _sv_rows
         ON CONFLICT (listing_id) DO UPDATE SET
             {update_set},
-            verified_at = now()
+            verified_at = (now() AT TIME ZONE 'UTC')
         """
     )
     conn.unregister("_sv_rows")

@@ -130,7 +130,7 @@ def view_set(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], street_key: st
         d = dist(h)
         if role != "match" and d > NEIGHBOUR_MAX_M:
             continue
-        out.append({"door": h["door"], "role": role, "address": h["address"], "uprn": h["uprn"],
+        out.append({"door": h["door"], "role": role, "address": h["address"], "street_key": street_key, "uprn": h["uprn"],
                     "licensed": h["door"] in licensed, "epc_band": h["epc_band"],
                     "vision_share": shares.get(h["door"]), "dist_m": round(d, 1)})
     return {"step": step, "houses": out}
