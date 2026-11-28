@@ -53,6 +53,7 @@ import pandas as pd
 from PIL import Image
 import requests
 
+from landlord_radar.door_numbers import doors_near, ocr_available, pick_door, read_numbers
 from landlord_radar.normalise import normalise_address
 from landlord_radar.store import (
     list_pipeline_runs,
@@ -2205,6 +2206,7 @@ def verify_listing_via_streetview(
         best_ext_img: Image.Image | None = None
         best_ext_path: Path | None = None
 
+        outside_photos: list[Path] = []
         photo_urls = list(profile.photo_urls[:max_gallery_photos])
         if not photo_urls:
             # Advert taken down (or the page didn't load): use the photos saved last time.
@@ -2227,6 +2229,8 @@ def verify_listing_via_streetview(
                 continue
 
             ext_eval = model.classify_exterior_photo(p_img, photo_url=p_url, caption=cap)
+            if ext_eval.confidence >= 0.35:
+                outside_photos.append(local_photo_path)
             if best_ext_score is None or ext_eval.confidence > best_ext_score.confidence:
                 best_ext_score = ext_eval
                 if ext_eval.is_exterior:
@@ -2235,6 +2239,15 @@ def verify_listing_via_streetview(
                     p_img.save(best_ext_path, format="JPEG", quality=90)
 
         has_exterior = bool(best_ext_score is not None and best_ext_score.is_exterior and best_ext_img is not None)
+
+        # 5b. A house number shown in the advert's own photos (door, plaque, bins) that fits a
+        # door on the listing's street near the pin (door_numbers.py; macOS OCR only).
+        door_pick: tuple[dict[str, Any], dict[str, Any]] | None = None
+        if outside_photos and ocr_available():
+            readings = read_numbers(outside_photos)
+            if readings:
+                by_number = {r["number"]: doors_near(conn, pin_lat, pin_lng, r["number"]) for r in readings}
+                door_pick = pick_door(readings, by_number, stored_street)
 
         # 6. Stage 2 Local Vision Model: walk down the street to find contrasting house(s)
         target_sim: float | None = None
@@ -2265,6 +2278,10 @@ def verify_listing_via_streetview(
                 listing_outward=stored_outward, advert_band=stored_band, flag_kinds=flag_kinds,
                 ray_candidates=ray_candidates, top_ray=top_ray, reverse_door=pano_graph.inferred_door_number,
             )
+            if door_pick is not None:
+                dn = door_pick[1]
+                seeds = [CandidateSeed("door_number", str(dn["street_key"]), str(dn["outward"]),
+                                       int(door_pick[0]["number"]), str(dn["uprn"]))] + seeds
             houses = seeded_candidate_houses(conn, seeds, pin_lat=pin_lat, pin_lng=pin_lng)
             if not houses:  # no seed lands on a numbered street: fall back to houses near the pin
                 houses = street_houses_near(
@@ -2322,6 +2339,7 @@ def verify_listing_via_streetview(
         match_source = "pin_target" if is_confirmed_frontage else None
         sweep_note: str | None = None
         sweep_winner: SweepFrontage | None = None
+        door_number_confirmed = False
         if street_sweep and has_exterior and best_ext_img is not None and not is_confirmed_frontage:
             sweep = house_views
             if trained is not None:
@@ -2332,6 +2350,20 @@ def verify_listing_via_streetview(
             else:
                 winner, runner_up = pick_sweep_match(sweep, other_similarities=[])
                 ranked = sorted(sweep, key=lambda x: -x.similarity)
+            number_view = None
+            if door_pick is not None:
+                number_view = next((v for v in sweep if v.uprn == str(door_pick[1]["uprn"])), None) or next(
+                    (v for v in sweep if v.door == int(door_pick[0]["number"])
+                     and v.street_key == door_pick[1]["street_key"]), None)
+            if number_view is not None:
+                others = [v.similarity for v in sweep if v is not number_view and v.similarity == v.similarity]
+                best_other = max(others) if others else None
+                contradicted = number_view.similarity < REFUTE_MAX_SIMILARITY or (
+                    best_other is not None and number_view.similarity - best_other < REFUTE_MARGIN)
+                if not contradicted:
+                    winner, runner_up = number_view, best_other
+                    ranked = [number_view] + sorted((v for v in sweep if v is not number_view),
+                                                    key=lambda x: -x.similarity)
             seed_desc = ", ".join(
                 f"{src} {', '.join(str(x.door) for x in seeds if x.source == src)}"
                 for src in dict.fromkeys(x.source for x in seeds)
@@ -2372,7 +2404,11 @@ def verify_listing_via_streetview(
                 top_ray = next((r for r in w_rays if r.uprn == winner.uprn), None)
                 ray_candidates = w_rays
                 is_confirmed_frontage = True
-                match_source = "street_sweep"
+                door_number_confirmed = number_view is not None and winner is number_view
+                same_as_first = door_number_confirmed and (
+                    (target_uprn and winner.uprn == target_uprn) or (target_door is not None and winner.door == target_door))
+                # The first suggested house turned out right: its own findings stand ("pin_target").
+                match_source = "pin_target" if same_as_first else ("door_number" if door_number_confirmed else "street_sweep")
                 pano_graph = StreetViewPanoGraph(
                     panoid=winner.panoid, lat=winner.lat, lng=winner.lng,
                     reverse_address=winner.address, reverse_locality=pano_graph.reverse_locality,
@@ -2385,12 +2421,26 @@ def verify_listing_via_streetview(
         status = "confirmed_match" if has_exterior else "no_exterior_photo"
         ev_parts: list[str] = []
 
+        if door_pick is not None:
+            rd, dd = door_pick
+            ev_parts.append(
+                f"ADVERT SHOWS DOOR NUMBER: {rd['number']}{rd['suffix']} read in {', '.join(rd['photos'][:2])} "
+                f"(OCR {rd['conf']:.2f}); {dd['address']} is {dd['dist_m']} m from the pin"
+                + ("; Street View of that door agrees with the advert photo" if door_number_confirmed else
+                   "; Street View could not confirm the frontage, so the door is used for the register and EPC "
+                   "lookups but not as a confirmed match")
+            )
         # Determine the resolved door number and address from camera raycast or Street View
         resolved_door: int | None = None
         resolved_address: str | None = None
         if sweep_winner is not None:
             resolved_door = sweep_winner.door
             resolved_address = sweep_winner.address
+        elif door_pick is not None:
+            # The advert's own photo shows this number: it outranks the pin's geometry even
+            # where Street View couldn't confirm the frontage (blocked or badly aimed views).
+            resolved_door = int(door_pick[0]["number"])
+            resolved_address = str(door_pick[1]["address"])
         elif top_ray is not None and top_ray.epc_primary_number is not None:
             resolved_door = int(top_ray.epc_primary_number)
             resolved_address = top_ray.epc_address

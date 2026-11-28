@@ -471,7 +471,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
             # Street View pinned the advert to a door that is on the council register.
             refuted_reason = f"Street View matched the advert to {matched_door}, which holds a council licence."
             refuted_by_matched_door = True
-        elif sv_status == "confirmed_match" and scope == "door" and sv.get("match_source") == "street_sweep":
+        elif sv_status == "confirmed_match" and scope == "door" and sv.get("match_source") in ("street_sweep", "door_number"):
             # The finding was worked out from the first suggested house's records; the
             # advert turned out to be a different house, so it can't be carried over.
             refuted_reason = (

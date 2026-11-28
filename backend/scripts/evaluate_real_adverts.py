@@ -50,11 +50,15 @@ def softmax(xs: list[float], tau: float) -> list[float]:
 
 
 def main() -> int:
-    labels = [json.loads(line) for line in LABELS.read_text().splitlines() if line.strip()]
-    old_model = LocalFrontageVisionModel()
-    import sys
+    import argparse
 
-    weights = Path(sys.argv[1]) if len(sys.argv) > 1 else None  # a candidate model to compare; default: installed
+    ap = argparse.ArgumentParser()
+    ap.add_argument("weights", nargs="?", type=Path, help="a candidate model to compare; default: installed")
+    ap.add_argument("--labels", type=Path, default=LABELS)
+    args = ap.parse_args()
+    weights = args.weights
+    labels = [json.loads(line) for line in args.labels.read_text().splitlines() if line.strip()]
+    old_model = LocalFrontageVisionModel()
     scorer = load_frontage_scorer(weights)
     if scorer is None:
         raise SystemExit("No trained model (models/frontage_matcher.pt + .calibration.json)")
@@ -67,11 +71,12 @@ def main() -> int:
         if lab["verdict"] not in ("match", "none"):
             continue
         d = CACHE / lab["listing_id"]
-        adv = d / "openrent_exterior.jpg"
+        adv = d / lab.get("advert_photo", "openrent_exterior.jpg")
+        prefix = lab.get("view_prefix", "sweep_house_")
         # One candidate per distinct view: duplicated tiles are the same building.
         cands, seen = [], set()
         for c in lab["candidates"]:
-            f = d / f"sweep_house_{c['uprn']}.jpg"
+            f = d / f"{prefix}{c['uprn']}.jpg"
             if not f.exists():
                 continue
             key = f.read_bytes()[:4096]
@@ -134,7 +139,7 @@ def main() -> int:
         }
     out = {"labels": str(LABELS), "report": report, "listings": per_listing}
     (ROOT / "data" / "vision_model").mkdir(parents=True, exist_ok=True)
-    name = f"real_adverts_{weights.stem}.json" if weights else "real_adverts.json"
+    name = f"real_adverts_{args.labels.stem}_{weights.stem if weights else 'installed'}.json"
     (ROOT / "data" / "vision_model" / name).write_text(json.dumps(out, indent=2))
     print(json.dumps(report, indent=2))
     return 0

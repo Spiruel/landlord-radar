@@ -54,3 +54,4 @@ data/register_desk_jobs/
 
 # Frontage matcher training: cached features and weights are rebuilt by the scripts
 data/vision_model/*.pt
+data/bin/

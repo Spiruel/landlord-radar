@@ -1,0 +1,362 @@
+{
+  "labels": "/Users/sambancroft/Documents/landlord-radar/backend/data/vision_calibration/real_advert_labels.jsonl",
+  "report": {
+    "current": {
+      "match_listings": 14,
+      "top_house_right_pct": 35.7,
+      "top_house_right_pct_high_confidence_labels": 35.7,
+      "mean_probability_on_right_house": 0.197,
+      "mean_even_share": 0.176,
+      "confirmed_right": 0,
+      "confirmed_wrong": 0,
+      "none_listings": 0,
+      "none_wrongly_confirmed": 0
+    },
+    "trained": {
+      "match_listings": 14,
+      "top_house_right_pct": 35.7,
+      "top_house_right_pct_high_confidence_labels": 35.7,
+      "mean_probability_on_right_house": 0.219,
+      "mean_even_share": 0.176,
+      "confirmed_right": 0,
+      "confirmed_wrong": 0,
+      "none_listings": 0,
+      "none_wrongly_confirmed": 0
+    },
+    "combined": {
+      "match_listings": 14,
+      "top_house_right_pct": 42.9,
+      "top_house_right_pct_high_confidence_labels": 42.9,
+      "mean_probability_on_right_house": 0.22,
+      "mean_even_share": 0.176,
+      "confirmed_right": 0,
+      "confirmed_wrong": 0,
+      "none_listings": 0,
+      "none_wrongly_confirmed": 0
+    }
+  },
+  "listings": [
+    {
+      "listing_id": "openrent-2037720",
+      "verdict": "match",
+      "n": 4,
+      "current": {
+        "top_door": 63,
+        "top_right": false,
+        "p_top": 0.272,
+        "confirmed": false
+      },
+      "trained": {
+        "top_door": 67,
+        "top_right": true,
+        "p_top": 0.315,
+        "confirmed": false
+      },
+      "combined": {
+        "top_door": 67,
+        "top_right": true,
+        "p_top": 0.302,
+        "confirmed": false
+      }
+    },
+    {
+      "listing_id": "openrent-2660011",
+      "verdict": "match",
+      "n": 6,
+      "current": {
+        "top_door": 38,
+        "top_right": false,
+        "p_top": 0.192,
+        "confirmed": false
+      },
+      "trained": {
+        "top_door": 46,
+        "top_right": false,
+        "p_top": 0.212,
+        "confirmed": false
+      },
+      "combined": {
+        "top_door": 46,
+        "top_right": false,
+        "p_top": 0.206,
+        "confirmed": false
+      }
+    },
+    {
+      "listing_id": "openrent-2661059",
+      "verdict": "match",
+      "n": 7,
+      "current": {
+        "top_door": 85,
+        "top_right": false,
+        "p_top": 0.157,
+        "confirmed": false
+      },
+      "trained": {
+        "top_door": 87,
+        "top_right": false,
+        "p_top": 0.152,
+        "confirmed": false
+      },
+      "combined": {
+        "top_door": 87,
+        "top_right": false,
+        "p_top": 0.153,
+        "confirmed": false
+      }
+    },
+    {
+      "listing_id": "openrent-2858828",
+      "verdict": "match",
+      "n": 5,
+      "current": {
+        "top_door": 607,
+        "top_right": false,
+        "p_top": 0.271,
+        "confirmed": false
+      },
+      "trained": {
+        "top_door": 609,
+        "top_right": true,
+        "p_top": 0.393,
+        "confirmed": false
+      },
+      "combined": {
+        "top_door": 609,
+        "top_right": true,
+        "p_top": 0.357,
+        "confirmed": false
+      }
+    },
+    {
+      "listing_id": "openrent-2933491",
+      "verdict": "match",
+      "n": 6,
+      "current": {
+        "top_door": 60,
+        "top_right": false,
+        "p_top": 0.202,
+        "confirmed": false
+      },
+      "trained": {
+        "top_door": 58,
+        "top_right": false,
+        "p_top": 0.217,
+        "confirmed": false
+      },
+      "combined": {
+        "top_door": 58,
+        "top_right": false,
+        "p_top": 0.218,
+        "confirmed": false
+      }
+    },
+    {
+      "listing_id": "openrent-2945417",
+      "verdict": "match",
+      "n": 7,
+      "current": {
+        "top_door": 99,
+        "top_right": false,
+        "p_top": 0.176,
+        "confirmed": false
+      },
+      "trained": {
+        "top_door": 95,
+        "top_right": false,
+        "p_top": 0.22,
+        "confirmed": false
+      },
+      "combined": {
+        "top_door": 95,
+        "top_right": false,
+        "p_top": 0.222,
+        "confirmed": false
+      }
+    },
+    {
+      "listing_id": "openrent-2983641",
+      "verdict": "match",
+      "n": 7,
+      "current": {
+        "top_door": 31,
+        "top_right": true,
+        "p_top": 0.174,
+        "confirmed": false
+      },
+      "trained": {
+        "top_door": 31,
+        "top_right": true,
+        "p_top": 0.165,
+        "confirmed": false
+      },
+      "combined": {
+        "top_door": 31,
+        "top_right": true,
+        "p_top": 0.17,
+        "confirmed": false
+      }
+    },
+    {
+      "listing_id": "openrent-3007323",
+      "verdict": "match",
+      "n": 7,
+      "current": {
+        "top_door": 171,
+        "top_right": true,
+        "p_top": 0.23,
+        "confirmed": false
+      },
+      "trained": {
+        "top_door": 165,
+        "top_right": false,
+        "p_top": 0.172,
+        "confirmed": false
+      },
+      "combined": {
+        "top_door": 165,
+        "top_right": false,
+        "p_top": 0.171,
+        "confirmed": false
+      }
+    },
+    {
+      "listing_id": "openrent-3007479",
+      "verdict": "match",
+      "n": 6,
+      "current": {
+        "top_door": 49,
+        "top_right": true,
+        "p_top": 0.281,
+        "confirmed": false
+      },
+      "trained": {
+        "top_door": 43,
+        "top_right": false,
+        "p_top": 0.221,
+        "confirmed": false
+      },
+      "combined": {
+        "top_door": 49,
+        "top_right": true,
+        "p_top": 0.22,
+        "confirmed": false
+      }
+    },
+    {
+      "listing_id": "openrent-3023990",
+      "verdict": "match",
+      "n": 5,
+      "current": {
+        "top_door": 329,
+        "top_right": false,
+        "p_top": 0.225,
+        "confirmed": false
+      },
+      "trained": {
+        "top_door": 329,
+        "top_right": false,
+        "p_top": 0.226,
+        "confirmed": false
+      },
+      "combined": {
+        "top_door": 329,
+        "top_right": false,
+        "p_top": 0.23,
+        "confirmed": false
+      }
+    },
+    {
+      "listing_id": "openrent-3030465",
+      "verdict": "match",
+      "n": 7,
+      "current": {
+        "top_door": 128,
+        "top_right": false,
+        "p_top": 0.389,
+        "confirmed": false
+      },
+      "trained": {
+        "top_door": 128,
+        "top_right": false,
+        "p_top": 0.28,
+        "confirmed": false
+      },
+      "combined": {
+        "top_door": 128,
+        "top_right": false,
+        "p_top": 0.327,
+        "confirmed": false
+      }
+    },
+    {
+      "listing_id": "openrent-3033288",
+      "verdict": "match",
+      "n": 7,
+      "current": {
+        "top_door": 85,
+        "top_right": false,
+        "p_top": 0.157,
+        "confirmed": false
+      },
+      "trained": {
+        "top_door": 87,
+        "top_right": false,
+        "p_top": 0.152,
+        "confirmed": false
+      },
+      "combined": {
+        "top_door": 87,
+        "top_right": false,
+        "p_top": 0.153,
+        "confirmed": false
+      }
+    },
+    {
+      "listing_id": "openrent-3076460",
+      "verdict": "match",
+      "n": 4,
+      "current": {
+        "top_door": 77,
+        "top_right": true,
+        "p_top": 0.298,
+        "confirmed": false
+      },
+      "trained": {
+        "top_door": 77,
+        "top_right": true,
+        "p_top": 0.324,
+        "confirmed": false
+      },
+      "combined": {
+        "top_door": 77,
+        "top_right": true,
+        "p_top": 0.328,
+        "confirmed": false
+      }
+    },
+    {
+      "listing_id": "openrent-3109377",
+      "verdict": "match",
+      "n": 5,
+      "current": {
+        "top_door": 5,
+        "top_right": true,
+        "p_top": 0.437,
+        "confirmed": false
+      },
+      "trained": {
+        "top_door": 5,
+        "top_right": true,
+        "p_top": 0.454,
+        "confirmed": false
+      },
+      "combined": {
+        "top_door": 5,
+        "top_right": true,
+        "p_top": 0.487,
+        "confirmed": false
+      }
+    }
+  ]
+}
