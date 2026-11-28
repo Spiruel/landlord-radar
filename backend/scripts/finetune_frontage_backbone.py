@@ -88,6 +88,7 @@ def main() -> int:
     ap.add_argument("--cv", action="store_true")
     ap.add_argument("--fit-all", action="store_true")
     ap.add_argument("--out", type=Path, default=DEFAULT_WEIGHTS)
+    ap.add_argument("--seed", type=int, default=0, help="training seed for --fit-all")
     args = ap.parse_args()
     dev = T.device()
     trials = T.load_trials()
@@ -96,7 +97,7 @@ def main() -> int:
     tag = f"{args.backbone.split('/')[-1]}_b{args.blocks}_e{args.epochs}_n{len(trials)}"
     print(f"{len(trials)} trials, {tag}", flush=True)
     imgs = {t["uprn"]: trial_images(t) for t in trials}
-    rng = random.Random(7)
+    rng = random.Random(7 + args.seed)
 
     if args.cv:
         order = list(range(len(trials)))
@@ -120,8 +121,8 @@ def main() -> int:
         (T.OUT / f"cv_{tag}.json").write_text(json.dumps({**report, "rows": rows}))
 
     if args.fit_all:
-        net = fit(args, trials, imgs, dev, rng, seed=0)
-        save_trained(net, args.out, meta={"tag": tag, "n_trials": len(trials), "epochs": args.epochs,
+        net = fit(args, trials, imgs, dev, rng, seed=args.seed)
+        save_trained(net, args.out, meta={"tag": tag, "n_trials": len(trials), "epochs": args.epochs, "seed": args.seed,
                                           "lr": args.lr, "trained_on": "data/vision_calibration/trials.jsonl"})
         print(f"Saved {args.out} ({args.out.stat().st_size / 1e6:.1f} MB)")
     return 0

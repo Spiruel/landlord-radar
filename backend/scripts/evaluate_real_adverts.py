@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Score the frontage matchers on real advert photos with hand-checked answers.
 
-    uv run python scripts/evaluate_real_adverts.py
+    uv run python scripts/evaluate_real_adverts.py                     # the installed model
+    uv run python scripts/evaluate_real_adverts.py path/to/model.pt    # a candidate (needs .calibration.json beside it)
 
 data/vision_calibration/real_advert_labels.jsonl holds, per listing, the candidate
 houses the Street View check viewed and a visual verdict on which of them (if any) is
@@ -51,7 +52,10 @@ def softmax(xs: list[float], tau: float) -> list[float]:
 def main() -> int:
     labels = [json.loads(line) for line in LABELS.read_text().splitlines() if line.strip()]
     old_model = LocalFrontageVisionModel()
-    scorer = load_frontage_scorer()
+    import sys
+
+    weights = Path(sys.argv[1]) if len(sys.argv) > 1 else None  # a candidate model to compare; default: installed
+    scorer = load_frontage_scorer(weights)
     if scorer is None:
         raise SystemExit("No trained model (models/frontage_matcher.pt + .calibration.json)")
     cal = scorer.calibration
@@ -130,7 +134,8 @@ def main() -> int:
         }
     out = {"labels": str(LABELS), "report": report, "listings": per_listing}
     (ROOT / "data" / "vision_model").mkdir(parents=True, exist_ok=True)
-    (ROOT / "data" / "vision_model" / "real_adverts.json").write_text(json.dumps(out, indent=2))
+    name = f"real_adverts_{weights.stem}.json" if weights else "real_adverts.json"
+    (ROOT / "data" / "vision_model" / name).write_text(json.dumps(out, indent=2))
     print(json.dumps(report, indent=2))
     return 0
 

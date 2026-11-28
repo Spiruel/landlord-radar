@@ -1809,6 +1809,10 @@ def candidate_posterior(views: list[SweepFrontage], *, temperature: float = VISI
         xs, temperature = [float(v.combined) for v in views], 1.0
     else:
         xs = [v.similarity for v in views]
+    ok = [x for x in xs if x == x]
+    if not ok:
+        return [1.0 / len(xs)] * len(xs)
+    xs = [x if x == x else min(ok) for x in xs]  # NaN: a failed comparison, the least similar
     top = max(xs)
     w = [math.exp((x - top) / temperature) for x in xs]
     z = sum(w)
@@ -1871,7 +1875,11 @@ def apply_trained_scores(
     cal = scorer.calibration
     wo, wn = float(cal["combine_old_weight"]), float(cal["combine_new_weight"])
     new = scorer.similarities(advert, imgs)
-    return [replace(v, combined=wo * v.similarity + wn * n) for v, n in zip(views, new)], cal
+    # A comparison that failed (NaN) counts as the least similar view, not as a poison pill.
+    ok = [v.similarity for v in views if v.similarity == v.similarity]
+    floor = min(ok) if ok else 0.0
+    return [replace(v, combined=wo * (v.similarity if v.similarity == v.similarity else floor) + wn * n)
+            for v, n in zip(views, new)], cal
 
 
 def trained_decision(

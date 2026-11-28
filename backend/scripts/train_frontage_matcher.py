@@ -60,8 +60,11 @@ def load_trials() -> list[dict]:
         t["_negs"] = negs
         # Door gaps are known only when every neighbour's image was saved in order.
         t["_gaps"] = [g["door_gap"] for g in t["negatives"]] if len(negs) == len(t["negatives"]) else None
-        t["_old_pos"] = t["positive"]["total_similarity"]
-        t["_old_negs"] = [g["total_similarity"] for g in t["negatives"]] if t["_gaps"] else None
+        olds = [t["positive"]["total_similarity"]] + [g["total_similarity"] for g in t["negatives"]]
+        ok = [x for x in olds if x is not None and x == x]
+        olds = [x if (x is not None and x == x) else (min(ok) if ok else 0.0) for x in olds]  # NaN: failed comparison
+        t["_old_pos"] = olds[0]
+        t["_old_negs"] = olds[1:] if t["_gaps"] else None
         out.append(t)
     # One trial per house; later runs may repeat a house.
     seen, uniq = set(), []

@@ -71,7 +71,11 @@ def window_sets(rows: list[dict], combine: tuple[float, float] | None = None) ->
             continue
         if combine:
             wo, wn = combine
-            sc = [wo * r["old_target"] + wn * r["target"]] + [wo * r["old_negs"][i] + wn * r["negs"][i] for i in idx]
+            old = [r["old_target"]] + [r["old_negs"][i] for i in idx]
+            ok = [x for x in old if x == x]
+            old = [x if x == x else (min(ok) if ok else 0.0) for x in old]  # NaN: failed comparison
+            new = [r["target"]] + [r["negs"][i] for i in idx]
+            sc = [wo * o + wn * n for o, n in zip(old, new)]
         else:
             sc = [r["target"]] + [r["negs"][i] for i in idx]
         out.append({"scores": sc, "gaps": [0] + [r["gaps"][i] for i in idx]})
