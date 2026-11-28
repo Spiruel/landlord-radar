@@ -109,7 +109,8 @@ def main() -> int:
     parser.add_argument("--street-sweep", action="store_true",
                         help="If the advert photo doesn't match the first suggested house, compare it with every "
                              "frontage along the street and accept a clear winner that has a door number.")
-    parser.add_argument("--max-gallery-photos", type=int, default=8)
+    parser.add_argument("--max-gallery-photos", type=int, default=20,
+                        help="Exterior shots are often last in the gallery")
     parser.add_argument("--only-unverified", action="store_true",
                         help="Only listings with no Street View verification at all (ignore missing-asset re-runs)")
     parser.add_argument("--ids", nargs="+", default=None,

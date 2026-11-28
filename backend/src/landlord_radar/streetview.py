@@ -958,19 +958,31 @@ def classify_exterior_photo_huggingface(
             "a photo of a side alleyway or passage beside a house",
             "a photo of an indoor room inside a house such as a bedroom, kitchen, living room, or bathroom",
             "a floorplan diagram or map",
+            "an energy performance certificate chart with coloured rating bars",
+            "a document, chart, logo or graphic with text",
         ]
         inputs = processor(text=prompts, images=image.convert("RGB"), return_tensors="pt", padding=True)
         with torch.no_grad():
             outputs = model(**inputs)
-            probs = outputs.logits_per_image.softmax(dim=-1).cpu().numpy()[0]
+            logits = outputs.logits_per_image
+            # Scores come from the original five classes, so the chart and graphic
+            # classes below act only as a gate and don't shift real photos' scores.
+            gate = logits.softmax(dim=-1).cpu().numpy()[0]
+            probs = logits[:, :5].softmax(dim=-1).cpu().numpy()[0]
             front_prob = float(probs[0])
             garden_prob = float(probs[1])
             alley_prob = float(probs[2])
             interior_prob = float(probs[3])
+            # Floor plans, EPC charts and other graphics: landlords often put them last
+            # in the gallery, and their flat colour bars once passed as frontages.
             doc_prob = float(probs[4])
+            graphic_prob = float(gate[4] + gate[5] + gate[6])
 
             rear_or_garden_prob = garden_prob + alley_prob
-            if rear_or_garden_prob > front_prob:
+            if graphic_prob > float(gate[0]):
+                reason = f"HF CLIP zero-shot: rejected plan/chart/graphic (graphic={graphic_prob:.1%}, front={float(gate[0]):.1%})"
+                front_prob = min(front_prob, 0.05)
+            elif rear_or_garden_prob > front_prob:
                 reason = (
                     f"HF CLIP zero-shot: rejected back garden/rear photo "
                     f"(garden={rear_or_garden_prob:.1%}, front={front_prob:.1%}, interior={interior_prob:.1%})"
@@ -1480,6 +1492,7 @@ class SweepFrontage:
     door: int | None = None
     address: str | None = None
     uprn: str | None = None
+    seeds: tuple[str, ...] = ()
 
 
 def street_houses_near(
@@ -1517,6 +1530,187 @@ def street_houses_near(
     return sorted(houses.values(), key=lambda h: h["dist_m"])[:limit]
 
 
+@dataclass(frozen=True)
+class CandidateSeed:
+    """A house the evidence points at, used to centre the Street View search.
+
+    `source` says which evidence: the door Street View faces from the advert pin
+    (`pin_ray`), the nearest certificated houses to the pin (`pin_nearest`), Google's
+    reverse-geocoded door (`reverse_geocode`), houses whose EPC band matches the
+    band the advert states (`advert_band`), the F/G certificate behind a MEES flag
+    (`epc_flag`) and licensed doors on the council register (`register`).
+    """
+
+    source: str
+    street_key: str
+    postcode_outward: str
+    door: int
+    uprn: str | None = None
+
+
+SEED_WINDOW_HOUSES = 3  # houses either side of each seed, same side of the street
+SEED_MAX_DIST_M = 250.0  # seeds further than this from the advert pin are ignored
+SEED_MAX_CANDIDATES = 24
+
+
+def _street_houses(conn: duckdb.DuckDBPyConnection, street_key: str, outward: str) -> list[dict[str, Any]]:
+    """Every numbered, located house on one street: one row per door (and suffix)."""
+    df = conn.execute(
+        """
+        SELECT e.uprn, e.primary_number AS door, coalesce(e.number_suffix, '') AS suffix,
+               max_by(e.address_raw, coalesce(e.lodgement_date, DATE '1970-01-01')) AS address,
+               max_by(e.current_band, coalesce(e.lodgement_date, DATE '1970-01-01')) AS band,
+               any_value(u.lat) AS lat, any_value(u.lng) AS lng
+        FROM epc_records e JOIN uprn_points u USING (uprn)
+        WHERE e.street_key = ? AND e.postcode_outward = ? AND e.primary_number IS NOT NULL
+        GROUP BY e.uprn, e.primary_number, coalesce(e.number_suffix, '')
+        """,
+        [street_key, outward],
+    ).fetchdf()
+    houses: dict[tuple[int, str], dict[str, Any]] = {}
+    for r in df.to_dict("records"):
+        key = (int(r["door"]), str(r["suffix"]))
+        # Flats in one building share a door; keep one point per door.
+        if key not in houses:
+            houses[key] = {**r, "door": int(r["door"]), "street_key": street_key, "postcode_outward": outward,
+                           "band": (str(r["band"]).upper() if pd.notna(r["band"]) else None)}
+    return list(houses.values())
+
+
+def candidate_seeds(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    pin_lat: float,
+    pin_lng: float,
+    listing_street: str,
+    listing_outward: str,
+    advert_band: str | None = None,
+    flag_kinds: set[str] | frozenset[str] = frozenset(),
+    ray_candidates: list[RaycastUprnCandidate] | None = None,
+    top_ray: RaycastUprnCandidate | None = None,
+    reverse_door: int | None = None,
+    max_dist_m: float = SEED_MAX_DIST_M,
+) -> list[CandidateSeed]:
+    """Houses the evidence points at, strongest first, without duplicates."""
+    seeds: list[CandidateSeed] = []
+    seen: set[tuple[str, str, int]] = set()
+
+    def add(source: str, street: str, outward: str, door: int, uprn: str | None = None) -> None:
+        key = (street, outward, int(door))
+        if street and outward and key not in seen:
+            seen.add(key)
+            seeds.append(CandidateSeed(source, street, outward, int(door), uprn))
+
+    def by_uprn(uprns: list[str]) -> dict[str, tuple[str, str, int]]:
+        if not uprns:
+            return {}
+        df = conn.execute(
+            """
+            SELECT uprn, max_by(street_key, coalesce(lodgement_date, DATE '1970-01-01')) AS street_key,
+                   max_by(postcode_outward, coalesce(lodgement_date, DATE '1970-01-01')) AS outward,
+                   max_by(primary_number, coalesce(lodgement_date, DATE '1970-01-01')) AS door
+            FROM epc_records WHERE uprn IN (SELECT unnest(?)) AND primary_number IS NOT NULL
+            GROUP BY uprn
+            """,
+            [uprns],
+        ).fetchdf()
+        return {str(r["uprn"]): (str(r["street_key"] or ""), str(r["outward"] or ""), int(r["door"]))
+                for r in df.to_dict("records")}
+
+    rays = ray_candidates or []
+    near = sorted((c for c in rays if c.has_epc and c.dist_from_pin_m <= 40.0), key=lambda c: c.dist_from_pin_m)[:2]
+    located = by_uprn([c.uprn for c in ([top_ray] if top_ray is not None else []) + near])
+    if top_ray is not None and top_ray.uprn in located:
+        add("pin_ray", *located[top_ray.uprn], uprn=top_ray.uprn)
+    for c in near:
+        if c.uprn in located:
+            add("pin_nearest", *located[c.uprn], uprn=c.uprn)
+
+    # Google's reverse geocode names a door; place it on the listing's street, or the
+    # street the camera faces when the listing only gives a locality.
+    if reverse_door is not None:
+        streets = [(listing_street, listing_outward)] + [(s[0], s[1]) for s in located.values()]
+        for street, outward in dict.fromkeys(streets):
+            if any(h["door"] == reverse_door for h in _street_houses(conn, street, outward)):
+                add("reverse_geocode", street, outward, reverse_door)
+                break
+
+    if listing_street and listing_outward:
+        houses = _street_houses(conn, listing_street, listing_outward)
+        for h in houses:
+            h["dist_m"] = _haversine_m(pin_lat, pin_lng, float(h["lat"]), float(h["lng"]))
+        houses = sorted((h for h in houses if h["dist_m"] <= max_dist_m), key=lambda h: h["dist_m"])
+        band = (advert_band or "").strip().upper()[:1]
+        if band:
+            for h in [h for h in houses if h["band"] == band][:3]:
+                add("advert_band", listing_street, listing_outward, h["door"], str(h["uprn"]))
+        if "mees_breach" in flag_kinds:
+            for h in [h for h in houses if h["band"] in ("F", "G") and h["dist_m"] <= 60.0][:2]:
+                add("epc_flag", listing_street, listing_outward, h["door"], str(h["uprn"]))
+        lic = conn.execute(
+            """
+            SELECT DISTINCT primary_number FROM licences
+            WHERE street_key = ? AND postcode_outward = ? AND primary_number IS NOT NULL
+            """,
+            [listing_street, listing_outward],
+        ).fetchdf()
+        licensed = {int(d) for d in lic["primary_number"].tolist()}
+        for h in [h for h in houses if h["door"] in licensed][:4]:
+            add("register", listing_street, listing_outward, h["door"], str(h["uprn"]))
+    return seeds
+
+
+def seeded_candidate_houses(
+    conn: duckdb.DuckDBPyConnection,
+    seeds: list[CandidateSeed],
+    *,
+    pin_lat: float,
+    pin_lng: float,
+    window: int = SEED_WINDOW_HOUSES,
+    max_dist_m: float = SEED_MAX_DIST_M,
+    limit: int = SEED_MAX_CANDIDATES,
+) -> list[dict[str, Any]]:
+    """The seed houses and `window` houses either side of each, on the same side of the street.
+
+    UK streets are mostly numbered odd on one side and even on the other, so a seed's
+    neighbours are the doors 2, 4, 6... away. Where door +-1 stands closer to the seed
+    than door +-2, the street is numbered consecutively and the neighbours are the
+    doors 1, 2, 3... away. Each house carries the seeds that reached it; seed doors
+    come first, then by distance in doors.
+    """
+    streets: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    picked: dict[str, dict[str, Any]] = {}
+    for rank, s in enumerate(seeds):
+        key = (s.street_key, s.postcode_outward)
+        if key not in streets:
+            streets[key] = _street_houses(conn, *key)
+        houses = streets[key]
+        centre = next((h for h in houses if h["door"] == s.door and (s.uprn is None or str(h["uprn"]) == s.uprn)), None)
+        centre = centre or next((h for h in houses if h["door"] == s.door), None)
+        if centre is None or _haversine_m(pin_lat, pin_lng, float(centre["lat"]), float(centre["lng"])) > max_dist_m:
+            continue
+        def _nearest(gaps: tuple[int, ...]) -> float | None:
+            ds = [_haversine_m(float(centre["lat"]), float(centre["lng"]), float(h["lat"]), float(h["lng"]))
+                  for h in houses if abs(h["door"] - s.door) in gaps]
+            return min(ds) if ds else None
+
+        d1, d2 = _nearest((1,)), _nearest((2,))
+        consecutive = d1 is not None and (d2 is None or d1 < d2)
+        for h in houses:
+            gap = abs(h["door"] - s.door)
+            if not (gap <= window if consecutive else (gap % 2 == 0 and gap <= 2 * window)):
+                continue
+            uid = str(h["uprn"])
+            cur = picked.setdefault(uid, {**h, "uprn": uid, "seeds": [], "seed_rank": rank, "door_gap": gap,
+                                          "dist_m": _haversine_m(pin_lat, pin_lng, float(h["lat"]), float(h["lng"]))})
+            if gap == 0 and s.source not in cur["seeds"]:
+                cur["seeds"].append(s.source)
+            cur["seed_rank"] = min(cur["seed_rank"], rank)
+            cur["door_gap"] = min(cur["door_gap"], gap)
+    ordered = sorted(picked.values(), key=lambda h: (h["door_gap"] > 0, h["door_gap"], h["seed_rank"], h["dist_m"]))
+    return ordered[:limit]
+
+
 def sweep_street_houses(
     pano_graph: StreetViewPanoGraph,
     houses: list[dict[str, Any]],
@@ -1527,18 +1721,33 @@ def sweep_street_houses(
     cache_dir: Path,
     client: requests.Session | None = None,
     max_pano_dist_m: float = 35.0,
+    max_extra_panos: int = 4,
 ) -> list[SweepFrontage]:
     """View each house from the nearest panorama, aimed at it, and score it against the advert photo.
 
     One score per house, so the winner and runner-up are always different houses (a
     sweep by panorama compares the same house seen from two spots a few metres apart).
+    Houses further than `max_pano_dist_m` from every panorama linked to the pin's get
+    a panorama of their own (up to `max_extra_panos` lookups), so a seed away from a
+    misplaced pin is still viewed. Views keep the default 75 degree field: framing
+    one house tested worse (0 of 12 blind trials recovered, against 39% at 75
+    degrees), because the matcher compares whole scenes the way an advert photo
+    frames them.
     """
     panos = [(pano_graph.panoid, pano_graph.lat, pano_graph.lng)] + [(n.panoid, n.lat, n.lng) for n in pano_graph.neighbors]
+    extra = 0
     out: list[SweepFrontage] = []
     for h in houses:
         hlat, hlng = float(h["lat"]), float(h["lng"])
         pid, plat, plng = min(panos, key=lambda p: _haversine_m(p[1], p[2], hlat, hlng))
-        if _haversine_m(plat, plng, hlat, hlng) > max_pano_dist_m:
+        if _haversine_m(plat, plng, hlat, hlng) > max_pano_dist_m and extra < max_extra_panos:
+            extra += 1
+            g = fetch_streetview_pano_graph(hlat, hlng, client=client)
+            if g is not None:
+                panos += [(g.panoid, g.lat, g.lng)] + [(n.panoid, n.lat, n.lng) for n in g.neighbors]
+                pid, plat, plng = min(panos, key=lambda p: _haversine_m(p[1], p[2], hlat, hlng))
+        dist = _haversine_m(plat, plng, hlat, hlng)
+        if dist > max_pano_dist_m:
             continue
         heading = _compass_bearing_deg(plat, plng, hlat, hlng)
         save_path = cache_dir / f"sweep_house_{h['uprn']}.jpg"
@@ -1550,6 +1759,7 @@ def sweep_street_houses(
             panoid=pid, lat=plat, lng=plng, heading_deg=heading, similarity=br.total_similarity,
             orb_inliers=br.orb_inliers, image_path=str(save_path), door=int(h["door"]),
             address=str(h.get("address") or "") or None, uprn=str(h["uprn"]),
+            seeds=tuple(h.get("seeds") or ()),
         ))
     return out
 
@@ -1630,7 +1840,7 @@ def verify_listing_via_streetview(
     p_identity_before: float = 0.55,
     cache_root: Path = Path("data/streetview_cache"),
     vision_model: LocalFrontageVisionModel | None = None,
-    max_gallery_photos: int = 8,
+    max_gallery_photos: int = 20,
     client: requests.Session | None = None,
     force_refresh: bool = False,
     street_sweep: bool = False,
@@ -1658,7 +1868,8 @@ def verify_listing_via_streetview(
                max_by(street_key, seen) AS street_key,
                max_by(primary_number, seen) AS primary_number,
                max_by(postcode_outward, seen) AS postcode_outward,
-               max_by(bedrooms, seen) AS bedrooms
+               max_by(bedrooms, seen) AS bedrooms,
+               max_by(epc_band, seen) AS epc_band
         FROM listings
         WHERE listing_id = ?
         GROUP BY listing_id
@@ -1673,6 +1884,7 @@ def verify_listing_via_streetview(
     stored_primary_number = int(row_df.iloc[0]["primary_number"]) if not row_df.empty and pd.notna(row_df.iloc[0]["primary_number"]) else None
     stored_outward = str(row_df.iloc[0]["postcode_outward"]) if not row_df.empty and pd.notna(row_df.iloc[0]["postcode_outward"]) else ""
     stored_bedrooms = int(row_df.iloc[0]["bedrooms"]) if not row_df.empty and pd.notna(row_df.iloc[0]["bedrooms"]) else None
+    stored_band = str(row_df.iloc[0]["epc_band"]) if not row_df.empty and pd.notna(row_df.iloc[0]["epc_band"]) else None
 
     own_client = client is None
     http = client or requests.Session()
@@ -1780,6 +1992,7 @@ def verify_listing_via_streetview(
         flag_df = conn.execute(
             """
             SELECT string_agg(evidence, ' | ') AS all_evidence,
+                   list(DISTINCT kind) AS kinds,
                    max_by(p_identity, run_at) FILTER (
                        WHERE kind IN ('mees_breach', 'room_count_inflation', 'no_licence_mandatory', 'no_licence_additional', 'no_licence_selective')
                    ) AS bldg_p_id
@@ -1789,6 +2002,7 @@ def verify_listing_via_streetview(
             [listing_id],
         ).fetchdf()
         flag_ev_str = str(flag_df.iloc[0]["all_evidence"] or "") if not flag_df.empty else ""
+        flag_kinds = set(flag_df.iloc[0]["kinds"] if not flag_df.empty and flag_df.iloc[0]["kinds"] is not None else [])
         if not flag_df.empty and pd.notna(flag_df.iloc[0]["bldg_p_id"]):
             p_identity_before = float(flag_df.iloc[0]["bldg_p_id"])
 
@@ -1808,12 +2022,18 @@ def verify_listing_via_streetview(
         best_ext_img: Image.Image | None = None
         best_ext_path: Path | None = None
 
-        for idx, p_url in enumerate(profile.photo_urls[:max_gallery_photos]):
+        photo_urls = list(profile.photo_urls[:max_gallery_photos])
+        if not photo_urls:
+            # Advert taken down (or the page didn't load): use the photos saved last time.
+            photo_urls = [""] * max_gallery_photos  # missing files are skipped below
+        for idx, p_url in enumerate(photo_urls):
             cap = profile.photo_captions[idx] if idx < len(profile.photo_captions) else ""
             local_photo_path = listing_cache / f"openrent_photo_{idx + 1}.jpg"
             try:
                 if local_photo_path.exists() and local_photo_path.stat().st_size > 1024:
                     p_img = Image.open(local_photo_path).convert("RGB")
+                elif not p_url:
+                    continue
                 else:
                     r_img = http.get(p_url, timeout=15.0)
                     if r_img.status_code != 200 or len(r_img.content) < 1024:
@@ -1843,6 +2063,7 @@ def verify_listing_via_streetview(
 
         is_confirmed_frontage = False
         house_views: list[SweepFrontage] = []
+        seeds: list[CandidateSeed] = []
         target_sim_breakdown: FrontageSimilarityBreakdown | None = None
         if has_exterior and best_ext_img is not None and target_sv_img is not None:
             target_sim_breakdown = model.compare_frontages(best_ext_img, target_sv_img)
@@ -1851,10 +2072,21 @@ def verify_listing_via_streetview(
             # house, aimed at it). The comparison is the *most similar* other house.
             target_door = top_ray.epc_primary_number if top_ray is not None else None
             target_uprn = top_ray.uprn if top_ray is not None else None
-            houses = street_houses_near(
-                conn, lat=pin_lat, lng=pin_lng, street_key=stored_street,
-                postcode_outward=stored_outward, radius_m=sweep_radius_m,
+            # Candidates: the houses the evidence points at (the door Street View faces,
+            # the nearest certificates, Google's door, EPC band, MEES certificate,
+            # licensed doors) and a few either side of each, instead of every house
+            # near the pin.
+            seeds = candidate_seeds(
+                conn, pin_lat=pin_lat, pin_lng=pin_lng, listing_street=stored_street,
+                listing_outward=stored_outward, advert_band=stored_band, flag_kinds=flag_kinds,
+                ray_candidates=ray_candidates, top_ray=top_ray, reverse_door=pano_graph.inferred_door_number,
             )
+            houses = seeded_candidate_houses(conn, seeds, pin_lat=pin_lat, pin_lng=pin_lng)
+            if not houses:  # no seed lands on a numbered street: fall back to houses near the pin
+                houses = street_houses_near(
+                    conn, lat=pin_lat, lng=pin_lng, street_key=stored_street,
+                    postcode_outward=stored_outward, radius_m=sweep_radius_m,
+                )
             house_views = sweep_street_houses(
                 pano_graph, houses, openrent_exterior_image=best_ext_img, pitch_deg=pitch,
                 vision_model=model, cache_dir=listing_cache, client=http,
@@ -1901,9 +2133,16 @@ def verify_listing_via_streetview(
             sweep = house_views
             winner, runner_up = pick_sweep_match(sweep, other_similarities=[])
             ranked = sorted(sweep, key=lambda x: -x.similarity)
+            seed_desc = ", ".join(
+                f"{src} {', '.join(str(x.door) for x in seeds if x.source == src)}"
+                for src in dict.fromkeys(x.source for x in seeds)
+            )
             sweep_note = (
-                f"STREET SWEEP: compared the advert photo with {len(sweep)} houses on the street within "
-                f"{sweep_radius_m:.0f} m"
+                (f"STREET SWEEP: compared the advert photo with {len(sweep)} houses: the doors the evidence "
+                 f"points at ({seed_desc}) and up to {SEED_WINDOW_HOUSES} either side"
+                 if seeds else
+                 f"STREET SWEEP: compared the advert photo with {len(sweep)} houses on the street within "
+                 f"{sweep_radius_m:.0f} m")
                 + (f" (best {ranked[0].address or ranked[0].door} S={ranked[0].similarity:.3f}" if ranked else "")
                 + (f", next {ranked[1].address or ranked[1].door} S={ranked[1].similarity:.3f})" if len(ranked) > 1 else (")" if ranked else ""))
             )
