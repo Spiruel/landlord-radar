@@ -14,9 +14,9 @@ from __future__ import annotations
 import collections
 import json
 import pathlib
-import shutil
 
 from landlord_radar.calibration import recalibrate_payload, sanitise_public_payload
+from landlord_radar.sv_assets import copy_published_assets
 from landlord_radar.webapp import export_static_site
 
 BACKEND = pathlib.Path(__file__).resolve().parent.parent
@@ -33,18 +33,7 @@ def main() -> int:
     raw = json.loads((BACKEND / "docs" / "data.json").read_text(encoding="utf-8"))
     pub = sanitise_public_payload(recalibrate_payload(raw))
 
-    copied = 0
-    for p in pub["properties"]:
-        sv = p.get("sv_verification") or {}
-        for key in ("openrent_img_rel", "sv_target_img_rel", "sv_contrast_img_rel"):
-            rel = sv.get(key)
-            if not rel:
-                continue
-            src, dst = BACKEND / "docs" / rel, FRONTEND / rel
-            if src.exists() and not dst.exists():
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dst)
-                copied += 1
+    copied = copy_published_assets(pub, BACKEND / "docs", FRONTEND)
     (FRONTEND / "data.json").write_text(json.dumps(pub, separators=(",", ":"), allow_nan=False), encoding="utf-8")
 
     props = pub["properties"]

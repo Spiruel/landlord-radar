@@ -1218,6 +1218,14 @@ a {
   gap: 8px;
 }
 
+.sv-evidence-block {
+  margin: 10px 0;
+}
+
+.sv-evidence-block .sv-compare-grid {
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+}
+
 .sv-img-card {
   background: var(--bg-1);
   border: 1px solid var(--border);

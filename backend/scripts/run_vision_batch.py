@@ -19,6 +19,7 @@ import pandas as pd
 import requests
 
 from landlord_radar.calibration import needs_streetview_check, recalibrate_payload, sanitise_public_payload
+from landlord_radar.sv_assets import copy_published_assets, publish_evidence_assets
 from landlord_radar.store import connect, upsert_streetview_verifications
 from landlord_radar.streetview import (
     LocalFrontageVisionModel,
@@ -180,6 +181,7 @@ def main() -> int:
                         rel = _copy_asset(cache_sub / fname, b_dir, f_dir, filename=fname)
                         if rel:
                             raw_p["sv_verification"][key] = rel
+                    publish_evidence_assets(raw_p["sv_verification"], lid, args.cache_dir, args.backend_assets)
 
     # Highest-confidence alerts first, so --limit N means "the top N".
     targets.sort(key=lambda p: -(p.get("p_calibrated") or 0.0))
@@ -192,6 +194,7 @@ def main() -> int:
         cal_final = recalibrate_payload(raw_data)
         pub_final = sanitise_public_payload(cal_final)
         args.output_public.write_text(json.dumps(pub_final, separators=(",", ":"), allow_nan=False), encoding="utf-8")
+        copy_published_assets(pub_final, args.backend_assets.parent, args.frontend_assets.parent)
         return 0
 
     est_per_item = 5.5
@@ -252,6 +255,7 @@ def main() -> int:
                 sv_dict["openrent_img_rel"] = openrent_rel
                 sv_dict["sv_target_img_rel"] = target_rel
                 sv_dict["sv_contrast_img_rel"] = contrast_rel
+                publish_evidence_assets(sv_dict, lid, args.cache_dir, args.backend_assets)
 
                 raw_p["sv_verification"] = sv_dict
                 sv_url = _build_streetview_url(res.openrent_sv_lat, res.openrent_sv_lng, res.openrent_sv_heading, res.openrent_sv_pitch)
@@ -292,6 +296,7 @@ def main() -> int:
     cal_final = recalibrate_payload(raw_data, corpus_counts_by_agent=corpus_counts)
     pub_final = sanitise_public_payload(cal_final)
     args.output_public.write_text(json.dumps(pub_final, separators=(",", ":"), allow_nan=False), encoding="utf-8")
+    copy_published_assets(pub_final, args.backend_assets.parent, args.frontend_assets.parent)
 
     total_elapsed = time.perf_counter() - t_start
     print(f"\nCompleted {len(durations)} listing(s) in {_fmt_secs(total_elapsed)} (avg {total_elapsed / max(1, len(durations)):.2f}s/item).")

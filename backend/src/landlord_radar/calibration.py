@@ -20,6 +20,7 @@ from typing import Any
 from uidgen.data import adjectives as _UIDGEN_ADJECTIVES, nouns as _UIDGEN_NOUNS
 
 from landlord_radar.normalise import display_address, display_street
+from landlord_radar.sv_assets import public_door_run
 
 PRS_EXEMPTIONS_URL = "https://www.view-energy-efficiency-exemptions.service.gov.uk/"
 EPC_TYPE_OF_PROPERTY_URL = "https://find-energy-certificate.service.gov.uk/find-a-certificate/type-of-property"
@@ -382,6 +383,12 @@ def vision_cluster_identity(
     return round(p_new, 4), note
 
 
+def _door_of(address: Any) -> tuple[str, str] | None:
+    """The leading door number of an address ("49 Gilroy Road" -> ("49", "")), or None."""
+    m = re.match(r"\s*(\d+)\s*([A-Za-z])?\b", str(address or ""))
+    return (m.group(1), (m.group(2) or "").lower()) if m else None
+
+
 def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any]:
     """Recalibrate probabilities, SV refutations, and tier for one property record."""
     p = copy.deepcopy(prop)
@@ -652,6 +659,22 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str) -> dict[str, Any
             p["determined_postcode"] = p.get("postcode_outward")
         if sv_refuted_any:
             p["sv_refutation_fixed"] = True
+
+    # A confirmed Street View match names the house. It replaces an address reached
+    # another way (the EPC record or door nearest the pin), and a certificate for a
+    # different door no longer describes this house.
+    matched = str(sv.get("sv_reverse_address") or "").strip()
+    if sv_status == "confirmed_match" and matched and matched != "Target Building":
+        if _door_of(p.get("determined_address")) != _door_of(matched):
+            p["determined_address"] = matched
+            p["determined_postcode_type"] = "exact_door"
+        if p.get("epc_address") and _door_of(p["epc_address"]) != _door_of(matched):
+            pc = extract_full_postcode(p.get("full_postcode"), p.get("epc_postcode"), p.get("determined_postcode"))
+            for k in ("epc_address", "epc_lmk_key", "epc_current_band"):
+                p[k] = None
+            p["epc_url"] = build_epc_postcode_search_url(pc)
+            p["epc_link_text"] = f"GOV.UK EPC search for {pc} ↗" if pc else "GOV.UK EPC search ↗"
+            p["epc_btn_text"] = f"Official EPC search ({pc}) ↗" if pc else "Official EPC search ↗"
 
     # The Shadow HMO signature is judged after the conventional verdict, never alongside it.
     shadow_flag = next((f for f in active_flags if f["kind"] == "shadow_hmo_indicator"), None)
@@ -1399,7 +1422,14 @@ def sanitise_public_payload(
             p["cluster_id"] = f"alias:{p['agent_name']}"
         if p.get("evidence"):
             p["evidence"] = [_scrub_text(str(item)) for item in p["evidence"]]
-        sv.pop("candidate_cluster", None)  # the candidate list stays private; its finding is in identity_note
+        # The candidate list stays private; a door run that carries a finding is published
+        # with its houses' Street View photos, so the claim can be checked by eye.
+        run_note = next((f.get("identity_note") for f in active_flags if f.get("identity_note")), None)
+        run = public_door_run(sv, run_note) if run_note and sv.get("candidate_cluster") else None
+        if run:
+            sv["door_run"] = run
+        sv.pop("candidate_cluster", None)
+        sv.pop("run_img_rels", None)
         prettify_property_text(p)
         kept_props.append(p)
 

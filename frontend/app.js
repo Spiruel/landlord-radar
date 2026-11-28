@@ -213,6 +213,9 @@
     if (!svWasCompared(p) || isSvConfirmed(p)) return "";
     const sv = p.sv_verification;
     const when = sv.verified_at ? ` on ${fmtDate(sv.verified_at)}` : "";
+    if (sv.door_run && (sv.door_run.houses || []).some((h) => h.img_rel)) {
+      return `Street View photo check run${when}: no single-house match, but it narrowed the advert photo to a few next-door houses. Photos under Street View below.`;
+    }
     const why = sv.status === "refuted_wrong_uprn"
       ? "the advert photo didn't match the suggested house, so it was ruled out"
       : "it couldn't tell which house the advert shows";
@@ -830,7 +833,7 @@
 
   function buildStreetViewSectionHtml(p, dispAddr) {
     const sv = p.sv_verification;
-    if (!svWasCompared(p)) return "";
+    if (!svWasCompared(p) && !(sv && (sv.door_run || sv.door_number_img_rel))) return "";
 
     const svDateStr = sv.verified_at ? `${fmtDate(sv.verified_at)} (${daysBetween(sv.verified_at)}d ago)` : null;
     const svAddr = sv.sv_reverse_address || "Target Street Frontage";
@@ -903,6 +906,39 @@
         `).join("")}</div>`
       : "";
 
+    const imgCard = (im) => `
+          <div class="sv-img-card" onclick="window.__openLightbox('${esc(im.src)}','${esc(im.cap + " — " + im.detail)}')">
+            <img src="${esc(im.src)}" alt="${esc(im.cap)}" loading="lazy">
+            <div class="sv-img-cap"><span>${esc(im.cap)}</span><span>⤢</span></div>
+          </div>`;
+
+    // The house number read in the advert's own photo.
+    const numberHtml = sv.door_number_img_rel ? `
+      <div class="sv-evidence-block">
+        <p class="sv-compare-explainer"><strong>House number in the advert:</strong> the number <strong>${esc(sv.door_number_read || "")}</strong> was read in this advert photo, and a house with that number on the advertised street is ${sv.match_source === "door_number" || sv.match_source === "pin_target" ? `<strong>${esc(svAddr)}</strong>, which Street View also matches to the advert` : "next to the map pin"}.</p>
+        <div class="sv-compare-grid">${imgCard({
+          src: `./${sv.door_number_img_rel}`,
+          cap: `Advert photo showing ${sv.door_number_read || "the number"}`,
+          detail: "Photo from the OpenRent advert. The house number was read from it automatically.",
+        })}</div>
+      </div>` : "";
+
+    // Street View narrowed the advert photo to a short run of next-door houses.
+    const run = sv.door_run;
+    const runHouses = run ? (run.houses || []).filter((h) => h.img_rel) : [];
+    const runHtml = run && runHouses.length ? `
+      <div class="sv-evidence-block">
+        <p class="sv-compare-explainer"><strong>Houses Street View narrowed it to:</strong> ${esc(run.note || "")} Below are the advert photo and Street View of each of these houses.</p>
+        <div class="sv-compare-grid">${[
+          sv.openrent_img_rel ? imgCard({ src: `./${sv.openrent_img_rel}`, cap: "Photo from the advert", detail: "Exterior photo taken from the OpenRent advert." }) : "",
+          ...runHouses.map((h) => imgCard({
+            src: `./${h.img_rel}`,
+            cap: `${h.address || "Door " + h.door}${h.posterior != null ? ` (${Math.round(h.posterior * 100)}% of photo match)` : ""}`,
+            detail: `Google Street View of ${h.address || "door " + h.door}, one of the houses the advert photo most resembles.`,
+          })),
+        ].join("")}</div>
+      </div>` : "";
+
     const marginStr = sv.contrast_margin != null
       ? `${sv.contrast_margin >= 0 ? "+" : ""}${(sv.contrast_margin * 100).toFixed(1)}%`
       : "N/A";
@@ -936,8 +972,10 @@
           <span class="chip ${badgeCls}">${esc(badgeTxt)}</span>
         </summary>
         <div class="expand-body">
-          ${metricsHtml}
+          ${svWasCompared(p) ? metricsHtml : ""}
+          ${numberHtml}
           ${galleryHtml}
+          ${runHtml}
           ${summaryNote}
           ${techLogHtml}
           ${p.streetview_url ? `<div><a class="btn btn-sm" href="${esc(p.streetview_url)}" target="_blank" rel="noopener">Open Google Street View ↗</a></div>` : ""}

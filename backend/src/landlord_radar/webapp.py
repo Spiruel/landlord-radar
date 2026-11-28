@@ -24,6 +24,8 @@ from typing import Any
 
 import duckdb
 import pandas as pd
+
+from landlord_radar.sv_assets import publish_evidence_assets
 from fasthtml.common import (
     A,
     Aside,
@@ -5460,6 +5462,7 @@ def export_static_site(
                             shutil.copy2(src_img, dst_dir / dst_name)
                             sv[key_name] = f"sv_assets/{lid}/{dst_name}"
                             break
+                publish_evidence_assets(sv, lid, sv_root, assets_dir)
 
     html_str = render_dashboard_html(payload)
     index_path = out / "index.html"
