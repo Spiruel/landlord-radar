@@ -1778,11 +1778,11 @@ def sweep_street_houses(
 # How sure the frontage scores make us of each house, as probabilities. A softmax
 # over the candidates' similarity scores with this temperature was fitted by maximum
 # likelihood on the blind self-supervised test (data/vision_calibration/trials.jsonl,
-# 78 trials, each the true house and its same-side neighbours up to 3 doors away):
-# log-likelihood -90.1 against -100.8 for no information. The probabilities it gives
-# are conservative: the best run of 3 neighbouring doors claimed 78% on average and
-# held the true house 93% of the time (94% where it claimed 70% or more).
-VISION_TEMPERATURE = 0.10
+# 412 trials, each the true house and its same-side neighbours up to 3 doors away):
+# log-likelihood -604.1 against -625.7 for no information. The probabilities it gives
+# are conservative: the best run of 3 neighbouring doors claimed 71% on average and
+# held the true house 92% of the time (85% where it claimed 50-60%).
+VISION_TEMPERATURE = 0.22
 CLUSTER_MAX_HOUSES = 3
 
 
