@@ -146,9 +146,21 @@
       const links = [];
       if (p.epc_url && String(p.epc_url).includes("/energy-certificate/")) links.push(["EPC for this house", p.epc_url]);
       if (p.streetview_url) links.push(["Street View of this house", p.streetview_url]);
+      const nbrNote = sv.view_set && (sv.view_set.houses || []).length > 1
+        ? " The photo may also show the house next door, so each finding also allows for the neighbours (see Street View below)." : "";
+      if (confirmBasis(p) === "number") {
+        const photoLeads = sv.contrast_margin != null && sv.contrast_margin > 0;
+        return {
+          key: "confirmed", label: "Address from house number", cls: "fresh",
+          text: `The advert's photos show the house number ${sv.door_number_read}, which fits ${door} next to the map pin, so its licence and EPC records can be checked directly. ${photoLeads
+            ? `The Street View photo comparison agrees: the advert photo looks more like ${door} than any neighbour checked.`
+            : `The Street View photo comparison can't tell ${door} from its neighbours, but doesn't contradict the number.`}${nbrNote}`,
+          links,
+        };
+      }
       return {
         key: "confirmed", label: "Address locked by Street View", cls: "fresh",
-        text: `The advert's photo of the outside matches Google Street View of ${door}${sims}, so its licence and EPC records can be checked directly.${sv.view_set && (sv.view_set.houses || []).length > 1 ? " The photo may also show the house next door, so each finding also allows for the neighbours (see Street View below)." : ""}`,
+        text: `The advert's photo of the outside matches Google Street View of ${door}${sims}, so its licence and EPC records can be checked directly.${nbrNote}`,
         links,
       };
     }
@@ -196,6 +208,14 @@
       key: "pin", label: "Located from map pin", cls: "aging",
       text: `${ruledOut}Located from the advert's map pin${p.uncertainty_radius_m ? ` to within about ${Math.round(p.uncertainty_radius_m)} m` : ""}. The exact door isn't confirmed, so findings that depend on the address carry reduced confidence.${landlordLine}`,
     };
+  }
+
+  // What a confirmed match rests on. "number": a house number read in the advert's
+  // photos fits the door (Street View only had to not contradict it); "photo": the
+  // advert photo matched Street View of the house clearly better than its neighbours.
+  function confirmBasis(p) {
+    const sv = p.sv_verification || {};
+    return sv.door_number_read && ["door_number", "pin_target"].includes(sv.match_source) ? "number" : "photo";
   }
 
   function isSvConfirmed(p) {
@@ -417,7 +437,9 @@
         <ul>
           <li><strong>Address doesn't matter:</strong> no building on the street could make the advert legal, so it's illegal whichever house it is.</li>
           <li><strong>Few legal options:</strong> only a handful of buildings could make it legal, so the chance it's an illegal one is still high (85%+).</li>
-          <li><strong>Address locked by Street View:</strong> the advert's photo matches one house, which can then be checked directly. The photo can also take in the houses next door, so a finding keeps full confidence only if those neighbours fail the same test (see card 4).</li>
+          <li><strong>Address locked by Street View:</strong> the advert's photo matches one house clearly better than its neighbours, so it can be checked directly.</li>
+          <li><strong>Address from house number:</strong> the advert's own photos show a house number that fits a door on the advertised street next to the map pin. Street View of that door only has to not contradict the photo (at least 55% similar, and no more than 15 points behind a neighbour), because look-alike terraces often can't be told apart by photo.</li>
+          <li>Either way, the photo can also take in the houses next door, so a finding keeps full confidence only if those neighbours fail the same test (see card 4).</li>
           <li><strong>Other evidence:</strong> the house number is in the advert, or an EPC record matches. Findings about the advert itself don't need an address.</li>
           <li><strong>Not settled:</strong> otherwise, address-dependent findings carry reduced confidence until Street View settles them.</li>
         </ul>
@@ -717,7 +739,7 @@
     document.getElementById("cnt-illegal").textContent = (counts.definitely_illegal || 0) + (counts.likely_illegal || 0);
     document.getElementById("cnt-priority").textContent = counts.high_priority || 0;
     const svLbl = document.getElementById("lbl-sv-only");
-    if (svLbl) svLbl.textContent = `Street View match (${svCompareCount})`;
+    if (svLbl) svLbl.textContent = `Confirmed house (${svCompareCount})`;
   }
 
   function renderFreshnessPill() {
@@ -780,7 +802,7 @@
       marker.bindPopup(
         `<div style="font-size:12px;line-height:1.4;">
           <strong>${esc(dispAddr)}</strong><br>
-          <span>${esc(tierLabel)} (${pct(p.p_calibrated)})${svOk ? " · ✓ Street View match" : ""} · ${esc(p.council)}</span><br>
+          <span>${esc(tierLabel)} (${pct(p.p_calibrated)})${svOk ? (confirmBasis(p) === "number" ? " · ✓ House number match" : " · ✓ Street View match") : ""} · ${esc(p.council)}</span><br>
           <a href="#" onclick="event.preventDefault();window.__selectProp('${esc(p.listing_id)}',false);">Open details →</a>
         </div>`
       );
@@ -791,7 +813,9 @@
       card.className = `prop-card tier-${tier}${svOk ? " sv-confirmed" : ""}${isSelected ? " selected" : ""}`;
 
       const svBadgeHtml = isSvMatched(p)
-        ? `<span class="chip sv-confirmed" title="The advert's photo of the outside matches Google Street View of this house more closely than a neighbouring house.">✓ Street View match</span>`
+        ? (confirmBasis(p) === "number"
+          ? `<span class="chip sv-confirmed" title="The advert's photos show this house's number, and Street View of the house doesn't contradict the advert photo.">✓ House number match</span>`
+          : `<span class="chip sv-confirmed" title="The advert's photo of the outside matches Google Street View of this house more closely than a neighbouring house.">✓ Street View match</span>`)
         : "";
 
       const priorBadgeHtml = p.landlord_prior && p.landlord_prior.boosted
@@ -889,7 +913,7 @@
     const isLookAlike = sv.status === "ambiguous_terrace";
     const neighbour = sv.contrast_address || "a neighbouring house";
     const targetCap = isSvConfirmed(p)
-      ? `2. Match: Street View of ${svAddr}`
+      ? (confirmBasis(p) === "number" ? `2. Matched by house number: Street View of ${svAddr}` : `2. Match: Street View of ${svAddr}`)
       : (isRuledOut ? `2. Ruled out: Street View of ${svAddr}` : `2. Suggested house: Street View of ${svAddr}`);
     const targetDetail = isSvConfirmed(p)
       ? "Google Street View of the house we matched the advert to."
@@ -911,7 +935,7 @@
       },
       {
         src: `./${sv.sv_contrast_img_rel}`,
-        cap: `3. Neighbour: ${sv.contrast_address || "same street"}${simPct(sv.contrast_similarity) ? ` (${simPct(sv.contrast_similarity)} similar)` : ""}`,
+        cap: `3. Most similar neighbour: ${sv.contrast_address || "same street"}${simPct(sv.contrast_similarity) ? ` (${simPct(sv.contrast_similarity)} similar)` : ""}`,
         detail: "A neighbouring house on the same street, used for comparison.",
       },
     ] : [];
@@ -919,9 +943,15 @@
     const tSim = simPct(sv.target_similarity);
     const cSim = simPct(sv.contrast_similarity);
     let contrastLine = "";
-    if (showPhotos && isSvConfirmed(p)) {
+    if (showPhotos && isSvConfirmed(p) && confirmBasis(p) === "number") {
+      const photoLeads = sv.contrast_margin != null && sv.contrast_margin > 0;
+      contrastLine = `This match rests on the house number, not the photo comparison: the advert's photos show the number <strong>${esc(sv.door_number_read)}</strong>, which fits ${esc(svAddr)} next to the map pin. `
+        + (photoLeads
+          ? `The photo comparison agrees: the advert photo is ${tSim} similar to Street View of ${esc(svAddr)}, against ${cSim} for the most similar neighbour, ${esc(neighbour)}.`
+          : `On the photo alone this house can't be told from its neighbours: the advert photo is ${tSim} similar to Street View of ${esc(svAddr)} and ${cSim} similar to ${esc(neighbour)}, which is common on streets of look-alike houses. The photo doesn't contradict the number (we drop a number match if the photo is under 55% similar, or more than 15 points behind a neighbour), so the match stands.`);
+    } else if (showPhotos && isSvConfirmed(p)) {
       contrastLine = tSim && cSim
-        ? `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)}, but only ${cSim} similar to a neighbouring house on the same street. That gap is why we're confident this is the right house.`
+        ? `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)}, but only ${cSim} similar to the most similar neighbouring house on the same street. That gap is why we're confident this is the right house.`
         : "The advert photo matches Street View of this house more closely than a neighbouring house on the same street.";
     } else if (showPhotos && isRuledOut) {
       const looksMoreLikeNeighbour = sv.contrast_margin != null && sv.contrast_margin < -0.02;
@@ -959,7 +989,11 @@
     // The house number read in the advert's own photo.
     const numberHtml = sv.door_number_img_rel ? `
       <div class="sv-evidence-block">
-        <p class="sv-compare-explainer"><strong>House number in the advert:</strong> the number <strong>${esc(sv.door_number_read || "")}</strong> was read in this advert photo, and a house with that number on the advertised street is ${sv.match_source === "door_number" || sv.match_source === "pin_target" ? `<strong>${esc(svAddr)}</strong>, which Street View also matches to the advert` : "next to the map pin"}.</p>
+        <p class="sv-compare-explainer"><strong>House number in the advert:</strong> the number <strong>${esc(sv.door_number_read || "")}</strong> was read in this advert photo, and a house with that number on the advertised street is ${sv.match_source === "door_number" || sv.match_source === "pin_target"
+          ? `<strong>${esc(svAddr)}</strong>, next to the map pin. ${sv.contrast_margin != null && sv.contrast_margin > 0
+            ? "The Street View photo comparison also favours this house over its neighbours."
+            : "The Street View photo comparison can't tell it from its neighbours, but doesn't contradict it (see below)."}`
+          : "next to the map pin."}</p>
         <div class="sv-compare-grid">${imgCard({
           src: `./${sv.door_number_img_rel}`,
           cap: `Advert photo showing ${sv.door_number_read || "the number"}`,
@@ -1231,7 +1265,7 @@
       `${classifiedVerb} ${fmtDate(p.detected_at)} (${detectedDays} days ago)`,
       `Evidence & rules checked ${fmtDate(p.detected_at)}`,
       p.register_snapshot_date ? `Council register from ${fmtDate(p.register_snapshot_date)}` : "No council register",
-      svDateStr && isSvMatched(p) ? `Street View match confirmed ${fmtDate(sv.verified_at)}` : null,
+      svDateStr && isSvMatched(p) ? `${confirmBasis(p) === "number" ? "House number match checked on Street View" : "Street View match confirmed"} ${fmtDate(sv.verified_at)}` : null,
     ].filter(Boolean);
 
     const caveatSince = p.advert_last_seen || p.detected_at;
