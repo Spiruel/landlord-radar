@@ -114,6 +114,8 @@ def published_image_rels(pub: dict[str, Any]) -> set[str]:
             if sv.get(k):
                 rels.add(sv[k])
         rels |= {h["img_rel"] for h in (sv.get("door_run") or {}).get("houses", []) if h.get("img_rel")}
+        mr = sv.get("match_regions") or {}
+        rels |= {mr[k] for k in ("advert", "target") if mr.get(k)}
     return rels
 
 

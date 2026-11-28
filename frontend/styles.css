@@ -1287,6 +1287,61 @@ a {
   display: block;
 }
 
+.sv-img-frame {
+  position: relative;
+}
+
+/* Matching-region overlay: same size and crop as the photo beneath it. */
+.sv-img-card img.sv-glow {
+  position: absolute;
+  inset: 0;
+  background: transparent;
+  pointer-events: none;
+  filter: drop-shadow(0 0 4px rgba(255, 176, 32, 0.55));
+  animation: sv-glow-pulse 2.8s ease-in-out infinite;
+}
+
+.sv-glow-off .sv-glow {
+  display: none;
+}
+
+@keyframes sv-glow-pulse {
+  0%, 100% { opacity: 0.8; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sv-img-card img.sv-glow { animation: none; }
+}
+
+.sv-glow-toggle {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 600;
+  margin: 0 0 4px;
+  cursor: pointer;
+}
+
+.sv-glow-off .sv-glow-note {
+  opacity: 0.75;
+}
+
+.lightbox-stack {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+}
+
+.lightbox-stack .lightbox-glow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
 .sv-img-cap {
   padding: 5px 7px;
   font-size: 0.69rem;

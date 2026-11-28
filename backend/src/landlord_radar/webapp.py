@@ -5563,6 +5563,10 @@ def publish_site_from_store(
     export_static_site(store_path, docs, streetview_cache_dir=streetview_cache_dir, scraper_db=scraper_db)
     raw = json.loads((docs / "data.json").read_text(encoding="utf-8"))
     pub = sanitise_public_payload(recalibrate_payload(raw))
+    # Glow overlays marking where the advert photo and Street View look alike.
+    from landlord_radar.similarity_map import add_match_regions
+
+    add_match_regions(pub, docs)
     public.parent.mkdir(parents=True, exist_ok=True)
     public.write_text(json.dumps(pub, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     copy_published_assets(pub, docs, public.parent)

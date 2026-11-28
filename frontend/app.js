@@ -901,8 +901,10 @@
         src: `./${sv.openrent_img_rel}`,
         cap: "1. Photo from the advert",
         detail: "Exterior photo taken from the OpenRent advert.",
+        glow: sv.match_regions ? `./${sv.match_regions.advert}` : null,
       },
       {
+        glow: sv.match_regions ? `./${sv.match_regions.target}` : null,
         src: `./${sv.sv_target_img_rel}`,
         cap: `${targetCap}${simPct(sv.target_similarity) ? ` (${simPct(sv.target_similarity)} similar)` : ""}`,
         detail: targetDetail,
@@ -930,11 +932,19 @@
     } else if (showPhotos && isLookAlike) {
       contrastLine = `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)} and ${cSim} similar to ${esc(neighbour)}. To confirm a house we need at least 78% similarity and a clear lead over the neighbour, so this isn't enough to say which house it is. The location stays at street level.`;
     }
+    const glowNote = sv.match_regions
+      ? `<label class="sv-glow-toggle"><input type="checkbox"${isRuledOut ? "" : " checked"} onchange="this.closest('.expand-body').classList.toggle('sv-glow-off', !this.checked)"> Show matching regions</label>
+        <p class="sv-compare-explainer sv-glow-note">The glow marks the regions of the advert photo and of Street View that the image model (DINOv2) finds alike, and each number marks the same feature in both photos (enlarge a photo to read the numbers). Only matches that fit one consistent change of viewpoint between the two photos are shown. This explains the image model's part of the similarity score; the score also weighs colour, window layout and other measures.${isRuledOut ? " Here the house was ruled out, so the glow shows only features that look alike, such as windows, not that it is the same house; it starts switched off." : ""}</p>`
+      : "";
     const galleryHtml = imgs.length
       ? `<p class="sv-compare-explainer">${contrastLine} Click a photo to enlarge it.</p>
+        ${glowNote}
         <div class="sv-compare-grid">${imgs.map((im) => `
-          <div class="sv-img-card" onclick="window.__openLightbox('${esc(im.src)}','${esc(im.cap + " — " + im.detail)}')">
-            <img src="${esc(im.src)}" alt="${esc(im.cap)}" loading="lazy">
+          <div class="sv-img-card" onclick="window.__openLightbox('${esc(im.src)}','${esc(im.cap + " — " + im.detail)}'${im.glow ? `,'${esc(im.glow)}'` : ""})">
+            <div class="sv-img-frame">
+              <img src="${esc(im.src)}" alt="${esc(im.cap)}" loading="lazy">
+              ${im.glow ? `<img class="sv-glow" src="${esc(im.glow)}" alt="" aria-hidden="true" loading="lazy">` : ""}
+            </div>
             <div class="sv-img-cap"><span>${esc(im.cap)}</span><span>⤢</span></div>
           </div>
         `).join("")}</div>`
@@ -1027,7 +1037,7 @@
           <span>Street View &amp; Computer Vision Frontage Verification${svDateStr ? " · " + fmtDate(sv.verified_at) : ""}</span>
           <span class="chip ${badgeCls}">${esc(badgeTxt)}</span>
         </summary>
-        <div class="expand-body">
+        <div class="expand-body${sv.match_regions && isRuledOut ? " sv-glow-off" : ""}">
           ${svWasCompared(p) ? metricsHtml : ""}
           ${numberHtml}
           ${galleryHtml}
@@ -1722,8 +1732,13 @@
     switchView("properties");
     renderPropertiesView();
   };
-  window.__openLightbox = (src, caption) => {
+  window.__openLightbox = (src, caption, glow) => {
     document.getElementById("lightbox-img").src = src;
+    const glowEl = document.getElementById("lightbox-glow");
+    const glowOn = glow && !document.querySelector(".expand-body.sv-glow-off");
+    glowEl.hidden = !glowOn;
+    if (glowOn) glowEl.src = glow;
+    else glowEl.removeAttribute("src");
     document.getElementById("lightbox-caption").textContent = caption;
     document.getElementById("modal-lightbox").classList.add("open");
   };

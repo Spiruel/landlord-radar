@@ -137,3 +137,28 @@ def test_short_house_label_names_the_building():
 
     assert short_house_label(8, "ullet rd", "Flat 4, 8 Ullet Road, Princes Park") == "8 Ullet Road"
     assert short_house_label(None, None, "8 ULLET ROAD") == "8 Ullet Road"
+
+
+def test_match_regions_find_the_same_facade(tmp_path):
+    """A photo and a shifted, rescaled crop of it: matches exist and fit one mapping."""
+    import numpy as np
+    import pytest
+    from PIL import Image
+
+    pytest.importorskip("torch")
+    from landlord_radar import similarity_map as sm
+
+    try:
+        sm._model()
+    except Exception:
+        pytest.skip("DINOv2 weights not available")
+    rng = np.random.default_rng(0)
+    base = Image.fromarray((rng.random((60, 80, 3)) * 255).astype("uint8")).resize((640, 480), Image.NEAREST)
+    crop = base.crop((60, 40, 600, 445)).resize((560, 420))
+    a, b = tmp_path / "a.jpg", tmp_path / "b.jpg"
+    base.save(a)
+    crop.save(b)
+    meta = sm.write_overlays(a, b, tmp_path)
+    assert meta and meta["n_pairs"] >= sm.MIN_INLIERS
+    assert (tmp_path / "glow_advert.png").exists() and Image.open(tmp_path / "glow_target.png").mode == "RGBA"
+    assert sm.write_overlays(a, b, tmp_path) == meta  # cached while the photos are unchanged
