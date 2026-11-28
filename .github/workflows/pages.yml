@@ -29,6 +29,13 @@ jobs:
         uses: actions/checkout@v4
       - name: Setup Pages
         uses: actions/configure-pages@v5
+      - name: Stamp asset links with the commit
+        # Browsers (phones especially) keep cached copies of app.js and styles.css;
+        # a new query string on every deploy makes them fetch the new files.
+        run: |
+          v="${GITHUB_SHA::8}"
+          sed -i -e "s#\./app\.js\"#./app.js?v=${v}\"#" -e "s#\./styles\.css\"#./styles.css?v=${v}\"#" frontend/index.html
+          grep -n "?v=${v}" frontend/index.html
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:

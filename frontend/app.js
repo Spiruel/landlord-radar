@@ -1818,7 +1818,7 @@
   document.getElementById("btn-dismiss-banner").addEventListener("click", () => document.getElementById("deep-link-banner").classList.add("hidden"));
 
   // Load sanitised public data.json, filter strictly to High Priority / Likely Illegal, and bootstrap
-  fetch("./data.json")
+  fetch("./data.json", { cache: "no-cache" })  // revalidate, so a new deploy shows at once
     .then((r) => {
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return r.json();

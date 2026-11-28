@@ -1558,6 +1558,8 @@ a {
     background: var(--bg-1);
     border-top: 1px solid var(--border);
     flex-shrink: 0;
+    /* Keep the tabs above the iPhone home bar (the page is viewport-fit=cover). */
+    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
   .mobile-tab-btn {
