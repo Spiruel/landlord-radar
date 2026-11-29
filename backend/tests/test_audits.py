@@ -62,3 +62,32 @@ def test_negative_controls_catch_an_impossible_finding():
 def test_wilson_interval():
     lo, hi = A.wilson(29, 100)
     assert lo < 0.29 < hi and A.wilson(0, 0) is None
+
+
+def _adverts(n_homes=300, copies=2, rent_effect=0.0, seed=0):
+    rng = np.random.default_rng(seed)
+    rows = []
+    for h in range(n_homes):
+        council = f"C{h % 3}"
+        rent = float(rng.uniform(300, 900))
+        p = 0.1 + rent_effect * (900 - rent) / 600
+        flag = bool(rng.random() < p)
+        for c in range(copies):
+            rows.append({"listing_id": f"{h}-{c}", "postcode_outward": "A1", "street_key": f"s{h}",
+                         "agent": f"landlord {h}", "bedrooms": 5, "property_type": "house", "council": council,
+                         "bed_band": "5-6", "flagged": flag, "licence_strong": flag, "mandatory_any": flag,
+                         "rent_pcm": rent, "street_dwellings": 10, "street_licences": 1})
+    return pd.DataFrame(rows)
+
+
+def test_same_home_adverts_that_always_agree_score_full_agreement():
+    r = A.same_home_consistency(_adverts(), n_perm=100)
+    assert r["outcomes"]["flagged"]["homes_with_mixed_verdicts"] == 0
+    assert r["outcomes"]["flagged"]["kappa_like"] == 1.0
+
+
+def test_rent_trend_is_found_when_planted_and_not_otherwise():
+    planted = A.fairness_by_rent(_adverts(n_homes=900, copies=1, rent_effect=0.4), n_perm=300)
+    assert planted["trend_flagged"]["corr_with_rent_quintile"] < 0 and planted["trend_flagged"]["p_two_sided"] < 0.01
+    null = A.fairness_by_rent(_adverts(n_homes=900, copies=1, rent_effect=0.0, seed=3), n_perm=300)
+    assert null["trend_flagged"]["p_two_sided"] > 0.01

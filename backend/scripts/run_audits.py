@@ -76,6 +76,11 @@ def main() -> int:
     report["licensed_address_placebo"] = A.licensed_address_placebo(conn)
     report["expected_rates"] = A.expected_rates(df, published)
     report["confounders"] = A.confounders(df, props)
+    report["register_loss_stress"] = A.register_loss_stress(conn)
+    report["address_variant_robustness"] = A.address_variant_robustness(conn)
+    report["wording_robustness"] = A.wording_robustness(conn)
+    report["same_home_consistency"] = A.same_home_consistency(df, n_perm=args.perms)
+    report["fairness_by_rent"] = A.fairness_by_rent(df, n_perm=args.perms)
     conn.close()
 
     fails = []
@@ -93,6 +98,10 @@ def main() -> int:
     pub = report["expected_rates"].get("published")
     if pub and not pub["ok"]:
         fails.append(f"published share {pub['rate']:.1%} above national unlicensed share")
+    fails += [f"address variant {k}: {v['rate']:.1%} of licensed houses called unlicensed"
+              for k, v in report["address_variant_robustness"]["variants"].items() if not v["ok"]]
+    fails += [f"wording edit {k}: {v['rate']:.1%} of adverts change licence requirement"
+              for k, v in report["wording_robustness"]["harmless_edits"].items() if not v["ok"]]
     report["failures"] = fails
 
     out = ROOT / "data" / "audits" / f"audit-{dt.date.today().isoformat()}.json"

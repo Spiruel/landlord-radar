@@ -516,3 +516,325 @@ def confounders(df: pd.DataFrame, props: pd.DataFrame) -> dict[str, Any]:
         "strong_on_streets_not_in_epc": int(((d["street_dwellings"] == 0) & d["licence_strong"]).sum()),
         "adverts_per_home": round(float(props["n_adverts"].mean()), 3),
     }
+
+
+# ---------------------------------------------------------------------------
+# Stress, robustness, reliability and fairness tests
+# ---------------------------------------------------------------------------
+
+LIMITS.update({
+    "address_variant_false_strong_max": 0.02,   # a harmless rewrite must not call a licensed house unlicensed
+    "wording_flip_max": 0.02,                   # a harmless edit must not change the licence requirement
+})
+
+_LONDON = {"Barking and Dagenham", "Camden", "Greenwich", "Hackney", "Kensington and Chelsea", "Lambeth",
+           "Newham", "Redbridge", "Southwark", "Waltham Forest", "Westminster", "Haringey", "Wandsworth"}
+
+
+def _licensed_house_sample(conn, per_council: int, seed: int) -> pd.DataFrame:
+    """Licensed houses with an EPC address in the same district (UPRN link), one row
+    each: council, licence id, the street as the EPC address spells it, district."""
+    import re as _re
+
+    from landlord_radar.normalise import normalise_address
+
+    pairs = conn.execute(
+        """
+        SELECT l.council, l.licence_id, e.address_raw, e.postcode_outward, e.postcode_inward
+        FROM licences l JOIN epc_records e ON e.uprn = l.uprn AND e.postcode_outward = l.postcode_outward
+        WHERE l.uprn IS NOT NULL AND e.address_raw IS NOT NULL
+        QUALIFY row_number() OVER (PARTITION BY l.council, l.licence_id ORDER BY e.lodgement_date DESC) = 1
+        """
+    ).fetchdf()
+    rng = np.random.default_rng(seed)
+    rows = []
+    for council, g in pairs.groupby("council"):
+        for r in g.iloc[rng.permutation(len(g))[:per_council]].itertuples():
+            ow = r.postcode_outward
+            full = normalise_address(f"{r.address_raw}, {ow} {r.postcode_inward or ''}".strip())
+            if not full.street_key:
+                continue
+            for seg in str(r.address_raw).split(","):
+                seg = _re.sub(r"^\s*(flat|apartment|room)\s+\S+\s*", "", seg.strip(), flags=_re.I)
+                seg = _re.sub(r"^[0-9]+[a-z]?(-[0-9]+[a-z]?)?\s+", "", seg, flags=_re.I).strip()
+                if seg and normalise_address(f"{seg}, {ow}").street_key == full.street_key:
+                    rows.append({"council": council, "licence_id": str(r.licence_id), "street": seg, "ow": ow})
+                    break
+    return pd.DataFrame(rows)
+
+
+def _licence_index(conn, drop: set[str] | None = None):
+    from landlord_radar.linkage import LicenceIndex
+    from landlord_radar.normalise import CanonAddress
+
+    idx = LicenceIndex()
+    lic = conn.execute("SELECT licence_id, street_key, postcode_outward, postcode_inward FROM licences").fetchdf()
+    for r in lic.itertuples():
+        if drop and str(r.licence_id) in drop:
+            continue
+        if isinstance(r.street_key, str) and r.street_key:
+            idx.add(str(r.licence_id), CanonAddress(
+                street_key=r.street_key, primary_number=None, number_suffix=None, sub_building=None,
+                postcode_outward=r.postcode_outward if isinstance(r.postcode_outward, str) else None,
+                postcode_inward=r.postcode_inward if isinstance(r.postcode_inward, str) else None))
+    return idx, lic
+
+
+def _epc_streets(conn):
+    known = set()
+    pcs: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+    for sk, ow, iw in conn.execute(
+            "SELECT DISTINCT street_key, postcode_outward, postcode_inward FROM epc_records WHERE street_key IS NOT NULL"
+    ).fetchall():
+        known.add((sk, ow))
+        if iw:
+            pcs[(sk, ow)].add((ow, iw))
+    return known, pcs
+
+
+def _verdict(advert: str, idx, known, pcs) -> str:
+    """What the pipeline would conclude about a street-only advert: 'strong' (no licence
+    on a known street), 'abstain' (not a street it knows there) or 'ok' (licences found)."""
+    from landlord_radar.normalise import normalise_address
+
+    a = normalise_address(advert)
+    if idx.on_street(a, pcs.get((a.street_key, a.postcode_outward))):
+        return "ok"
+    return "strong" if (a.street_key, a.postcode_outward) in known else "abstain"
+
+
+def register_loss_stress(conn, *, drop_rates=(0.1, 0.25, 0.5), per_council: int = 200, seed: int = 0) -> dict[str, Any]:
+    """Licensed houses whose own licence is missing from our copy of the register, with
+    other licences also missing at random. How often would the street check then call
+    a genuinely licensed house unlicensed? The overall false-accusation rate from a
+    register missing a share p of its licences is p times the conditional rate."""
+    sample = _licensed_house_sample(conn, per_council, seed)
+    known, pcs = _epc_streets(conn)
+    all_ids = conn.execute("SELECT licence_id FROM licences").fetchdf()["licence_id"].astype(str).to_numpy()
+    rng = np.random.default_rng(seed + 1)
+    out: dict[str, Any] = {"n_houses": int(len(sample)), "by_rate": []}
+    own = set(sample["licence_id"])
+    for p in drop_rates:
+        drop = set(all_ids[rng.random(len(all_ids)) < p]) | own
+        idx, _ = _licence_index(conn, drop)
+        v = [_verdict(f"{r.street}, {r.ow}", idx, known, pcs) for r in sample.itertuples()]
+        k = sum(x == "strong" for x in v)
+        by_c = (pd.DataFrame({"council": sample["council"], "strong": [x == "strong" for x in v]})
+                .groupby("council")["strong"].mean().round(4).to_dict())
+        out["by_rate"].append({
+            "drop_rate": p, "false_strong_given_own_missing": round(k / len(v), 4) if v else None,
+            "ci95": wilson(k, len(v)), "expected_false_accusations_per_licensed_house": round(p * k / len(v), 4) if v else None,
+            "by_council": by_c})
+    return out
+
+
+def address_variant_robustness(conn, *, per_council: int = 150, seed: int = 0) -> dict[str, Any]:
+    """Licensed houses written in harmless variants of the advert form. None of these
+    should turn "licences on this street" into "no licence on this street"."""
+    import re as _re
+
+    sample = _licensed_house_sample(conn, per_council, seed)
+    known, pcs = _epc_streets(conn)
+    idx, _ = _licence_index(conn)
+    rng = np.random.default_rng(seed + 2)
+    abbr = [(r"\bRoad\b", "Rd"), (r"\bStreet\b", "St"), (r"\bAvenue\b", "Ave"), (r"\bLane\b", "Ln"),
+            (r"\bRd\b", "Road"), (r"\bSt\b", "Street"), (r"\bAve\b", "Avenue")]
+
+    def town(c):
+        return "London" if c in _LONDON else c.split(",")[0]
+
+    def typo(s):
+        letters = [i for i in range(1, len(s) - 2) if s[i].isalpha() and s[i + 1].isalpha()]
+        if not letters:
+            return s
+        i = int(rng.choice(letters))
+        return s[:i] + s[i + 1] + s[i] + s[i + 2:]
+
+    def abbreviate(s):
+        for pat, rep in abbr:
+            if _re.search(pat, s):
+                return _re.sub(pat, rep, s)
+        return s
+
+    variants = {
+        "as_written": lambda r: f"{r.street}, {r.ow}",
+        "abbreviation": lambda r: f"{abbreviate(r.street)}, {r.ow}",
+        "town_with_comma": lambda r: f"{r.street}, {town(r.council)}, {r.ow}",
+        "town_no_comma": lambda r: f"{r.street} {town(r.council)}, {r.ow}",
+        "upper_case": lambda r: f"{r.street.upper()}, {r.ow}",
+        "no_apostrophes": lambda r: f"{r.street.replace(chr(39), '')}, {r.ow}",
+        "leading_the": lambda r: f"The {r.street}, {r.ow}",
+        "one_letter_typo": lambda r: f"{typo(r.street)}, {r.ow}",
+    }
+    harmless = {"abbreviation", "town_with_comma", "town_no_comma", "upper_case", "no_apostrophes", "leading_the"}
+    out: dict[str, Any] = {"n_houses": int(len(sample)), "variants": {}}
+    for name, f in variants.items():
+        v = [_verdict(f(r), idx, known, pcs) for r in sample.itertuples()]
+        n = len(v)
+        k = sum(x == "strong" for x in v)
+        ex = [f(r) for r, x in zip(sample.itertuples(), v) if x == "strong"][:3]
+        out["variants"][name] = {
+            "false_strong": k, "rate": round(k / n, 4) if n else None,
+            "abstain_rate": round(sum(x == "abstain" for x in v) / n, 4) if n else None, "examples": ex,
+            "ok": (k / n <= LIMITS["address_variant_false_strong_max"]) if (n and name in harmless) else True}
+    return out
+
+
+def _listing_from_row(r) -> "Any":
+    from landlord_radar.normalise import CanonAddress
+    from landlord_radar.schema import Listing, Tenure
+
+    try:
+        tenure = Tenure(r.tenure) if isinstance(r.tenure, str) else Tenure.UNKNOWN
+    except ValueError:
+        tenure = Tenure.UNKNOWN
+    return Listing(
+        listing_id=r.listing_id, source="openrent", seen=r.seen,
+        address=CanonAddress(street_key=r.street_key, primary_number=None, number_suffix=None, sub_building=None,
+                             postcode_outward=r.postcode_outward, postcode_inward=None),
+        bedrooms=int(r.bedrooms) if pd.notna(r.bedrooms) else None,
+        max_tenants=int(r.max_tenants) if pd.notna(r.max_tenants) else None,
+        tenure=tenure, rent_pcm=float(r.rent_pcm) if pd.notna(r.rent_pcm) else None,
+        description=r.description if isinstance(r.description, str) else "",
+        property_type=r.property_type if isinstance(r.property_type, str) else None,
+    )
+
+
+def wording_robustness(conn, *, n: int = 600, seed: int = 0) -> dict[str, Any]:
+    """Does a harmless rewrite of the advert change whether it needs an HMO licence?
+    And how much does deleting the sharing cues hide (the evasion gap)?"""
+    import re as _re
+
+    from landlord_radar.licensing import required_licences
+    from landlord_radar.schema import SchemeType
+
+    df = conn.execute(
+        """
+        SELECT listing_id, seen, street_key, postcode_outward, bedrooms, max_tenants, tenure, rent_pcm,
+               description, property_type
+        FROM listings WHERE bedrooms >= 5 AND description IS NOT NULL AND length(description) > 80
+        QUALIFY row_number() OVER (PARTITION BY listing_id ORDER BY seen DESC) = 1
+        """
+    ).fetchdf()
+    df = df.sample(min(n, len(df)), random_state=seed) if len(df) else df
+
+    def mandatory(listing) -> bool:
+        return any(r.scheme is SchemeType.MANDATORY for r in required_licences(listing, [], council=None))
+
+    def sentences(t):
+        return [x for x in _re.split(r"(?<=[.!?])\s+|\n+", t) if x.strip()]
+
+    share_cue = _re.compile(r"shar|per room|students?\b|room(s)? (to|for) (let|rent)|professionals|housemate|flatmate|pppw|bills? (are )?included", _re.I)
+    edits = {
+        "lower_case": lambda t: t.lower(),
+        "upper_case": lambda t: t.upper(),
+        "no_punctuation": lambda t: _re.sub(r"[^\w\s£]", " ", t),
+        "sentences_reversed": lambda t: " ".join(reversed(sentences(t))),
+        "neutral_boilerplate": lambda t: t + " Close to local shops, parks and transport links. Viewings available.",
+    }
+    base_rows, flips, examples = 0, defaultdict(int), defaultdict(list)
+    evaded = still = 0
+    for r in df.itertuples():
+        lst = _listing_from_row(r)
+        base = mandatory(lst)
+        base_rows += 1
+        for name, f in edits.items():
+            if mandatory(lst.model_copy(update={"description": f(lst.description)})) != base:
+                flips[name] += 1
+                if len(examples[name]) < 3:
+                    examples[name].append(r.listing_id)
+        if base:
+            stripped = " ".join(s for s in sentences(lst.description) if not share_cue.search(s))
+            if mandatory(lst.model_copy(update={"description": stripped})):
+                still += 1
+            else:
+                evaded += 1
+    out = {"n_adverts": base_rows, "harmless_edits": {}}
+    for name in edits:
+        k = flips[name]
+        out["harmless_edits"][name] = {"flips": k, "rate": round(k / base_rows, 4) if base_rows else None,
+                                       "examples": examples[name],
+                                       "ok": (k / base_rows <= LIMITS["wording_flip_max"]) if base_rows else True}
+    n_m = evaded + still
+    out["evasion"] = {"needing_mandatory": n_m, "still_caught_after_deleting_sharing_cues": still,
+                      "hidden_by_deleting_sharing_cues": evaded,
+                      "hidden_share": round(evaded / n_m, 4) if n_m else None}
+    return out
+
+
+def same_home_consistency(df: pd.DataFrame, *, n_perm: int = 1000, seed: int = 0) -> dict[str, Any]:
+    """Adverts that are the same home (re-posts, room-by-room adverts) should get the same
+    verdict. Agreement is compared with chance agreement for random pairs in the same
+    council and size (a kappa-style statistic)."""
+    d = df.copy()
+    d["landlord"] = landlord_key(d)
+    d = d.dropna(subset=["landlord"])
+    d["prop_key"] = (d["postcode_outward"].astype(str) + "|" + d["street_key"].astype(str) + "|" + d["landlord"]
+                     + "|" + d["bedrooms"].astype(str) + "|" + d["property_type"].astype(str))
+    groups = d.groupby("prop_key").filter(lambda g: len(g) >= 2)
+    out: dict[str, Any] = {"n_homes_with_2plus_adverts": int(groups["prop_key"].nunique()),
+                           "n_adverts": int(len(groups)), "outcomes": {}}
+    rng = np.random.default_rng(seed)
+    for col in ("flagged", "licence_strong", "mandatory_any"):
+        g = groups.groupby("prop_key")[col]
+        mixed = int((g.nunique() > 1).sum())
+        any_pos = int(g.max().sum())
+        # Chance: the same number of adverts per home, drawn at random within council x size.
+        strata = d[["council", "bed_band"]].astype(str).agg("|".join, axis=1).to_numpy()
+        y = d[col].astype(int).to_numpy()
+        codes = pd.factorize(d["prop_key"])[0]
+        in_multi = d["prop_key"].isin(groups["prop_key"]).to_numpy()
+        null_mixed = []
+        for _ in range(n_perm):
+            yp = y[_permute_within(strata, rng)]
+            s = np.bincount(codes[in_multi], weights=yp[in_multi])
+            c = np.bincount(codes[in_multi])
+            sel = c > 0
+            null_mixed.append(int(((s[sel] > 0) & (s[sel] < c[sel])).sum()))
+        nm = float(np.mean(null_mixed))
+        out["outcomes"][col] = {
+            "homes_with_any_positive": any_pos, "homes_with_mixed_verdicts": mixed,
+            "disagreement_among_positive_homes": round(mixed / any_pos, 4) if any_pos else None,
+            "chance_mixed": round(nm, 1),
+            "kappa_like": round(1 - mixed / nm, 3) if nm > 0 else None,
+            "examples": g.nunique()[g.nunique() > 1].index[:3].tolist(),
+        }
+    return out
+
+
+def fairness_by_rent(df: pd.DataFrame, *, n_perm: int = 1000, seed: int = 0) -> dict[str, Any]:
+    """Are cheaper lets flagged more, within the same council and size? Rent quintile
+    within council x size band stands in for area deprivation (no deprivation index is
+    held). Alongside the flag rates, the data-quality gradient: a gap in EPC coverage or
+    register reach by rent level would mean cheaper lets are judged on worse data."""
+    d = df.dropna(subset=["rent_pcm"]).copy()
+    d = d[(d["rent_pcm"] > 100) & (d["rent_pcm"] < 30000)]
+    d["stratum"] = d[["council", "bed_band"]].astype(str).agg("|".join, axis=1)
+    d = d.groupby("stratum").filter(lambda g: len(g) >= 25)
+    d["rent_q"] = d.groupby("stratum")["rent_pcm"].transform(
+        lambda s: pd.qcut(s.rank(method="first"), 5, labels=[1, 2, 3, 4, 5]).astype(int))
+    d["street_in_epc"] = d["street_dwellings"] > 0
+    out: dict[str, Any] = {"n_adverts": int(len(d)), "n_strata": int(d["stratum"].nunique()), "by_quintile": [],
+                           "note": "Quintile 1 = cheapest fifth of lets of that size in that council."}
+    for q, g in d.groupby("rent_q"):
+        n = len(g)
+        out["by_quintile"].append({
+            "rent_quintile": int(q), "n": n,
+            "flagged": round(float(g["flagged"].mean()), 4), "flagged_ci95": wilson(int(g["flagged"].sum()), n),
+            "licence_strong": round(float(g["licence_strong"].mean()), 4),
+            "street_in_epc": round(float(g["street_in_epc"].mean()), 4),
+            "street_has_licences": round(float((g["street_licences"] > 0).mean()), 4)})
+    rng = np.random.default_rng(seed)
+    strata = pd.factorize(d["stratum"])[0]
+    q = d["rent_q"].to_numpy().astype(float)
+    for col in ("flagged", "licence_strong", "street_in_epc"):
+        y = d[col].astype(float).to_numpy()
+        obs = float(np.corrcoef(q, y)[0, 1]) if y.std() > 0 else 0.0
+        null = []
+        for _ in range(n_perm):
+            yp = y[_permute_within(strata, rng)]
+            null.append(float(np.corrcoef(q, yp)[0, 1]) if yp.std() > 0 else 0.0)
+        null = np.asarray(null)
+        out[f"trend_{col}"] = {"corr_with_rent_quintile": round(obs, 4),
+                               "p_two_sided": round((1 + int((np.abs(null) >= abs(obs)).sum())) / (1 + n_perm), 4)}
+    return out

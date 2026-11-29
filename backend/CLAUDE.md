@@ -27,7 +27,11 @@ aren't in the EPC gazetteer or whose UPRN links leave its district, licensed hou
 written advert-style failing to find their licence (>2%), a council with >60% of large
 lets strongly flagged, or a published share above the national unlicensed share. The
 landlord placebo (flags shuffled within council / district x size / street x size) is
-reported, not gated: read it before claiming anything about repeat landlords.
+reported, not gated: read it before claiming anything about repeat landlords. Also gated:
+harmless rewrites of a licensed house's address (>2% called unlicensed) and of advert text
+(>2% change their licence requirement). Reported only: register-loss stress (how often a
+licensed house missing from our register copy is called unlicensed), same-home consistency
+across adverts, and flag rates by rent quintile within council x size (fairness).
 
 ## Invariants
 
