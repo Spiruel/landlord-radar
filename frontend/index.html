@@ -125,7 +125,7 @@
       <div class="subview-header">
         <div>
           <h2>Repeat Landlords &amp; Multi-Property Operators</h2>
-          <p class="subview-sub">Operators linked across multiple High Priority or Likely Illegal adverts, ranked by Likely Illegal count. Public aliases replace real names on this view.</p>
+          <p class="subview-sub">Operators linked across multiple High Priority or Likely Illegal adverts, ranked by Likely Illegal count. Public aliases replace real names on this view. A placebo test found that repeat flagging mostly reflects the streets a landlord works in, not the landlord (see Safeguards &amp; Scale), so this list says where to look, not who is worse.</p>
         </div>
         <div class="subview-kpis" id="landlord-kpis"></div>
       </div>
@@ -212,6 +212,20 @@
             <br>• 22 were cleared by Street View or by a licence on the matched house.
             <br>• 34 fell below the publication line once probabilities stopped being borrowed or inflated, or a check was still outstanding.
             <br>Three homes joined the list because their own evidence, counted correctly, is stronger than the borrowed numbers suggested.</p>
+        </article>
+
+        <article class="card-block sg-card" id="sg-stat-audit">
+          <h3>Statistical audit and placebo tests</h3>
+          <p>A follow-up audit (29 Nov 2026) tested the pipeline against cases where the right answer is known. It now runs after every update, and the site isn't refreshed if a check fails.</p>
+          <ul class="sg-list">
+            <li><strong>Licensed houses written like adverts.</strong> 5,541 licensed houses were written the way OpenRent writes an address ("Upney Lane, IG11") and run through the same checks. At first, 10% would have been called "no licence on this street". Registers and EPC records split blocks of flats differently ("Key House Bowling Green Street" against "Key House"), and one licence was filed under its operator's name ("The Brandon Trust"). Licences that share a postcode with the street, or whose name starts or ends with it, now count. The rate is now 0.04%.</li>
+            <li><strong>Names that aren't streets.</strong> 49 strong findings said "no licences on this street" where the "street" was a district ("Clifton, BS8"), a building, a misspelling or a street with its town attached. That claim now needs the street to exist in the EPC register for that district.</li>
+            <li><strong>Licence links pointing at other cities.</strong> Some registers' UPRN column holds a council reference rather than a UPRN, and an address match could land on a same-named building elsewhere. 971 such links were removed. A licence is now only looked up by UPRN inside its own postcode district.</li>
+            <li><strong>Findings that must never happen</strong> (a mandatory HMO finding on a 1–2 bed let, a "no licence" finding on a home matched to a valid licence, or a published alert in a council whose register we don't hold): none.</li>
+            <li><strong>Rate against expectation.</strong> 0.28% of large lets (5+ bedrooms) are published, against roughly 29% of licensable HMOs that are unlicensed nationally. The site is meant to be well below that: it publishes only what it can stand behind.</li>
+          </ul>
+          <p class="sg-note"><strong>Effect:</strong> 29 published homes became 13 (3 Likely Illegal). All 16 removed rested on a "street" that wasn't one, or on a block whose licences were filed under another name. One, on All Hallows Road, Bristol, was Likely Illegal although the street holds a licensed HMO. No homes were added.</p>
+          <p class="sg-note"><strong>Repeat landlords, tested.</strong> One advertiser's homes are flagged together 4.7 times more often than chance would suggest. When the shuffle keeps each home within its own council, the excess is 1.6 times; within its postcode district and size, 1.2 times (not significant); on the same street, none. Landlords who keep turning up are mostly landlords working the same streets, where the street's register is the evidence. There was also no sign of a distinct group of "always clean" landlords, though flags are too rare (3%) for that test to see much. That is why a landlord's other homes never raise a finding here.</p>
         </article>
 
         <article class="card-block sg-card">
