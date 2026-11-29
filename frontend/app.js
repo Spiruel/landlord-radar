@@ -120,7 +120,7 @@
     const street = String(p.address || "").split(",")[0].trim() || "this street";
     const note = p.street_alternative_note || "";
     const counts = parseStreetCounts(note);
-    const kMatch = /(\d+) address\(es\) on this street satisfy/i.exec(note);
+    const kMatch = /(\d+) address\(es\) on this street (?:satisfy|could clear)/i.exec(note);
     const doorMatch = /door\(s\) ([^)]+)\)/i.exec(note);
     const simPct = (v) => (v != null ? `${Math.round(v * 100)}%` : null);
     const pIdAddr = addrFlags.reduce((m, f) => Math.max(m, Number(f.p_identity) || 0), 0);
@@ -283,7 +283,7 @@
   // Parse street sweep counts ("Checked all N building(s)... K address(es) on this street satisfy")
   function parseStreetCounts(note) {
     const mN = /Checked all (\d+) building/i.exec(note || "");
-    const mK = /(\d+) address\(es\) on this street satisfy/i.exec(note || "");
+    const mK = /(\d+) address\(es\) on this street (?:satisfy|could clear)/i.exec(note || "");
     return {
       n: mN ? Number(mN[1]) : null,
       k: mK ? Number(mK[1]) : 0,
@@ -321,8 +321,8 @@
 
     const nLabel = n != null ? `${n} building${n === 1 ? "" : "s"}` : "every building";
     const summary = st === "stronger_match"
-      ? `Checked ${nLabel} on this street: 0 hold a matching licence — any house advertised here lacks one.`
-      : `Checked ${nLabel} on this street: ${k} legal door(s) exist, so address certainty is discounted proportionally.`;
+      ? `Checked ${nLabel} on this street: none has a licence or record that would clear the finding, so on the records it applies whichever house is advertised.`
+      : `Checked ${nLabel} on this street: ${k} could clear at least one finding if the advert were for them, so address certainty is discounted proportionally.`;
 
     return `
       <div class="street-svg-strip">
@@ -457,7 +457,7 @@
         <p>So a confirmed match puts the let among the houses in the frame: the matched house and the next door on each side, on the same side of the street. Each gets a share of the probability from how closely its Street View matches the photo, a scale fitted on a blind test. A next-door house that wasn't photographed gets the same share as the matched house, because the photo can't rule it out. A house number read in the advert shows which houses are in the frame, but not which of them is let, so it doesn't change the shares.</p>
         <p>A finding then counts only the shares of houses it holds for. A licence finding holds for a neighbour without a council licence; a cold-homes (MEES) finding for a neighbour with an EPC of band F or G. Other findings rest on the matched house's own records, so a neighbour never counts in their favour:</p>
         <p class="method-formula">house certainty = chance the let is in the frame × total share of the houses the finding holds for</p>
-        <p>Next-door houses are found from official address records (EPC certificates), so a neighbour with no certificate can't be placed and isn't counted; where the matched house itself has none, its neighbours can't be checked and the match stands alone. If every house in the frame fails the same test, the finding keeps the full confidence of the match. If a neighbour could make the advert legal, confidence falls by that neighbour's share. When Street View can only narrow the photo to a short run of next-door houses rather than one, the same rule applies to the run, at a lower ceiling.</p>
+        <p>Next-door houses are found on the map from Ordnance Survey address points (OS Open UPRN), which mark every addressable building whether or not it has an EPC. The street's direction comes from the line of its numbered houses, and the buildings standing along the matched house's side of the road are its neighbours. A building with no EPC record is named only when the numbering leaves no doubt (one building between 67 and 71 must be 69); otherwise it stays unnamed. An unnamed house can't be looked up on the licence register unless the register gives its UPRN, so it is treated as one the finding doesn't hold for: the doubt goes to the landlord. If every house in the frame fails the same test, the finding keeps the full confidence of the match. If a neighbour could make the advert legal, confidence falls by that neighbour's share. When Street View can only narrow the photo to a short run of next-door houses rather than one, the same rule applies to the run, at a lower ceiling.</p>
       </div>
     `;
   }
@@ -1019,17 +1019,21 @@
 
     // The houses the advert photo could show around a confirmed match, and their shares.
     const frame = sv.view_set && (sv.view_set.houses || []).length > 1 ? sv.view_set.houses : null;
-    const roleTxt = { match: "Matched house", lower: "Next door", higher: "Next door" };
+    const roleTxt = { match: "Matched house", lower: "Next door", higher: "Next door", next: "Next door" };
+    const houseName = (h) => h.address
+      ? `${esc(h.address)}${h.door_inferred ? ' <span class="sv-frame-role">(number worked out from the map: no EPC record)</span>' : ""}`
+      : "Unnumbered house (on the map, no address record)";
+    const licTxt = (h) => h.licensed === true ? "Licensed" : h.licensed === false ? "None found" : "Can't check";
     const frameHtml = frame ? `
       <div class="sv-evidence-block">
-        <p class="sv-compare-explainer"><strong>Houses the photo could show:</strong> an outside photo often takes in the house next door too, so the let could be any of these. Each share is the chance the let is that house, from how closely its Street View matches the advert photo${frame.some((h) => !h.photo_checked) ? " (a house without its own Street View view gets the same share as the matched house, because the photo can't rule it out)" : ""}. A finding keeps its full weight only for the houses it also holds for.</p>
+        <p class="sv-compare-explainer"><strong>Houses the photo could show:</strong> an outside photo often takes in the house next door too, so the let could be any of these. Next-door houses are found on the map from Ordnance Survey address points, so a house with no EPC record still counts. Each share is the chance the let is that house, from how closely its Street View matches the advert photo${frame.some((h) => !h.photo_checked) ? " (a house without its own Street View view gets the same share as the matched house, because the photo can't rule it out)" : ""}. A finding keeps its full weight only for the houses it also holds for${frame.some((h) => h.licensed == null) ? ", and a house we can't check is assumed to be one it doesn't hold for" : ""}.</p>
         <table class="sv-frame-table">
           <thead><tr><th>House</th><th>Share</th><th>Council licence</th><th>EPC band</th></tr></thead>
           <tbody>${frame.map((h) => `
             <tr${h.role === "match" ? ' class="sv-frame-match"' : ""}>
-              <td>${esc(h.address || "Door " + h.door)}<br><span class="sv-frame-role">${roleTxt[h.role] || ""}</span></td>
+              <td>${houseName(h)}<br><span class="sv-frame-role">${roleTxt[h.role] || ""}</span></td>
               <td>${Math.round((h.share || 0) * 100)}%</td>
-              <td>${h.licensed ? "Licensed" : "None found"}</td>
+              <td>${licTxt(h)}</td>
               <td>${esc(h.epc_band || "No EPC")}</td>
             </tr>`).join("")}
           </tbody>
@@ -1702,6 +1706,7 @@
     document.getElementById("view-properties").classList.toggle("hidden", viewName !== "properties");
     document.getElementById("view-landlords").classList.toggle("hidden", viewName !== "landlords");
     document.getElementById("view-councils").classList.toggle("hidden", viewName !== "councils");
+    document.getElementById("view-safeguards").classList.toggle("hidden", viewName !== "safeguards");
     document.getElementById("mobile-nav").classList.toggle("hidden", viewName !== "properties");
     if (viewName === "properties") {
       setTimeout(() => map.invalidateSize(), 60);

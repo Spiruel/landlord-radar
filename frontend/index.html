@@ -22,6 +22,7 @@
         <button type="button" class="nav-tab active" data-view="properties">Properties</button>
         <button type="button" class="nav-tab" data-view="landlords">Repeat Landlords</button>
         <button type="button" class="nav-tab" data-view="councils">Council Registers</button>
+        <button type="button" class="nav-tab" data-view="safeguards">Safeguards &amp; Scale</button>
       </nav>
 
       <div class="nav-actions">
@@ -153,6 +154,124 @@
           <h3>Indexed Council HMO Registers</h3>
           <div id="registers-list" class="stack-list"></div>
         </div>
+      </div>
+    </section>
+
+    <!-- VIEW 4: SAFEGUARDS, AUDIT AND SCALE -->
+    <section id="view-safeguards" class="subview hidden">
+      <div class="subview-header">
+        <div>
+          <h2>Safeguards, Audit &amp; the Scale of the Problem</h2>
+          <p class="subview-sub">How a finding's certainty is worked out, how we avoid accusing a landlord who has done nothing wrong, what the latest audit found, and why councils should care. Last audited <span id="sg-audit-date">29 November 2026</span>.</p>
+        </div>
+      </div>
+
+      <div class="sg-grid">
+        <article class="card-block sg-card sg-wide">
+          <h3>The rule: assume the landlord is in the right</h3>
+          <p>A home appears here only when the public records leave no reasonable room for an innocent explanation. Every doubt (a register we can't check, a house we can't tell from its neighbour, a missing record) is counted in the landlord's favour, never against them. A listing here is a lead for a council to check, not a finding of guilt: only a council inspection or a tribunal can decide that.</p>
+          <p class="method-formula">certainty of a finding = chance it's the right house × chance the breach is real × how current the council register is</p>
+          <ul class="sg-list">
+            <li><strong>Right house:</strong> how surely the advert is tied to one door, from its address and map pin, a sweep of every building on the street, and Street View photo matching. When the photo could also show the house next door, each neighbour takes a share, and the finding keeps full weight only if it would hold for them too.</li>
+            <li><strong>Breach is real:</strong> for a missing licence, that the advert needs one (for example, enough sharers to be an HMO) and that the council's own register doesn't list it. For a cold home, an EPC of band F or G with no registered exemption.</li>
+            <li><strong>Register is current:</strong> confidence fades as a register ages, and a finding is paused outright once the snapshot is over 180 days old.</li>
+            <li><strong>Published tiers:</strong> <em>Likely Illegal</em> needs a legal breach at 75% certainty or more, a register in date, and either Street View confirming the house or every building on the street failing the same test. <em>High Priority</em> needs 50% or more. Anything less stays off the public list.</li>
+          </ul>
+        </article>
+
+        <article class="card-block sg-card">
+          <h3>Safeguards built in</h3>
+          <ul class="sg-list">
+            <li><strong>Only the council's own register.</strong> A missing licence is checked only against the register of the council the home is in, and only if that register lists that kind of licence. A list of HMO licences can't show that a house lacks a selective licence.</li>
+            <li><strong>Unknown is never guilty.</strong> A missing EPC, room count or licence scheme counts as possibly compliant. A neighbour we can't look up counts as one the finding doesn't hold for.</li>
+            <li><strong>Every finding stands on its own evidence.</strong> A landlord's other homes can lower confidence but never raise it. A machine-learning score on its own never publishes a home: it is only a lead for a person to check.</li>
+            <li><strong>Applications and exemptions count.</strong> A licence that has been applied for counts as held, because a valid application is a legal defence. Purpose-built student blocks, social landlords and registered MEES exemptions are taken out.</li>
+            <li><strong>Street View can only clear, or narrow.</strong> A photo that matches a licensed house, or a different house, removes the finding. A photo match never adds a breach.</li>
+            <li><strong>No made-up data.</strong> Gaps in the records are never filled with guesses.</li>
+            <li><strong>Names withheld.</strong> Landlords appear under aliases, and the site shows evidence, not accusations.</li>
+          </ul>
+        </article>
+
+        <article class="card-block sg-card">
+          <h3>What the latest audit found and fixed</h3>
+          <p class="sg-note">An independent pass over the code and the published data on 29 November 2026 looked for any way a certainty could come out higher than its evidence. It found these problems, all now fixed:</p>
+          <ul class="sg-list" id="sg-audit-list">
+            <li><strong>Register addresses misread.</strong> Liverpool, Camden and Cheltenham list addresses without commas ("83 Empress Road Liverpool L7 8SE") or with spreadsheet line-break codes. Their licences never matched the right street, so licensed homes such as an HMO on Empress Road looked unlicensed. Over 12,600 licence addresses across 16 councils are now read correctly, including forms like "Flat B First Floor 28, Camberwell Grove" and "Sequoia House 18, Quebec Way".</li>
+            <li><strong>Wrong council's register.</strong> Homes in Broxtowe, Newham and South Gloucestershire were checked against neighbouring councils' registers that happen to share a postcode district. A home's council now comes from its own postcode or map pin, using the council recorded on 1.4 million postcodes' EPC certificates. A district split between councils, such as BS16, no longer counts as one council's.</li>
+            <li><strong>Incomplete registers treated as complete.</strong> The register we hold for Birmingham lists about half of the mandatory licences the council reports issuing. A house missing from it may only be missing from our copy, so missing-licence findings are now scaled down by the shortfall wherever the council's own count is known.</li>
+            <li><strong>Selective licences checked against HMO-only lists.</strong> In Liverpool, Barking &amp; Dagenham and Waltham Forest, every rental was marked as missing a selective licence because only the HMO register was loaded.</li>
+            <li><strong>Street sweep too strict.</strong> "No other building could explain this" required one building to clear every finding at once, and counted unknown data as guilt.</li>
+            <li><strong>Probabilities borrowed between findings.</strong> A finding sometimes took another finding's breach probability, which pushed some selective-licence findings into Likely Illegal.</li>
+            <li><strong>Advert wording over-read.</strong> "All bills included" counted twice as evidence of sharers, and "no students" counted as students.</li>
+            <li><strong>Other safeguards tightened.</strong> The landlord's other homes no longer raise confidence, a model score alone no longer publishes, soft wording is no longer lifted to a finding, a paused finding counts for nothing, findings about one house can't add up past the certainty that it's the right house, and an unchecked licence is no longer read as "no licence".</li>
+          </ul>
+          <p class="sg-note" id="sg-audit-effect"><strong>Effect:</strong> before this audit the site listed 328 homes, 88 of them Likely Illegal. After the fixes it lists 29, 4 of them Likely Illegal. Of the 302 taken off:
+            <br>• 132 rested on a selective licence checked against a register that doesn't list selective licences.
+            <br>• 99 no longer have any finding, now that their streets' licences are read correctly (most in Liverpool).
+            <br>• 15 are in a council whose register we don't hold.
+            <br>• 22 were cleared by Street View or by a licence on the matched house.
+            <br>• 34 fell below the publication line once probabilities stopped being borrowed or inflated, or a check was still outstanding.
+            <br>Three homes joined the list because their own evidence, counted correctly, is stronger than the borrowed numbers suggested.</p>
+        </article>
+
+        <article class="card-block sg-card">
+          <h3>Known limits</h3>
+          <ul class="sg-list">
+            <li>Registers are snapshots. A licence granted after the snapshot date won't show until the next refresh. That is why confidence fades with age and pauses after 180 days.</li>
+            <li>Temporary exemption notices aren't published by most councils, so we can't see them.</li>
+            <li>Whether a home is shared is inferred from the advert's wording. A whole-house let needs strong, repeated evidence of sharers before any HMO finding.</li>
+            <li>Some councils' registers don't say which scheme a licence is under. Those are used only for HMO findings, never for selective ones.</li>
+            <li>A register's completeness can only be checked where we know the council's own licence count (8 councils so far). Elsewhere, a register that leaves licences out can't be detected yet.</li>
+            <li>No finding has yet been checked against council inspection outcomes, so the certainties are calibrated on the records and blind tests, not on enforcement results (see below).</li>
+          </ul>
+        </article>
+
+        <article class="card-block sg-card">
+          <h3>Improvements we propose</h3>
+          <ul class="sg-list">
+            <li><strong>A right of reply.</strong> Let a landlord or agent show a licence, application or exemption, with any listing it clears taken down within 48 hours, and track how often that happens as a measure of false positives.</li>
+            <li><strong>Calibrate on council outcomes.</strong> Feed back each council's inspection result (confirmed, licensed after all, not an HMO) and refit the certainties on real outcomes, with a held-out set to check them.</li>
+            <li><strong>Two independent lines of evidence.</strong> Require Likely Illegal to rest on two separate sources (such as the register and Street View, or the register and the advert's own room count) so one bad record can never publish a home alone.</li>
+            <li><strong>Publish ranges, not single numbers.</strong> Show an interval such as 70–85%, and use its low end for the tier.</li>
+            <li><strong>Register quality gate.</strong> Refuse to load a register whose addresses rarely match the address gazetteer. Bad parsing would then be caught at load time, not by an audit.</li>
+            <li><strong>Hold back new councils.</strong> Keep a council's findings private until a sample of them has been checked by hand.</li>
+            <li><strong>Use the national landlord database.</strong> From December 2026, cross-check against the government's rental property database as it opens region by region.</li>
+            <li><strong>Regular independent audits</strong> of the code and data, published here with what changed.</li>
+          </ul>
+        </article>
+
+        <article class="card-block sg-card">
+          <h3>Why councils should use this</h3>
+          <ul class="sg-list">
+            <li><strong>It points scarce officers at the right doors.</strong> Many councils have two or fewer full-time officers for private renting, and enforcement is a lottery: in 2023–25 nearly half of councils issued no civil penalties at all (NRLA). A short, ranked list with an evidence pack per home saves the slowest part of the job: finding the property.</li>
+            <li><strong>Enforcement can pay for itself.</strong> Councils keep civil penalty income for housing enforcement. Since 1 May 2026 the maximum penalty is £40,000, rent repayment orders cover up to 24 months' rent, and councils have a duty to enforce. Only about a quarter of penalties issued are collected (NRLA), so good evidence matters.</li>
+            <li><strong>It uses the new powers well.</strong> Since 27 December 2025, councils can require information from third parties, including letting platforms. Each listing here is a ready-made, specific request.</li>
+            <li><strong>It measures the gap.</strong> By councils' own estimates, about 38,500 HMOs that need a mandatory licence don't have one (29%). A per-council count of open leads shows residents and councillors whether that gap is closing.</li>
+            <li><strong>It protects good landlords.</strong> Licensed landlords pay fees and meet standards that unlicensed ones undercut. Finding the unlicensed ones levels the field.</li>
+            <li><strong>What we ask of councils:</strong> refresh registers monthly with the scheme and UPRN for each licence, include applications in progress, and tell us the outcome of each lead, so the system learns where it is wrong.</li>
+          </ul>
+        </article>
+
+        <article class="card-block sg-card sg-wide">
+          <h3>The scale of the problem in England</h3>
+          <table class="sg-table">
+            <thead><tr><th>Figure</th><th>What it measures</th><th>Source</th></tr></thead>
+            <tbody>
+              <tr><td><strong>≈459,000</strong></td><td>HMOs in England, by councils' own estimates, 31 March 2025</td><td><a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG, Local Authority Housing Statistics 2024-25</a></td></tr>
+              <tr><td><strong>≈132,000 / 95,217</strong></td><td>HMOs needing a mandatory licence (estimated) / mandatory licences issued</td><td>Same source</td></tr>
+              <tr><td><strong>≈38,500 (29%)</strong></td><td>Licensable HMOs without a licence, across the 283 councils that reported both figures (our calculation from the same return)</td><td>Same source</td></tr>
+              <tr><td><strong>Birmingham 4,000 / 2,437 · Waltham Forest 1,000 / 413 · Camden 600 / 316 · Liverpool 2,882 / 2,393</strong></td><td>Estimated licensable HMOs / licensed, selected councils</td><td>Same source</td></tr>
+              <tr><td><strong>22% (≈1.1m homes)</strong></td><td>Private rented homes that fail the Decent Homes Standard; 10% have a Category 1 hazard</td><td><a href="https://www.gov.uk/government/statistics/chapters-for-english-housing-survey-2024-to-2025-headline-findings-on-housing-quality-and-energy-efficiency/chapter-1-housing-quality" target="_blank" rel="noopener">English Housing Survey 2024-25</a></td></tr>
+              <tr><td><strong>≈190,500 (4.7%)</strong></td><td>Private rented homes rated F or G with no registered exemption (indicative, August 2023)</td><td><a href="https://assets.publishing.service.gov.uk/media/696b6c69749cbde8ccd36563/prs-mees-evaluation-final-report.pdf" target="_blank" rel="noopener">ICF for DESNZ, MEES evaluation, 2026</a></td></tr>
+              <tr><td><strong>3,695 penalties, £29.7m; 24.9% collected</strong></td><td>Civil penalties issued by councils, 2023/24–2024/25, and the share of the money collected</td><td><a href="https://www.nrla.org.uk/news/councils-letting-rogue-landlords-off-the-hook" target="_blank" rel="noopener">NRLA FOI to 285 councils, March 2026</a></td></tr>
+              <tr><td><strong>115 of 252 councils</strong></td><td>Brought no landlord prosecutions, April 2019–March 2024</td><td><a href="https://www.localgov.co.uk/Over-100-councils-report-not-prosecuting-rogue-landlords-/61524" target="_blank" rel="noopener">LocalGov, reporting an FOI by Public Interest Lawyers</a></td></tr>
+              <tr><td><strong>270–740 a year</strong></td><td>Housing Act 2004 prosecutions, 2011–2022, over 70% for licensing offences; average licensing fine ≈£2,957</td><td><a href="https://eprints.whiterose.ac.uk/id/eprint/235616/1/2025-12_Enforcement_-_full_report.pdf" target="_blank" rel="noopener">University of York / Safer Renting, December 2025</a></td></tr>
+              <tr><td><strong>51</strong></td><td>Active entries on the national Database of Rogue Landlords (March 2026)</td><td><a href="https://www.property118.com/landlord-compliance-high-as-rogue-database-shows-few-entries/" target="_blank" rel="noopener">Parliamentary answer HL15220, as reported by Property118</a></td></tr>
+              <tr><td><strong>7,234 investigations → 112 penalties, 46 prosecutions</strong></td><td>What proactive licensing enforcement looks like in one borough, Newham, January 2023–March 2026</td><td><a href="https://www.newham.gov.uk/downloads/file/11118/psh-licensing-scheme-2023-28-year3-performance-summary" target="_blank" rel="noopener">Newham Council, year 3 summary</a></td></tr>
+            </tbody>
+          </table>
+          <p class="sg-note">Council figures are councils' own estimates, and the 29% gap covers mandatory HMO licensing only (there are no national figures for additional or selective schemes). Policy dates come from the <a href="https://www.gov.uk/government/publications/renters-rights-act-2025-implementation-roadmap/implementing-the-renters-rights-act-2025-our-roadmap-for-reforming-the-private-rented-sector" target="_blank" rel="noopener">Renters' Rights Act roadmap</a> and the <a href="https://www.gov.uk/guidance/register-your-rental-property-service-guidance-for-landlords" target="_blank" rel="noopener">rental property database guidance</a>.</p>
+        </article>
       </div>
     </section>
 
