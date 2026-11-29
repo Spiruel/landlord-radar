@@ -50,6 +50,33 @@ class TriageResult:
         return max((f.p_joint for f in self.flags), default=0.0)
 
 
+def licence_occupancy_test(
+    occupants: int | None, *, explicit_cap: bool, max_persons: int | None, licensed_rooms: int | None,
+) -> tuple[bool, int, int, str, float] | None:
+    """Does the advert fit within a licence's size? The one rule for every licence check.
+
+    Returns (fits, occupants, permitted, basis, p_breach if it doesn't fit), or None when
+    the advert or the register gives no size to compare. Persons are compared with
+    persons where the register has them; a bedroom count is a weak proxy for persons,
+    so it must exceed the permitted number by more than one before it counts as over.
+    An advert with fewer rooms than the licence allows fits: a licensed HMO can be let
+    below its limit.
+    """
+    if occupants is None:
+        return None
+    if max_persons is not None:
+        permitted, basis = max_persons, "permitted persons"
+        margin = 0 if explicit_cap else 1
+        p_breach = 0.85 if explicit_cap else 0.55
+    elif licensed_rooms is not None:
+        permitted, basis = licensed_rooms, "licensed rooms"
+        margin = 0
+        p_breach = 0.60 if explicit_cap else 0.70
+    else:
+        return None
+    return occupants <= permitted + margin, occupants, permitted, basis, p_breach
+
+
 def check_over_occupancy(
     listing: Listing, licence: Licence, match: MatchScore,
     *, p_identity: float | None = None, geo_matched: bool = False,
@@ -72,25 +99,13 @@ def check_over_occupancy(
     not the raw address-match posterior alone. ``geo_matched`` tags the
     resulting Flag the same way the EPC checks' own parameter does.
     """
-    occupants = listing.implied_occupants
-    if occupants is None:
+    test = licence_occupancy_test(
+        listing.implied_occupants, explicit_cap=listing.max_tenants is not None,
+        max_persons=licence.max_persons, licensed_rooms=licence.licensed_rooms,
+    )
+    if test is None or test[0]:
         return []
-
-    if licence.max_persons is not None:
-        permitted, basis = licence.max_persons, "permitted persons"
-        # Bedrooms are a weak proxy for persons, so require a margin of two
-        # before flagging when the advert only gave us a bedroom count.
-        margin = 0 if listing.max_tenants is not None else 1
-        p_breach = 0.85 if listing.max_tenants is not None else 0.55
-    elif licence.licensed_rooms is not None:
-        permitted, basis = licence.licensed_rooms, "licensed rooms"
-        margin = 0
-        p_breach = 0.70 if listing.max_tenants is None else 0.60
-    else:
-        return []
-
-    if occupants <= permitted + margin:
-        return []
+    _fits, occupants, permitted, basis, p_breach = test
 
     return [
         Flag(
@@ -1686,6 +1701,20 @@ class StreetBuildingProfile:
     has_selective: bool = False
     max_lic_cap: int = 0
     has_any_licence: bool = False  # any scheme, including registers that don't say which
+    # The licence's size, for checking an advert against it (None where the register
+    # doesn't say, or the address holds more than one licence, e.g. separate flats).
+    lic_max_persons: int | None = None
+    lic_rooms: int | None = None
+    n_licences: int = 0
+
+    def advert_fits_licence(self, bedrooms: int | None) -> bool | None:
+        """True if an advert of this size fits this building's licence, False if it
+        would be over it, None when that can't be told (no licence, no size, or several)."""
+        if not self.has_any_licence or self.n_licences > 1:
+            return None
+        t = licence_occupancy_test(bedrooms, explicit_cap=False,
+                                   max_persons=self.lic_max_persons, licensed_rooms=self.lic_rooms)
+        return None if t is None else t[0]
 
 
 @dataclass(frozen=True)
@@ -1741,16 +1770,11 @@ def evaluate_street_combinations(
     for b in street_buildings:
         satisfies_all = True
         for f in addr_flags:
-            if f.kind == FlagKind.NO_LICENCE_MANDATORY:
-                if not (b.has_mandatory or b.max_lic_cap >= beds):
-                    satisfies_all = False
-                    break
-            elif f.kind == FlagKind.NO_LICENCE_ADDITIONAL:
-                if not (b.has_additional or b.has_mandatory or b.max_lic_cap >= beds):
-                    satisfies_all = False
-                    break
-            elif f.kind == FlagKind.NO_LICENCE_SELECTIVE:
-                if not (b.has_selective or b.has_mandatory or b.has_additional):
+            if f.kind in (FlagKind.NO_LICENCE_MANDATORY, FlagKind.NO_LICENCE_ADDITIONAL,
+                            FlagKind.NO_LICENCE_SELECTIVE):
+                # Any licence could be this let's, unless the advert is too big for it.
+                licensed = b.has_any_licence or b.has_mandatory or b.has_additional or b.has_selective
+                if not licensed or b.advert_fits_licence(listing.bedrooms) is False:
                     satisfies_all = False
                     break
             elif f.kind == FlagKind.MEES_BREACH:

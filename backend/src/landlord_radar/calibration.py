@@ -364,6 +364,32 @@ def view_set_shares(sv: dict[str, Any]) -> list[tuple[dict[str, Any], float]] | 
     return [(h, x / z) for h, x in zip(houses, w)]
 
 
+def matched_licence_over_occupancy(p: dict[str, Any]) -> dict[str, Any] | None:
+    """The advert against the licence of the house Street View confirmed, if it's over it.
+
+    Uses the same rule as a licence matched by address (triage.licence_occupancy_test):
+    an advert with fewer rooms than the licence allows fits, and a bedroom count must
+    exceed a persons limit by more than one. Nothing is claimed when the house holds
+    licences for separate flats, or the register gives no size.
+    """
+    from landlord_radar.triage import licence_occupancy_test
+
+    sv = p.get("sv_verification") or {}
+    size = sv.get("door_licence_size") or {}
+    if sv.get("status") != "confirmed_match" or not sv.get("door_licensed") or size.get("units") != 1:
+        return None
+    beds = p.get("bedrooms")
+    t = licence_occupancy_test(int(beds) if beds is not None else None, explicit_cap=False,
+                               max_persons=size.get("max_persons"), licensed_rooms=size.get("licensed_rooms"))
+    if t is None or t[0]:
+        return None
+    house = sv.get("sv_reverse_address") or "the matched house"
+    return {"p_breach": t[4], "note": (
+        f"Street View matched the advert to {house}, which is licensed for {t[2]} {t[3]}; "
+        f"the advert offers {t[1]} bedrooms. A bedroom count is a weak proxy for people, "
+        "so this is a lead for the council to check, not a measured breach.")}
+
+
 def _confirmed_house_licensed(sv: dict[str, Any]) -> bool:
     """True when the house a confirmed Street View match names holds a council licence."""
     houses = (sv.get("view_set") or {}).get("houses") or []
@@ -613,6 +639,17 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
         if kind not in best_by_kind:
             best_by_kind[kind] = {"kind": kind, "qualifier": "", "score": max_p_joint}
 
+    # Street View pinned the advert to a licensed house: the "no licence" finding falls,
+    # but the advert must still fit that licence. An advert offering more rooms than the
+    # licence allows people is a finding against the house itself (s.72(2)).
+    from_matched_house: dict[str, str] = {}
+    flag_probs = dict(p.get("flag_probs") or {})
+    over = matched_licence_over_occupancy(p)
+    if over is not None and "over_occupancy" not in best_by_kind:
+        best_by_kind["over_occupancy"] = {"kind": "over_occupancy", "qualifier": "", "score": 0.0}
+        flag_probs["over_occupancy"] = {"p_breach": over["p_breach"]}
+        from_matched_house["over_occupancy"] = over["note"]
+
     active_flags: list[dict[str, Any]] = []
     invalidated_flags: list[dict[str, Any]] = list(p.get("refuted_flags") or [])
     sv_refuted_any = False
@@ -636,7 +673,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
         raw_score = float(entry.get("score") or 0.0)
         is_prov_flag = "provisional" in qualifier.lower()
 
-        stored = (p.get("flag_probs") or {}).get(kind)
+        stored = flag_probs.get(kind)
         if stored is not None and kind != "shadow_hmo_indicator":
             # The flag's own breach probability as triage scored it.
             p_breach = round(_clamp(float(stored["p_breach"]), 0.0, 0.95), 4)
@@ -650,6 +687,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
 
         refuted_reason: str | None = None
         paused_reason: str | None = None
+        statute = meta["statute"]
         flag_freshness = 1.0
         refuted_by_matched_door = False
         identity_note: str | None = None
@@ -659,7 +697,8 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             # (by address, or by UPRN for registers that carry one).
             refuted_reason = f"Street View matched the advert to {matched_door}, which holds a council licence."
             refuted_by_matched_door = True
-        elif sv_status == "confirmed_match" and scope == "door" and sv.get("match_source") in ("street_sweep", "door_number"):
+        elif (sv_status == "confirmed_match" and scope == "door" and kind not in from_matched_house
+              and sv.get("match_source") in ("street_sweep", "door_number")):
             # The finding was worked out from the first suggested house's records; the
             # advert turned out to be a different house, so it can't be carried over.
             refuted_reason = (
@@ -753,6 +792,18 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                     if p_cl > p_id_eff:
                         p_id_eff, identity_note = p_cl, cl[1]
 
+            sol = p.get("street_over_licence")
+            if sol and solid_sweep and kind.startswith("no_licence_"):
+                # Every building on the street is either unlicensed or licensed for fewer
+                # people than the advert offers. Either way the let is unlawful, but which
+                # offence depends on the house, so the weaker of the two breaches is used.
+                p_breach = round(min(p_breach, float(sol["p_breach"])), 4)
+                statute = f"{meta['statute']}; or s.72(2) if it is one of the smaller licensed houses"
+                identity_note = ((identity_note + " ") if identity_note else "") + (
+                    f"{sol['n']} house(s) on this street hold a licence, but each for fewer people than "
+                    f"this advert offers (largest: {sol['largest']} {sol['basis']}). If the advert is one of "
+                    "them it is over its licence rather than unlicensed, so the weaker of the two "
+                    "findings' confidence is used.")
             if registers is not None and kind in _SCHEMES_NEEDED:
                 paused_reason = _register_gap(kind, council, registers)
             if kind == "no_licence_mandatory":
@@ -766,6 +817,21 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 pass
             elif register_status == "missing":
                 paused_reason = "Paused: council unresolved or no HMO register snapshot indexed yet."
+            elif register_status == "stale":
+                paused_reason = (
+                    f"Paused: {council} register snapshot is {p.get('register_age_days')} days old (>180-day limit)."
+                )
+        elif kind in from_matched_house:
+            # Street View named the house and the register gives its licence's size.
+            p_id_eff = max(top_p_id, 0.95)
+            vsi = view_set_identity(sv, p_conf=p_id_eff, kind=kind, scope=scope)
+            if vsi is not None:
+                p_id_eff = vsi[0]
+            identity_note = from_matched_house[kind]
+            # A licence can be varied, so the finding is only as current as the register.
+            flag_freshness = freshness_factor
+            if register_status == "missing":
+                paused_reason = "Paused: no licence register snapshot indexed for this council."
             elif register_status == "stale":
                 paused_reason = (
                     f"Paused: {council} register snapshot is {p.get('register_age_days')} days old (>180-day limit)."
@@ -829,7 +895,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             "category": category,
             "family": family,
             "scope": scope,
-            "statute": meta["statute"],
+            "statute": statute,
             "qualifier": qualifier,
             "p_identity": p_id_eff,
             "identity_note": identity_note,

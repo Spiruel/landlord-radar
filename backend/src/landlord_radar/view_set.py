@@ -325,19 +325,25 @@ def view_set(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], street_key: st
     return {"step": step, "houses": out}
 
 
-def door_licence_status(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], street_key: str | None,
-                        outward: str | None) -> bool | None:
-    """Whether the door Street View points at holds a council licence (None if it can't be checked)."""
+def _door_target(sv: dict[str, Any], street_key: str | None) -> tuple[str | None, int | None]:
+    """The street and door number Street View points at."""
     from landlord_radar.normalise import normalise_address
 
     door = sv.get("inferred_door_number")
-    if door is None or not outward:
-        return None
+    if door is None:
+        return None, None
     door = int(door)
     matched = normalise_address(str(sv.get("sv_reverse_address") or ""))
     if matched.street_key and matched.primary_number == door:
         street_key = matched.street_key
-    if not street_key:
+    return street_key, door
+
+
+def door_licence_status(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], street_key: str | None,
+                        outward: str | None) -> bool | None:
+    """Whether the door Street View points at holds a council licence (None if it can't be checked)."""
+    street_key, door = _door_target(sv, street_key)
+    if door is None or not outward or not street_key:
         return None
     doors, uprns = _licensed(conn, street_key, outward)
     if door in doors:
@@ -346,3 +352,31 @@ def door_licence_status(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], str
     if u and _licensed_uprns(conn, [str(u)]):
         return True
     return False
+
+
+def door_licence_size(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], street_key: str | None,
+                      outward: str | None) -> dict[str, Any] | None:
+    """The size of the licence held at the door Street View points at, for checking the advert against.
+
+    {"units", "max_persons", "licensed_rooms"}: units counts separately licensed flats
+    (a renewal of the same house is one unit); the sizes are the largest recorded, so a
+    renewal never makes the house look smaller than it is licensed for. None when the
+    door holds no licence.
+    """
+    street_key, door = _door_target(sv, street_key)
+    if door is None or not outward or not street_key:
+        return None
+    u = str(sv.get("ray_confirmed_uprn") or "")
+    row = conn.execute(
+        """
+        SELECT count(*), count(DISTINCT coalesce(sub_building, '')), max(max_persons), max(licensed_rooms)
+        FROM licences
+        WHERE (street_key = ? AND postcode_outward = ? AND primary_number = ?) OR (uprn IS NOT NULL AND uprn = ?)
+        """,
+        [street_key, outward, door, u or "-"],
+    ).fetchone()
+    if not row or not row[0]:
+        return None
+    return {"units": int(row[1]),
+            "max_persons": int(row[2]) if row[2] is not None else None,
+            "licensed_rooms": int(row[3]) if row[3] is not None else None}

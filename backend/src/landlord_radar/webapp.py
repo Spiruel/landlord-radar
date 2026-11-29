@@ -26,7 +26,7 @@ import duckdb
 import pandas as pd
 
 from landlord_radar.sv_assets import copy_published_assets, publish_evidence_assets
-from landlord_radar.view_set import door_licence_status, view_set
+from landlord_radar.view_set import door_licence_size, door_licence_status, view_set
 from fasthtml.common import (
     A,
     Aside,
@@ -88,6 +88,7 @@ from .triage import (
     StreetBuildingProfile,
     compute_shadow_hmo_evasion_score,
     evaluate_street_combinations,
+    licence_occupancy_test,
 )
 
 # ---------------------------------------------------------------------------
@@ -636,7 +637,10 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                    bool_or(l.scheme ILIKE '%additional%') as has_additional,
                    bool_or(l.scheme ILIKE '%selective%') as has_selective,
                    max(coalesce(l.max_persons, l.licensed_rooms, 0)) as max_lic_cap,
-                   count(*) > 0 as has_any_licence
+                   count(*) > 0 as has_any_licence,
+                   max(l.max_persons) as lic_max_persons,
+                   max(l.licensed_rooms) as lic_rooms,
+                   count(DISTINCT coalesce(l.sub_building, '')) as n_licences  -- separate units (flats); a renewal is the same unit
             FROM licences l
             JOIN target_streets t ON t.street_key = l.street_key AND (t.postcode_outward = l.postcode_outward OR t.postcode_outward IS NULL)
             GROUP BY l.street_key, l.postcode_outward, door_id
@@ -651,7 +655,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                coalesce(l.has_additional, false) as has_additional,
                coalesce(l.has_selective, false) as has_selective,
                coalesce(l.max_lic_cap, 0) as max_lic_cap,
-               coalesce(l.has_any_licence, false) as has_any_licence
+               coalesce(l.has_any_licence, false) as has_any_licence,
+               l.lic_max_persons, l.lic_rooms,
+               coalesce(l.n_licences, 0) as n_licences
         FROM target_epc e
         FULL OUTER JOIN target_lic l
           ON e.street_key = l.street_key 
@@ -676,6 +682,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                 has_selective=bool(r["has_selective"]),
                 max_lic_cap=int(r["max_lic_cap"] or 0),
                 has_any_licence=bool(r["has_any_licence"]),
+                lic_max_persons=int(r["lic_max_persons"]) if pd.notna(r.get("lic_max_persons")) else None,
+                lic_rooms=int(r["lic_rooms"]) if pd.notna(r.get("lic_rooms")) else None,
+                n_licences=int(r["n_licences"] or 0),
             )
             street_buildings_by_key[(sk, pco)].append(prof)
             if (sk, "") not in street_buildings_by_key:
@@ -973,6 +982,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
         street_alt_status = "neutral"
         street_alt_label = None
         street_alt_note = None
+        street_over_licence = None
 
         addr_flags = [
             k for k in active_flag_kinds
@@ -996,9 +1006,16 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             # checked on its own. Missing data counts in the landlord's favour (an
             # unknown band or room count could be compliant), and any licence counts
             # whatever its scheme (several registers don't say which).
+            def _licensed(cand: Any) -> bool:
+                return bool(cand.has_any_licence or cand.has_mandatory or cand.has_additional or cand.has_selective)
+
             def _clears(cand: Any, kind: str) -> bool:
                 if kind.startswith("no_licence_"):
-                    return bool(cand.has_any_licence or cand.has_mandatory or cand.has_additional or cand.has_selective)
+                    # A licence clears the finding only if the advert fits within it. A house
+                    # licensed for fewer people than the advert offers can't be let this way
+                    # lawfully either: if the advert is that house, it is over its licence.
+                    # A licence of unknown size, or one for more rooms, clears it.
+                    return _licensed(cand) and cand.advert_fits_licence(b_val) is not False
                 if kind == "mees_breach":
                     band = str(cand.current_band or "").upper()
                     return band not in ("F", "G")
@@ -1008,6 +1025,10 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                 return True
 
             fpec_doors = [cand.door_id for cand in candidates if any(_clears(cand, k) for k in addr_flags)]
+            over_licence = [
+                cand for cand in candidates
+                if _licensed(cand) and cand.advert_fits_licence(b_val) is False
+            ] if any(k.startswith("no_licence_") for k in addr_flags) else []
 
             combo_disp = " + ".join(sorted(addr_flags))
             sweep_scope = "licence" if any(k.startswith("no_licence_") for k in addr_flags) else "door"
@@ -1043,6 +1064,25 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                     p_id, len(candidates), 0, scope=sweep_scope, is_provisional=is_provisional
                 )
                 p_jt = round(p_id * p_br, 4)
+                if over_licence:
+                    tests = [
+                        licence_occupancy_test(b_val, explicit_cap=False, max_persons=c.lic_max_persons,
+                                               licensed_rooms=c.lic_rooms)
+                        for c in over_licence
+                    ]
+                    street_over_licence = {
+                        "doors": [c.door_id for c in over_licence][:12],
+                        "n": len(over_licence),
+                        "largest": max(t[2] for t in tests),
+                        "basis": tests[0][3],
+                        "p_breach": min(t[4] for t in tests),
+                    }
+                    street_alt_note += (
+                        f" {len(over_licence)} of them hold a licence, but each for fewer people than this "
+                        f"{b_val}-bedroom advert (largest: {street_over_licence['largest']} "
+                        f"{street_over_licence['basis']}), so if the advert is one of those it is over its "
+                        "licence (s.72(2)) rather than unlicensed (s.72(1))."
+                    )
                 if not is_provisional and not (is_mees_refuted and sev == "review") and p_jt >= 0.70:
                     sev = "strong"
                 ev_list.insert(0, f"CONFIRMATION: {street_alt_note}")
@@ -1095,6 +1135,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             "street_alternative_status": street_alt_status,
             "street_alternative_label": street_alt_label,
             "street_alternative_note": street_alt_note,
+            "street_over_licence": street_over_licence,
             "is_sv_confirmed": is_sv_confirmed,
             "reasons_parsed": active_reasons,
             "flag_probs": {k: v for k, v in flag_probs_by_id.get(lid, {}).items() if k in active_flag_kinds},
@@ -5509,6 +5550,9 @@ def build_site_payload(
             if sv and sv.get("inferred_door_number") is not None and prop.get("postcode_outward"):
                 sv["door_licensed"] = door_licence_status(
                     conn, sv, prop.get("street_key"), prop.get("postcode_outward"))
+                if sv["door_licensed"]:
+                    sv["door_licence_size"] = door_licence_size(
+                        conn, sv, prop.get("street_key"), prop.get("postcode_outward"))
             # Houses next door that a confirmed match's advert photo could also show.
             if sv and sv.get("status") == "confirmed_match":
                 vs = view_set(conn, sv, prop.get("street_key"), prop.get("postcode_outward"))
