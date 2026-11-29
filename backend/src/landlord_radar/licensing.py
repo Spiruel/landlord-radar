@@ -14,6 +14,8 @@ was seen, no requirement is asserted.
 
 from __future__ import annotations
 
+import re
+
 import datetime as dt
 import json
 from dataclasses import dataclass
@@ -208,22 +210,30 @@ def infer_households(listing: Listing) -> tuple[int | None, float]:
         return 1, 0.90
 
     text = listing.description.lower()
-    sharer_markers = (
-        "house share", "houseshare", "flat share", "flatshare", "hmo",
-        "sharers", "students", "professional sharers", "per room", "pppw",
-        "per person per week", "bills included", "all bills inc",
-    )
     family_markers = (
         "family home", "ideal for a family", "single family", "no sharers",
         "not suitable for sharers", "family only",
     )
     if any(m in text for m in family_markers):
         return 1, 0.85
-    hits = sum(1 for m in sharer_markers if m in text)
-    if hits >= 2:
+    # Negated mentions ("no students", "not suitable for sharers", "no HMO") aren't evidence.
+    text = re.sub(r"\b(?:no|not suitable for|not for|unsuitable for|sorry no)\s+(?:students?|sharers?|hmos?|house ?shares?)\b",
+                  " ", text)
+    # Distinct kinds of evidence, each counted once however many ways it's phrased.
+    # "Bills included" isn't one: whole houses are often let with bills included.
+    sharer_groups = (
+        r"\b(?:house ?share|flat ?share|sharers?|room ?share)\b",
+        r"\bhmo\b",
+        r"\bstudents?\b",
+        r"\b(?:per room|pppw|per person per week|rent per person)\b",
+    )
+    hits = sum(1 for g in sharer_groups if re.search(g, text))
+    # A whole-property let is one household unless the advert says otherwise twice over.
+    strong = 3 if listing.tenure is Tenure.WHOLE_PROPERTY else 2
+    if hits >= strong:
         return (listing.implied_occupants or 2), 0.85
-    if hits == 1:
-        return (listing.implied_occupants or 2), 0.65
+    if hits >= 1:
+        return (listing.implied_occupants or 2), 0.55 if listing.tenure is Tenure.WHOLE_PROPERTY else 0.65
     return None, 0.30
 
 

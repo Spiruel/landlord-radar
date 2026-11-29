@@ -276,8 +276,8 @@ def parse_lar_register_html(html: str) -> pd.DataFrame:
 
 
 def normalise_lar_register(frames: Iterable[pd.DataFrame], *, council_area: str = "LIVERPOOL") -> pd.DataFrame:
-    """Combine per-district LAR results into canonical columns, keeping only
-    licences in force inside ``council_area`` and de-duplicating on licence
+    """Combine per-district LAR results into canonical columns, keeping licences
+    in force or applied for inside ``council_area`` and de-duplicating on licence
     number (district prefixes overlap, e.g. a search for ``L1`` also hits
     ``L10``-``L19``).
     """
@@ -288,7 +288,14 @@ def normalise_lar_register(frames: Iterable[pd.DataFrame], *, council_area: str 
     if "Council Area" in df.columns:
         df = df[df["Council Area"].str.upper().str.strip() == council_area.upper()]
     if "Licence Status" in df.columns:
-        df = df[df["Licence Status"].str.contains("In Force", case=False, na=False)]
+        # In force, or applied for: a duly made application is a defence to operating
+        # without a licence, so a pending one must count as licensed here.
+        st = df["Licence Status"].fillna("")
+        keep = st.str.contains("In Force", case=False) | (
+            st.str.contains(r"appli|pending|received|under consideration|renewal", case=False)
+            & ~st.str.contains(r"refused|revoked|withdrawn|expired|rejected", case=False)
+        )
+        df = df[keep]
     df = df.drop_duplicates(subset=["Licence Number"])
 
     out_rows: list[dict[str, str]] = []

@@ -1685,6 +1685,7 @@ class StreetBuildingProfile:
     has_additional: bool = False
     has_selective: bool = False
     max_lic_cap: int = 0
+    has_any_licence: bool = False  # any scheme, including registers that don't say which
 
 
 @dataclass(frozen=True)

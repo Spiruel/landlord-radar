@@ -301,9 +301,10 @@ def test_landlord_correlation_prior_boosts_cross_street_only_and_preserves_ident
     b_res = next(p for p in out["properties"] if p["listing_id"] == "openrent-b1")
     c_res = next(p for p in out["properties"] if p["listing_id"] == "openrent-c1")
 
-    assert b_res["landlord_prior"]["boosted"] is True
-    assert b_res["landlord_prior"]["bayes_factor"] > 1.0
-    assert b_res["p_calibrated"] > b_res["landlord_prior"]["p_calibrated_before"]
+    # The landlord's record on other streets never raises a finding's confidence.
+    assert b_res["landlord_prior"]["boosted"] is False
+    assert b_res["landlord_prior"]["bayes_factor"] <= 1.0
+    assert b_res["p_calibrated"] <= b_res["landlord_prior"]["p_calibrated_before"]
     # p_identity must remain untouched by landlord correlation
     assert b_res["calibrated_flags"][0]["p_identity"] >= 0.90
     assert "landlord_prior" not in c_res
@@ -414,7 +415,8 @@ def test_shadow_model_lead_only_where_usual_checks_got_stuck():
     res = recalibrate_property(stuck, "2026-11-17")
     assert res["shadow_hmo_role"] == "lead"
     assert res["shadow_lead_reasons"] == ["address"]
-    assert res["verdict_tier"] == "high_priority"
+    # A model score alone is a lead for a person, never a published finding.
+    assert res["verdict_tier"] == "needs_review"
     assert res["p_calibrated"] == 0.80  # the model's own score, nothing multiplied in
 
     below = recalibrate_property({**stuck, "shadow_model_prob": 0.55}, "2026-11-17")
@@ -436,7 +438,7 @@ def test_shadow_model_lead_only_where_usual_checks_got_stuck():
     assert settled["verdict_tier"] == "needs_review"
 
 
-def test_sanitise_keeps_a_street_level_model_lead_after_street_view_refutation():
+def test_sanitise_never_publishes_a_model_lead_on_its_own():
     lead = recalibrate_property(
         _base_prop(
             flag_kinds=["shadow_hmo_indicator"],
@@ -451,8 +453,7 @@ def test_sanitise_keeps_a_street_level_model_lead_after_street_view_refutation()
         "2026-11-17",
     )
     pub = sanitise_public_payload({"properties": [lead], "registers": [], "landlords": [], "clusters": [], "stats": {}})
-    assert [p["listing_id"] for p in pub["properties"]] == ["openrent-9999999"]
-    assert pub["properties"][0]["determined_address"] == "Oakfield Road, L6"
+    assert pub["properties"] == []
 
 
 def test_street_view_matched_door_facts_override_carried_findings():

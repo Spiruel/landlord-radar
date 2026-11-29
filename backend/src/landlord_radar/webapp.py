@@ -26,7 +26,7 @@ import duckdb
 import pandas as pd
 
 from landlord_radar.sv_assets import copy_published_assets, publish_evidence_assets
-from landlord_radar.view_set import view_set
+from landlord_radar.view_set import door_licence_status, view_set
 from fasthtml.common import (
     A,
     Aside,
@@ -431,6 +431,21 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
     if not run_ids:
         run_ids = [base_run]
 
+    # Each flag's own identity and breach probability, as triage scored them, so
+    # calibration never has to reconstruct one flag's numbers from another's.
+    flag_probs_by_id: dict[str, dict[str, dict[str, float]]] = defaultdict(dict)
+    try:
+        q = ",".join("?" * len(run_ids))
+        for lid_, kind_, pid_, pbr_ in conn.execute(
+            f"SELECT listing_id, kind, max_by(p_identity, p_joint), max_by(p_breach, p_joint) "
+            f"FROM flags WHERE run_id IN ({q}) GROUP BY 1, 2",
+            run_ids,
+        ).fetchall():
+            if pid_ is not None and pbr_ is not None:
+                flag_probs_by_id[str(lid_)][str(kind_)] = {"p_identity": float(pid_), "p_breach": float(pbr_)}
+    except Exception:
+        flag_probs_by_id = defaultdict(dict)
+
     rollup_df = property_rollup(
         conn,
         run_ids=run_ids,
@@ -620,7 +635,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                    bool_or(l.scheme ILIKE '%mandatory%') as has_mandatory,
                    bool_or(l.scheme ILIKE '%additional%') as has_additional,
                    bool_or(l.scheme ILIKE '%selective%') as has_selective,
-                   max(coalesce(l.max_persons, l.licensed_rooms, 0)) as max_lic_cap
+                   max(coalesce(l.max_persons, l.licensed_rooms, 0)) as max_lic_cap,
+                   count(*) > 0 as has_any_licence
             FROM licences l
             JOIN target_streets t ON t.street_key = l.street_key AND (t.postcode_outward = l.postcode_outward OR t.postcode_outward IS NULL)
             GROUP BY l.street_key, l.postcode_outward, door_id
@@ -634,7 +650,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                coalesce(l.has_mandatory, false) as has_mandatory,
                coalesce(l.has_additional, false) as has_additional,
                coalesce(l.has_selective, false) as has_selective,
-               coalesce(l.max_lic_cap, 0) as max_lic_cap
+               coalesce(l.max_lic_cap, 0) as max_lic_cap,
+               coalesce(l.has_any_licence, false) as has_any_licence
         FROM target_epc e
         FULL OUTER JOIN target_lic l
           ON e.street_key = l.street_key 
@@ -658,6 +675,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                 has_additional=bool(r["has_additional"]),
                 has_selective=bool(r["has_selective"]),
                 max_lic_cap=int(r["max_lic_cap"] or 0),
+                has_any_licence=bool(r["has_any_licence"]),
             )
             street_buildings_by_key[(sk, pco)].append(prof)
             if (sk, "") not in street_buildings_by_key:
@@ -665,6 +683,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
     except Exception:
         street_buildings_by_key = defaultdict(list)
 
+    council_resolver = _CouncilResolver(conn)
     today = dt.date.today()
     properties_list: list[dict[str, Any]] = []
     for row in rollup_df.to_dict("records"):
@@ -972,35 +991,23 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                 "Exempt from street-level alternative ambiguity discounting."
             )
         elif addr_flags and len(candidates) > 0:
-            # Check if ANY address on this street satisfies ALL flags in addr_flags
-            fpec_doors = []
-            for cand in candidates:
-                satisfies_all = True
-                
-                if "no_licence_mandatory" in addr_flags:
-                    if not (cand.has_mandatory or cand.max_lic_cap >= (b_val or 5)):
-                        satisfies_all = False
-
-                if satisfies_all and "no_licence_additional" in addr_flags:
-                    if not (cand.has_additional or cand.has_mandatory or cand.max_lic_cap >= (b_val or 5)):
-                        satisfies_all = False
-
-                if satisfies_all and "no_licence_selective" in addr_flags:
-                    if not (cand.has_selective or cand.has_mandatory or cand.has_additional):
-                        satisfies_all = False
-
-                if satisfies_all and "mees_breach" in addr_flags:
+            # A building is an alternative if the let could be it and at least one flag
+            # would then be false: a flag only needs one house to clear it, so each is
+            # checked on its own. Missing data counts in the landlord's favour (an
+            # unknown band or room count could be compliant), and any licence counts
+            # whatever its scheme (several registers don't say which).
+            def _clears(cand: Any, kind: str) -> bool:
+                if kind.startswith("no_licence_"):
+                    return bool(cand.has_any_licence or cand.has_mandatory or cand.has_additional or cand.has_selective)
+                if kind == "mees_breach":
                     band = str(cand.current_band or "").upper()
-                    if band not in ("A", "B", "C", "D", "E"):
-                        satisfies_all = False
-
-                if satisfies_all and "room_count_inflation" in addr_flags:
+                    return band not in ("F", "G")
+                if kind == "room_count_inflation":
                     hr = cand.habitable_rooms
-                    if hr is None or hr < (b_val or 1):
-                        satisfies_all = False
+                    return hr is None or hr >= (b_val or 1)
+                return True
 
-                if satisfies_all:
-                    fpec_doors.append(cand.door_id)
+            fpec_doors = [cand.door_id for cand in candidates if any(_clears(cand, k) for k in addr_flags)]
 
             combo_disp = " + ".join(sorted(addr_flags))
             sweep_scope = "licence" if any(k.startswith("no_licence_") for k in addr_flags) else "door"
@@ -1013,7 +1020,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                 sample_str = ", ".join(fpec_doors[:3])
                 street_alt_note = (
                     f"A different address on this street could mean this is a false positive: {len(fpec_doors)} address(es) "
-                    f"on this street satisfy all flagged criteria ({combo_disp}) (e.g. door(s) {sample_str}). "
+                    f"on this street could clear at least one flagged criterion ({combo_disp}) (e.g. door(s) {sample_str}). "
                     "Confidence updated via Bayesian street-alternative shrinkage."
                 )
                 p_id, _ = bayesian_street_identity_posterior(
@@ -1029,7 +1036,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                 street_alt_label = "Stronger Match (Zero Compliant Addresses on Street - Worth Follow-Up)"
                 street_alt_note = (
                     f"Checked all {len(candidates)} building(s) on {sk_norm or 'this street'}. "
-                    f"0 buildings satisfy the flagged combination ({combo_disp}). "
+                    f"0 buildings could clear any of the flagged criteria ({combo_disp}). "
                     "Because no address on the street could remove this potential breach, the match is even stronger and worth a follow-up."
                 )
                 p_id, _ = bayesian_street_identity_posterior(
@@ -1055,7 +1062,13 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             "postcode_outward": p_out,
             "target_postcode": target_postcode,
             "street_key": str(c_info.get("street_key") or ""),
-            "council": str(row.get("council") or "Unresolved") if pd.notna(row.get("council")) else "Unresolved",
+            # The council from the listing's own postcode or pin, never from whichever
+            # register happens to cover its postcode district.
+            "council": (
+                (council_resolver.resolve(p_out, c_info.get("postcode_inward"), f_lat, f_lng) or "Unresolved")
+                if council_resolver.ok
+                else (str(row.get("council") or "Unresolved") if pd.notna(row.get("council")) else "Unresolved")
+            ),
             "register_snapshot_date": snap_str,
             "register_age_days": reg_age_days,
             "bedrooms": b_val,
@@ -1084,6 +1097,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             "street_alternative_note": street_alt_note,
             "is_sv_confirmed": is_sv_confirmed,
             "reasons_parsed": active_reasons,
+            "flag_probs": {k: v for k, v in flag_probs_by_id.get(lid, {}).items() if k in active_flag_kinds},
             "reasons_raw": "; ".join(
                 (f"{r['kind']} [{r['qualifier']}]" if r.get("qualifier") else str(r["kind"]))
                 + f" ({r['score']:.2f})"
@@ -1225,6 +1239,15 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
         ORDER BY council
         """
     ).fetchdf()
+    # Which licence schemes each council's loaded register actually lists: a register
+    # of HMO licences can't show that a house lacks a selective licence.
+    schemes_by_council: dict[str, list[str]] = defaultdict(list)
+    scheme_counts_by_council: dict[str, dict[str, int]] = defaultdict(dict)
+    for c_, sch_, n_ in conn.execute(
+        "SELECT council, lower(scheme), count(*) FROM licences WHERE scheme IS NOT NULL GROUP BY 1, 2"
+    ).fetchall():
+        schemes_by_council[str(c_)].append(str(sch_))
+        scheme_counts_by_council[str(c_)][str(sch_)] = int(n_)
     today = dt.date.today()
     registers_list: list[dict[str, Any]] = []
     for r in reg_df.to_dict("records"):
@@ -1237,6 +1260,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             "n_licences": int(r["n_licences"] or 0),
             "age_days": age_d,
             "is_stale": bool(age_d is not None and age_d > 180),
+            "schemes": sorted(schemes_by_council.get(str(r["council"]), [])),
+            "scheme_counts": scheme_counts_by_council.get(str(r["council"]), {}),
         })
 
     foi_df = load_foi_requests(conn)
@@ -5478,6 +5503,12 @@ def build_site_payload(
                 if not re.search(r"(Z|[+-]\d\d:\d\d)$", va):
                     va += "+00:00"
                 sv["verified_at"] = va
+            # Is the door Street View points at on the licence register? Looked up now,
+            # against the current register keys (and the UPRN where the register gives one),
+            # rather than trusted from when the check ran; None when there's no door to check.
+            if sv and sv.get("inferred_door_number") is not None and prop.get("postcode_outward"):
+                sv["door_licensed"] = door_licence_status(
+                    conn, sv, prop.get("street_key"), prop.get("postcode_outward"))
             # Houses next door that a confirmed match's advert photo could also show.
             if sv and sv.get("status") == "confirmed_match":
                 vs = view_set(conn, sv, prop.get("street_key"), prop.get("postcode_outward"))
@@ -5514,6 +5545,73 @@ def build_site_payload(
 
     # Through JSON, so every caller calibrates exactly what docs/data.json holds.
     return json.loads(json.dumps(raw_payload))
+
+
+class _CouncilResolver:
+    """Which council a listing is in, from EPC certificates' own local-authority labels.
+
+    In order: the full postcode; the nearest EPC-addressed building to the map pin
+    (within 150 m); the postcode district, only if one council holds 97%+ of its
+    certificates. Otherwise None: a district such as BS16, split between Bristol and
+    South Gloucestershire, can't say which council's register applies.
+    """
+
+    def __init__(self, conn: duckdb.DuckDBPyConnection):
+        self.conn = conn
+        try:
+            conn.execute("SELECT 1 FROM epc_postcode_council LIMIT 1")
+            self.ok = True
+        except Exception:
+            self.ok = False
+        self._ow: dict[str, str | None] = {}
+
+    def _postcode(self, pc: str) -> str | None:
+        row = self.conn.execute(
+            "SELECT council FROM epc_postcode_council WHERE postcode = ? ORDER BY n DESC LIMIT 1", [pc]
+        ).fetchone()
+        return str(row[0]) if row else None
+
+    def _pin(self, lat: float, lng: float) -> str | None:
+        d = 150.0 / 110574.0
+        row = self.conn.execute(
+            """
+            SELECT e.postcode_outward || ' ' || e.postcode_inward
+            FROM epc_records e JOIN uprn_points u USING (uprn)
+            WHERE u.lat BETWEEN ? AND ? AND u.lng BETWEEN ? AND ?
+              AND e.postcode_inward IS NOT NULL
+            ORDER BY (u.lat - ?) * (u.lat - ?) + ((u.lng - ?) * cos(radians(?))) * ((u.lng - ?) * cos(radians(?)))
+            LIMIT 1
+            """,
+            [lat - d, lat + d, lng - 1.7 * d, lng + 1.7 * d, lat, lat, lng, lat, lng, lat],
+        ).fetchone()
+        return self._postcode(str(row[0]).upper()) if row else None
+
+    def _outward(self, ow: str) -> str | None:
+        if ow not in self._ow:
+            rows = self.conn.execute(
+                "SELECT council, sum(n) FROM epc_postcode_council WHERE postcode LIKE ? GROUP BY 1 ORDER BY 2 DESC",
+                [f"{ow} %"],
+            ).fetchall()
+            total = sum(int(r[1]) for r in rows)
+            self._ow[ow] = str(rows[0][0]) if rows and total and int(rows[0][1]) / total >= 0.97 else None
+        return self._ow[ow]
+
+    def resolve(self, outward: str | None, inward: str | None, lat: Any, lng: Any) -> str | None:
+        if not self.ok:
+            return None
+        ow = (outward or "").strip().upper()
+        if ow and inward and str(inward).strip():
+            c = self._postcode(f"{ow} {str(inward).strip().upper()}")
+            if c:
+                return c
+        try:
+            if lat is not None and lng is not None and not (pd.isna(lat) or pd.isna(lng)):
+                c = self._pin(float(lat), float(lng))
+                if c:
+                    return c
+        except Exception:
+            pass
+        return self._outward(ow) if ow else None
 
 
 def export_static_site(

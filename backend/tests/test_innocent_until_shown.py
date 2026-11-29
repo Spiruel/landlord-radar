@@ -1,0 +1,104 @@
+"""Safeguards against publishing an innocent landlord (from the Nov 2026 logic audit)."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_calibration import _base_prop  # noqa: E402
+from test_pipeline import _listing  # noqa: E402
+
+from landlord_radar.calibration import recalibrate_payload, recalibrate_property  # noqa: E402
+from landlord_radar.licensing import infer_households  # noqa: E402
+from landlord_radar.schema import Tenure  # noqa: E402
+
+REGS = {
+    "Liverpool": {"council": "Liverpool", "snapshot_date": "2026-11-17", "age_days": 0, "schemes": ["mandatory"]},
+}
+
+
+def _flag(res, kind):
+    return next(f for f in res["calibrated_flags"] if f["kind"] == kind)
+
+
+def test_selective_finding_needs_a_register_that_lists_selective_licences():
+    prop = _base_prop(flag_kinds=["no_licence_selective"],
+                      reasons_parsed=[{"kind": "no_licence_selective", "qualifier": "street-level", "score": 0.9}])
+    res = recalibrate_property(prop, "2026-11-17", REGS)
+    assert _flag(res, "no_licence_selective")["status"] == "paused"
+    assert res["verdict_tier"] not in ("likely_illegal", "high_priority")
+
+
+def test_listing_outside_the_registers_council_isnt_checked_against_it():
+    prop = _base_prop(council="Broxtowe")
+    res = recalibrate_property(prop, "2026-11-17", {"Nottingham": {**REGS["Liverpool"], "council": "Nottingham"}})
+    assert _flag(res, "no_licence_mandatory")["status"] == "paused"
+
+
+def test_each_flag_keeps_its_own_breach_probability():
+    prop = _base_prop(
+        flag_kinds=["no_licence_mandatory", "no_licence_selective"],
+        reasons_parsed=[{"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.92},
+                        {"kind": "no_licence_selective", "qualifier": "street-level", "score": 0.91}],
+        flag_probs={"no_licence_selective": {"p_identity": 0.9, "p_breach": 0.60}},
+    )
+    res = recalibrate_property(prop, "2026-11-17")
+    assert _flag(res, "no_licence_selective")["p_breach"] == 0.60
+
+
+def test_soft_wording_isnt_lifted_to_a_finding():
+    prop = _base_prop(flag_kinds=["discriminatory_terms"],
+                      reasons_parsed=[{"kind": "discriminatory_terms", "qualifier": "arguable", "score": 0.20}])
+    res = recalibrate_property(prop, "2026-11-17")
+    assert _flag(res, "discriminatory_terms")["p_breach"] <= 0.20
+
+
+def test_landlords_other_homes_never_raise_a_finding():
+    a = _base_prop(listing_id="a", address="Street A, L15", street_key="street a", agent_name="M", cluster_id="m")
+    b = _base_prop(listing_id="b", address="Street B, L15", street_key="street b", agent_name="M", cluster_id="m",
+                   top_p_identity=0.8, top_p_breach=0.6, max_p_joint=0.48,
+                   reasons_parsed=[{"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.48}])
+    out = recalibrate_payload({"generated_at": "2026-11-17T00:00:00", "properties": [a, b], "registers": []})
+    rb = next(p for p in out["properties"] if p["listing_id"] == "b")
+    assert rb["p_calibrated"] <= rb["landlord_prior"]["p_calibrated_before"]
+
+
+def test_household_inference_ignores_negations_and_bills():
+    hh, conf = infer_households(_listing(bedrooms=5, tenure=Tenure.WHOLE_PROPERTY,
+                                         description="Spacious 5-bedroom house, all bills included! No students."))
+    assert hh is None and conf < 0.5
+    hh, conf = infer_households(_listing(bedrooms=5, tenure=Tenure.WHOLE_PROPERTY,
+                                         description="Professional sharers welcome, rent per room."))
+    assert conf < 0.85  # two kinds of evidence aren't enough for a whole-house let
+    hh, conf = infer_households(_listing(bedrooms=5, description="Student house share, pppw"))
+    assert conf >= 0.85
+
+
+def test_mees_waits_for_the_exemptions_check_and_doubts_a_band_mismatch():
+    base = dict(flag_kinds=["mees_breach"], street_alternative_status="neutral",
+                reasons_parsed=[{"kind": "mees_breach", "qualifier": "", "score": 0.65}],
+                flag_probs={"mees_breach": {"p_identity": 1.0, "p_breach": 0.65}})
+    unchecked = recalibrate_property(_base_prop(**base, evidence=[
+        "Advertised EPC band F.", "Exemptions register NOT checked - a valid registered exemption would defeat this flag."]),
+        "2026-11-17")
+    assert _flag(unchecked, "mees_breach")["status"] == "paused"
+    mismatch = recalibrate_property(_base_prop(**base, evidence=[
+        "CAVEAT: advert's own stated EPC band (D) does NOT match the matched record's band (G)"]), "2026-11-17")
+    assert _flag(mismatch, "mees_breach")["p_identity"] <= 0.5
+
+
+def test_advert_wording_alone_never_reaches_likely_illegal():
+    prop = _base_prop(flag_kinds=["discriminatory_terms"],
+                      reasons_parsed=[{"kind": "discriminatory_terms", "qualifier": "", "score": 0.80}],
+                      flag_probs={"discriminatory_terms": {"p_identity": 1.0, "p_breach": 0.80}})
+    res = recalibrate_property(prop, "2026-11-17")
+    assert res["verdict_tier"] != "likely_illegal"
+
+
+def test_incomplete_register_scales_down_a_missing_mandatory_licence():
+    regs = {"Birmingham": {"council": "Birmingham", "snapshot_date": "2026-11-17", "age_days": 0,
+                           "schemes": ["unknown"], "scheme_counts": {"unknown": 1293}}}
+    prop = _base_prop(council="Birmingham", flag_probs={"no_licence_mandatory": {"p_identity": 0.99, "p_breach": 0.92}})
+    res = recalibrate_property(prop, "2026-11-17", regs)
+    f = _flag(res, "no_licence_mandatory")
+    assert abs(f["p_breach"] - round(0.92 * 1293 / 2437, 4)) < 1e-3
+    assert res["verdict_tier"] != "likely_illegal"
