@@ -1,38 +1,38 @@
 {
  "pin_error_m": {
-  "p50": 2.972968879979518,
-  "p90": 19.245393731550454,
-  "p99": 149.75948997262134
+  "p50": 3.001497559445481,
+  "p90": 19.624582757803342,
+  "p99": 149.7698378290021
  },
  "n": {
-  "licensed": 2920,
-  "licensed_typo": 2920,
-  "licensed_wrongstreet": 2920,
-  "unlicensed": 2782,
-  "unlicensed_typo": 2782
+  "licensed": 2924,
+  "licensed_typo": 2924,
+  "licensed_wrongstreet": 2924,
+  "unlicensed": 2784,
+  "unlicensed_typo": 2784
  },
  "register_keys_repaired": 5927,
  "ideas": {
   "baseline": {
    "licensed": {
-    "strong": 0.0003,
-    "abstain": 0.001
+    "strong": 0.001,
+    "abstain": 0.0007
    },
    "licensed_typo": {
-    "strong": 0.0007,
-    "abstain": 0.9503
+    "strong": 0.0003,
+    "abstain": 0.948
    },
    "licensed_wrongstreet": {
-    "strong": 0.5654,
-    "abstain": 0.0425
+    "strong": 0.5537,
+    "abstain": 0.0414
    },
    "unlicensed": {
-    "strong": 0.8666,
+    "strong": 0.866,
     "abstain": 0.0169
    },
    "unlicensed_typo": {
-    "strong": 0.0435,
-    "abstain": 0.949
+    "strong": 0.0402,
+    "abstain": 0.9551
    },
    "real_strong": 2757,
    "real_changed": [],
@@ -40,30 +40,27 @@
   },
   "1_pin_street_150m": {
    "licensed": {
-    "strong": 0.0003,
-    "abstain": 0.001
+    "strong": 0.001,
+    "abstain": 0.0007
    },
    "licensed_typo": {
-    "strong": 0.0003,
-    "abstain": 0.9507
+    "strong": 0.0,
+    "abstain": 0.9484
    },
    "licensed_wrongstreet": {
-    "strong": 0.0079,
-    "abstain": 0.6
+    "strong": 0.0116,
+    "abstain": 0.5834
    },
    "unlicensed": {
-    "strong": 0.8609,
-    "abstain": 0.0226
+    "strong": 0.8585,
+    "abstain": 0.0244
    },
    "unlicensed_typo": {
-    "strong": 0.0428,
-    "abstain": 0.9497
+    "strong": 0.0399,
+    "abstain": 0.9555
    },
    "real_strong": 2728,
    "real_changed": [
-    "openrent-3088859",
-    "openrent-3073761",
-    "openrent-3058258",
     "openrent-3087611",
     "openrent-3060052",
     "openrent-3121154",
@@ -72,242 +69,245 @@
     "openrent-3046489",
     "openrent-3010135",
     "openrent-3052992",
-    "openrent-2271560"
+    "openrent-2271560",
+    "openrent-3088859",
+    "openrent-3073761",
+    "openrent-3058258"
    ],
    "real_n_changed": 29
   },
   "2_district_agreement": {
    "licensed": {
-    "strong": 0.0003,
-    "abstain": 0.001
+    "strong": 0.001,
+    "abstain": 0.0007
    },
    "licensed_typo": {
-    "strong": 0.0007,
-    "abstain": 0.9503
+    "strong": 0.0003,
+    "abstain": 0.948
    },
    "licensed_wrongstreet": {
-    "strong": 0.5599,
-    "abstain": 0.0479
+    "strong": 0.5499,
+    "abstain": 0.0451
    },
    "unlicensed": {
-    "strong": 0.8645,
-    "abstain": 0.0191
+    "strong": 0.8639,
+    "abstain": 0.019
    },
    "unlicensed_typo": {
-    "strong": 0.0435,
-    "abstain": 0.949
+    "strong": 0.0402,
+    "abstain": 0.9551
    },
    "real_strong": 2753,
    "real_changed": [
-    "openrent-2982458",
     "openrent-2948577",
     "openrent-3029102",
-    "openrent-2271560"
+    "openrent-2271560",
+    "openrent-2982458"
    ],
    "real_n_changed": 4
   },
   "3_parse_lint": {
    "licensed": {
     "strong": 0.0003,
-    "abstain": 0.086
+    "abstain": 0.0814
    },
    "licensed_typo": {
-    "strong": 0.0007,
-    "abstain": 0.9534
+    "strong": 0.0003,
+    "abstain": 0.9484
    },
    "licensed_wrongstreet": {
-    "strong": 0.3877,
-    "abstain": 0.3068
+    "strong": 0.3895,
+    "abstain": 0.2962
    },
    "unlicensed": {
-    "strong": 0.6226,
-    "abstain": 0.2717
+    "strong": 0.6221,
+    "abstain": 0.2716
    },
    "unlicensed_typo": {
-    "strong": 0.0331,
-    "abstain": 0.9601
+    "strong": 0.032,
+    "abstain": 0.9634
    },
    "real_strong": 2493,
    "real_changed": [
-    "openrent-3034769",
-    "openrent-3055073",
-    "openrent-3105866",
-    "openrent-3094690",
-    "openrent-3044274",
-    "openrent-3101138",
-    "openrent-3028422",
-    "openrent-3116997",
-    "openrent-2887644",
-    "openrent-3014004",
-    "openrent-2987222",
-    "openrent-3000092"
+    "openrent-3029319",
+    "openrent-3068142",
+    "openrent-2031545",
+    "openrent-951843",
+    "openrent-1519056",
+    "openrent-3066887",
+    "openrent-3105635",
+    "openrent-3057299",
+    "openrent-3097663",
+    "openrent-3121342",
+    "openrent-3051419",
+    "openrent-3029721"
    ],
    "real_n_changed": 561
   },
   "4a_fuzzy_licence_pass": {
    "licensed": {
-    "strong": 0.0003,
-    "abstain": 0.001
+    "strong": 0.001,
+    "abstain": 0.0007
    },
    "licensed_typo": {
     "strong": 0.0,
-    "abstain": 0.9503
+    "abstain": 0.948
    },
    "licensed_wrongstreet": {
-    "strong": 0.5627,
-    "abstain": 0.0425
+    "strong": 0.5503,
+    "abstain": 0.0414
    },
    "unlicensed": {
-    "strong": 0.8605,
+    "strong": 0.8599,
     "abstain": 0.0169
    },
    "unlicensed_typo": {
-    "strong": 0.0435,
-    "abstain": 0.949
+    "strong": 0.0402,
+    "abstain": 0.9551
    },
    "real_strong": 2753,
    "real_changed": [
-    "openrent-3118395",
     "openrent-3090005",
-    "openrent-3080386",
-    "openrent-3089100"
+    "openrent-3118395",
+    "openrent-3089100",
+    "openrent-3080386"
    ],
    "real_n_changed": 4
   },
   "4b_fuzzy_street_repair_near_pin": {
    "licensed": {
-    "strong": 0.0003,
-    "abstain": 0.001
+    "strong": 0.001,
+    "abstain": 0.0007
    },
    "licensed_typo": {
-    "strong": 0.0027,
-    "abstain": 0.0894
+    "strong": 0.0038,
+    "abstain": 0.0797
    },
    "licensed_wrongstreet": {
-    "strong": 0.5654,
-    "abstain": 0.0425
+    "strong": 0.5537,
+    "abstain": 0.041
    },
    "unlicensed": {
-    "strong": 0.8666,
+    "strong": 0.866,
     "abstain": 0.0169
    },
    "unlicensed_typo": {
-    "strong": 0.7775,
-    "abstain": 0.1237
+    "strong": 0.7838,
+    "abstain": 0.1171
    },
    "real_strong": 2795,
    "real_changed": [
-    "openrent-3100964",
-    "openrent-2935348",
-    "openrent-2893732",
-    "openrent-3070482",
-    "openrent-3025326",
-    "openrent-2973628",
-    "openrent-3028862",
-    "openrent-3007323",
-    "openrent-3032369",
-    "openrent-3116833",
-    "openrent-3095514",
-    "openrent-2928569"
+    "openrent-3102450",
+    "openrent-3074083",
+    "openrent-2888831",
+    "openrent-2935333",
+    "openrent-3103676",
+    "openrent-2969470",
+    "openrent-3057538",
+    "openrent-3051526",
+    "openrent-3066917",
+    "openrent-3077515",
+    "openrent-3074752",
+    "openrent-2887365"
    ],
    "real_n_changed": 102
   },
   "5_licence_within_50m_of_pin": {
    "licensed": {
     "strong": 0.0003,
-    "abstain": 0.001
+    "abstain": 0.0007
    },
    "licensed_typo": {
     "strong": 0.0003,
-    "abstain": 0.9503
+    "abstain": 0.948
    },
    "licensed_wrongstreet": {
-    "strong": 0.1483,
-    "abstain": 0.0425
+    "strong": 0.1457,
+    "abstain": 0.0414
    },
    "unlicensed": {
-    "strong": 0.7717,
+    "strong": 0.7708,
     "abstain": 0.0169
    },
    "unlicensed_typo": {
-    "strong": 0.0385,
-    "abstain": 0.949
+    "strong": 0.0374,
+    "abstain": 0.9551
    },
    "real_strong": 2540,
    "real_changed": [
-    "openrent-3034769",
-    "openrent-2972706",
-    "openrent-3065886",
-    "openrent-3118418",
-    "openrent-3027502",
-    "openrent-3119425",
-    "openrent-2922577",
-    "openrent-3101075",
-    "openrent-3073761",
     "openrent-3029319",
     "openrent-3081899",
-    "openrent-3031432"
+    "openrent-3031432",
+    "openrent-2850778",
+    "openrent-2916654",
+    "openrent-2956711",
+    "openrent-2533445",
+    "openrent-3070888",
+    "openrent-3117725",
+    "openrent-3066887",
+    "openrent-3105635",
+    "openrent-2955166"
    ],
    "real_n_changed": 217
   },
   "6_nearest_street_vote": {
    "licensed": {
-    "strong": 0.0,
-    "abstain": 0.0014
+    "strong": 0.001,
+    "abstain": 0.0007
    },
    "licensed_typo": {
     "strong": 0.0,
-    "abstain": 0.951
+    "abstain": 0.9484
    },
    "licensed_wrongstreet": {
-    "strong": 0.0,
-    "abstain": 0.6079
+    "strong": 0.0003,
+    "abstain": 0.5947
    },
    "unlicensed": {
-    "strong": 0.6909,
-    "abstain": 0.1927
+    "strong": 0.6832,
+    "abstain": 0.1997
    },
    "unlicensed_typo": {
-    "strong": 0.0295,
-    "abstain": 0.963
+    "strong": 0.0259,
+    "abstain": 0.9695
    },
    "real_strong": 2451,
    "real_changed": [
-    "openrent-2984546",
-    "openrent-3034769",
-    "openrent-3049618",
-    "openrent-3088859",
-    "openrent-3108678",
-    "openrent-3092726",
-    "openrent-3103496",
-    "openrent-2955380",
-    "openrent-2982458",
-    "openrent-3055627",
-    "openrent-2999486",
-    "openrent-2960903"
+    "openrent-3052831",
+    "openrent-3068142",
+    "openrent-3031302",
+    "openrent-3025806",
+    "openrent-3099970",
+    "openrent-2957986",
+    "openrent-3027816",
+    "openrent-1908854",
+    "openrent-3087611",
+    "openrent-3037675",
+    "openrent-2920076",
+    "openrent-3103516"
    ],
    "real_n_changed": 306
   },
   "7_register_key_repair": {
    "licensed": {
-    "strong": 0.0003,
-    "abstain": 0.001
+    "strong": 0.001,
+    "abstain": 0.0007
    },
    "licensed_typo": {
-    "strong": 0.0007,
-    "abstain": 0.9503
+    "strong": 0.0003,
+    "abstain": 0.948
    },
    "licensed_wrongstreet": {
-    "strong": 0.5654,
-    "abstain": 0.0425
+    "strong": 0.5537,
+    "abstain": 0.0414
    },
    "unlicensed": {
-    "strong": 0.8666,
+    "strong": 0.866,
     "abstain": 0.0169
    },
    "unlicensed_typo": {
-    "strong": 0.0435,
-    "abstain": 0.949
+    "strong": 0.0402,
+    "abstain": 0.9551
    },
    "real_strong": 2757,
    "real_changed": [],
@@ -315,115 +315,153 @@
   },
   "keep_1+4b": {
    "licensed": {
-    "strong": 0.0003,
-    "abstain": 0.001
+    "strong": 0.001,
+    "abstain": 0.0007
    },
    "licensed_typo": {
-    "strong": 0.0017,
-    "abstain": 0.0904
+    "strong": 0.0034,
+    "abstain": 0.08
    },
    "licensed_wrongstreet": {
-    "strong": 0.0079,
-    "abstain": 0.6
+    "strong": 0.0116,
+    "abstain": 0.5831
    },
    "unlicensed": {
-    "strong": 0.8609,
-    "abstain": 0.0226
+    "strong": 0.8585,
+    "abstain": 0.0244
    },
    "unlicensed_typo": {
-    "strong": 0.7753,
-    "abstain": 0.1258
+    "strong": 0.7812,
+    "abstain": 0.1196
    },
    "real_strong": 2765,
    "real_changed": [
-    "openrent-3100964",
-    "openrent-2935348",
-    "openrent-2893732",
-    "openrent-3070482",
-    "openrent-3025326",
-    "openrent-3088859",
-    "openrent-2973628",
-    "openrent-3028862",
-    "openrent-3007323",
-    "openrent-3032369",
-    "openrent-3116833",
-    "openrent-3073761"
+    "openrent-3102450",
+    "openrent-3087611",
+    "openrent-3074083",
+    "openrent-2888831",
+    "openrent-3060052",
+    "openrent-2935333",
+    "openrent-3121154",
+    "openrent-3103676",
+    "openrent-2969470",
+    "openrent-3057538",
+    "openrent-3051526",
+    "openrent-3066917"
    ],
    "real_n_changed": 130
   },
-  "keep_1+4b_strict": {
+  "1+repair_district_no_pin": {
    "licensed": {
-    "strong": 0.0003,
-    "abstain": 0.001
+    "strong": 0.001,
+    "abstain": 0.0007
    },
    "licensed_typo": {
-    "strong": 0.0017,
-    "abstain": 0.313
+    "strong": 0.0014,
+    "abstain": 0.1666
    },
    "licensed_wrongstreet": {
-    "strong": 0.0079,
-    "abstain": 0.6
+    "strong": 0.0116,
+    "abstain": 0.5824
    },
    "unlicensed": {
-    "strong": 0.8609,
-    "abstain": 0.0226
+    "strong": 0.8585,
+    "abstain": 0.0244
    },
    "unlicensed_typo": {
-    "strong": 0.5787,
-    "abstain": 0.3533
+    "strong": 0.7496,
+    "abstain": 0.1537
+   },
+   "real_strong": 2759,
+   "real_changed": [
+    "openrent-3087611",
+    "openrent-3116857",
+    "openrent-2888831",
+    "openrent-3060052",
+    "openrent-3121154",
+    "openrent-3103676",
+    "openrent-2984033",
+    "openrent-3051526",
+    "openrent-3066917",
+    "openrent-3077515",
+    "openrent-3074752",
+    "openrent-2887365"
+   ],
+   "real_n_changed": 112
+  },
+  "keep_1+4b_strict": {
+   "licensed": {
+    "strong": 0.001,
+    "abstain": 0.0007
+   },
+   "licensed_typo": {
+    "strong": 0.0024,
+    "abstain": 0.3037
+   },
+   "licensed_wrongstreet": {
+    "strong": 0.0116,
+    "abstain": 0.5834
+   },
+   "unlicensed": {
+    "strong": 0.8585,
+    "abstain": 0.0244
+   },
+   "unlicensed_typo": {
+    "strong": 0.5851,
+    "abstain": 0.3473
    },
    "real_strong": 2753,
    "real_changed": [
-    "openrent-3070482",
-    "openrent-3025326",
-    "openrent-3088859",
-    "openrent-3007323",
-    "openrent-3032369",
-    "openrent-3073761",
-    "openrent-2928569",
-    "openrent-3058258",
     "openrent-3087611",
-    "openrent-3031805",
-    "openrent-3049263",
-    "openrent-3057214"
+    "openrent-3074083",
+    "openrent-2888831",
+    "openrent-3060052",
+    "openrent-3121154",
+    "openrent-3057538",
+    "openrent-3051526",
+    "openrent-2887365",
+    "openrent-3029102",
+    "openrent-3070348",
+    "openrent-2889152",
+    "openrent-3046489"
    ],
    "real_n_changed": 80
   },
   "all_cheap_1+2+4a+4b_strict": {
    "licensed": {
-    "strong": 0.0003,
-    "abstain": 0.001
+    "strong": 0.001,
+    "abstain": 0.0007
    },
    "licensed_typo": {
-    "strong": 0.0007,
-    "abstain": 0.3127
+    "strong": 0.0017,
+    "abstain": 0.3034
    },
    "licensed_wrongstreet": {
-    "strong": 0.0079,
-    "abstain": 0.5973
+    "strong": 0.0113,
+    "abstain": 0.5804
    },
    "unlicensed": {
-    "strong": 0.8537,
-    "abstain": 0.0237
+    "strong": 0.8513,
+    "abstain": 0.0255
    },
    "unlicensed_typo": {
-    "strong": 0.574,
-    "abstain": 0.3541
+    "strong": 0.5808,
+    "abstain": 0.3477
    },
    "real_strong": 2747,
    "real_changed": [
-    "openrent-3118395",
-    "openrent-3070482",
-    "openrent-3025326",
-    "openrent-3088859",
-    "openrent-2982458",
-    "openrent-3007323",
-    "openrent-3032369",
-    "openrent-3073761",
-    "openrent-2928569",
-    "openrent-3058258",
     "openrent-3087611",
-    "openrent-3031805"
+    "openrent-3074083",
+    "openrent-2888831",
+    "openrent-3060052",
+    "openrent-3121154",
+    "openrent-3057538",
+    "openrent-3051526",
+    "openrent-2948577",
+    "openrent-2887365",
+    "openrent-3029102",
+    "openrent-3070348",
+    "openrent-3090005"
    ],
    "real_n_changed": 86
   }
