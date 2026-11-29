@@ -22,7 +22,7 @@
         <button type="button" class="nav-tab active" data-view="properties">Properties</button>
         <button type="button" class="nav-tab" data-view="landlords">Repeat Landlords</button>
         <button type="button" class="nav-tab" data-view="councils">Council Registers</button>
-        <button type="button" class="nav-tab" data-view="safeguards">Safeguards &amp; Scale</button>
+        <button type="button" class="nav-tab" data-view="safeguards">Safeguards</button>
       </nav>
 
       <div class="nav-actions">
@@ -129,7 +129,7 @@
       <div class="subview-header">
         <div>
           <h2>Repeat Landlords &amp; Multi-Property Operators</h2>
-          <p class="subview-sub">Operators linked across multiple High Priority or Likely Illegal adverts, ranked by Likely Illegal count. Public aliases replace real names on this view. A placebo test found that repeat flagging mostly reflects the streets a landlord works in, not the landlord (see Safeguards &amp; Scale), so this list says where to look, not who is worse.</p>
+          <p class="subview-sub">Operators linked across multiple High Priority or Likely Illegal adverts, ranked by Likely Illegal count. Public aliases replace real names on this view. A placebo test found that repeat flagging mostly reflects the streets a landlord works in, not the landlord (see Safeguards), so this list says where to look, not who is worse.</p>
         </div>
         <div class="subview-kpis" id="landlord-kpis"></div>
       </div>
@@ -161,134 +161,139 @@
       </div>
     </section>
 
-    <!-- VIEW 4: SAFEGUARDS, AUDIT AND SCALE -->
+    <!-- VIEW 4: SAFEGUARDS -->
     <section id="view-safeguards" class="subview hidden">
       <div class="subview-header">
         <div>
-          <h2>Safeguards, Audit &amp; the Scale of the Problem</h2>
-          <p class="subview-sub">How a finding's certainty is worked out, how we avoid accusing a landlord who has done nothing wrong, what the latest audit found, and why councils should care. Last audited <span id="sg-audit-date">29 November 2026</span>.</p>
+          <h2>Safeguards</h2>
+          <p class="subview-sub">How we avoid accusing a landlord who has done nothing wrong, and how we test that. Tests last run 29 Nov 2026.</p>
         </div>
       </div>
 
       <div class="sg-grid">
         <article class="card-block sg-card sg-wide">
+          <h3>From advert to alert</h3>
+          <div id="sg-funnel" class="sg-funnel"></div>
+          <p class="sg-note">Every step removes adverts where the records leave room for an innocent explanation.</p>
+        </article>
+
+        <article class="card-block sg-card">
           <h3>The rule: assume the landlord is in the right</h3>
-          <p>A home appears here only when the public records leave no reasonable room for an innocent explanation. Every doubt (a register we can't check, a house we can't tell from its neighbour, a missing record) is counted in the landlord's favour, never against them. A listing here is a lead for a council to check, not a finding of guilt: only a council inspection or a tribunal can decide that.</p>
-          <p class="method-formula">certainty of a finding = chance it's the right house × chance the breach is real × how current the council register is</p>
+          <p>A home is published only when public records leave no reasonable room for an innocent explanation. Every doubt counts in the landlord's favour.</p>
+          <p class="method-formula">certainty = right house × breach is real × register is current</p>
           <ul class="sg-list">
-            <li><strong>Right house:</strong> how surely the advert is tied to one door, from its address, a sweep of every building on the street, and Street View photo matching. The map pin only directs the search: it isn't necessarily where the home is, so it never decides which house a finding is about. When the photo could also show the house next door, each neighbour takes a share, and the finding keeps full weight only if it would hold for them too.</li>
-            <li><strong>Breach is real:</strong> for a missing licence, that the advert needs one (for example, enough sharers to be an HMO) and that the council's own register doesn't list it. For a cold home, an EPC of band F or G with no registered exemption.</li>
-            <li><strong>Register is current:</strong> confidence fades as a register ages, and a finding is paused outright once the snapshot is over 180 days old.</li>
-            <li><strong>Published tiers:</strong> <em>Likely Illegal</em> needs a legal breach at 75% certainty or more, a register in date, and either Street View confirming the house or every building on the street failing the same test. <em>High Priority</em> needs 50% or more. Anything less stays off the public list.</li>
+            <li><strong>Likely Illegal:</strong> 75%+ certain, a current register, and either Street View confirms the house or every building on the street fails the same test.</li>
+            <li><strong>High Priority:</strong> 50%+ certain. Worth a council's attention, not proof.</li>
+            <li>Anything less isn't published.</li>
           </ul>
         </article>
 
         <article class="card-block sg-card">
           <h3>Safeguards built in</h3>
-          <ul class="sg-list">
-            <li><strong>Only the council's own register.</strong> A missing licence is checked only against the register of the council the home is in, and only if that register lists that kind of licence. A list of HMO licences can't show that a house lacks a selective licence.</li>
-            <li><strong>Unknown is never guilty.</strong> A missing EPC, room count or licence scheme counts as possibly compliant. A neighbour we can't look up counts as one the finding doesn't hold for.</li>
-            <li><strong>Every finding stands on its own evidence.</strong> A landlord's other homes can lower confidence but never raise it. A machine-learning score on its own never publishes a home: it is only a lead for a person to check.</li>
-            <li><strong>Applications and exemptions count.</strong> A licence that has been applied for counts as held, because a valid application is a legal defence. Purpose-built student blocks, social landlords and registered MEES exemptions are taken out.</li>
-            <li><strong>Street View can only clear, or narrow.</strong> A photo that matches a licensed house, or a different house, removes the finding. A photo match never adds a breach.</li>
-            <li><strong>No made-up data.</strong> Gaps in the records are never filled with guesses.</li>
-            <li><strong>Names withheld.</strong> Landlords appear under aliases, and the site shows evidence, not accusations.</li>
-          </ul>
-        </article>
-
-        <article class="card-block sg-card">
-          <h3>What the latest audit found and fixed</h3>
-          <p class="sg-note">An independent pass over the code and the published data on 29 November 2026 looked for any way a certainty could come out higher than its evidence. It found these problems, all now fixed:</p>
-          <ul class="sg-list" id="sg-audit-list">
-            <li><strong>Register addresses misread.</strong> Liverpool, Camden and Cheltenham list addresses without commas ("83 Empress Road Liverpool L7 8SE") or with spreadsheet line-break codes. Their licences never matched the right street, so licensed homes such as an HMO on Empress Road looked unlicensed. Over 12,600 licence addresses across 16 councils are now read correctly, including forms like "Flat B First Floor 28, Camberwell Grove" and "Sequoia House 18, Quebec Way".</li>
-            <li><strong>Wrong council's register.</strong> Homes in Broxtowe, Newham and South Gloucestershire were checked against neighbouring councils' registers that happen to share a postcode district. A home's council now comes from its own postcode or map pin, using the council recorded on 1.4 million postcodes' EPC certificates. A district split between councils, such as BS16, no longer counts as one council's.</li>
-            <li><strong>Incomplete registers treated as complete.</strong> The register we hold for Birmingham lists about half of the mandatory licences the council reports issuing. A house missing from it may only be missing from our copy, so missing-licence findings are now scaled down by the shortfall wherever the council's own count is known.</li>
-            <li><strong>Selective licences checked against HMO-only lists.</strong> In Liverpool, Barking &amp; Dagenham and Waltham Forest, every rental was marked as missing a selective licence because only the HMO register was loaded.</li>
-            <li><strong>Street sweep too strict.</strong> "No other building could explain this" required one building to clear every finding at once, and counted unknown data as guilt.</li>
-            <li><strong>Probabilities borrowed between findings.</strong> A finding sometimes took another finding's breach probability, which pushed some selective-licence findings into Likely Illegal.</li>
-            <li><strong>Advert wording over-read.</strong> "All bills included" counted twice as evidence of sharers, and "no students" counted as students.</li>
-            <li><strong>Other safeguards tightened.</strong> The landlord's other homes no longer raise confidence, a model score alone no longer publishes, soft wording is no longer lifted to a finding, a paused finding counts for nothing, findings about one house can't add up past the certainty that it's the right house, and an unchecked licence is no longer read as "no licence".</li>
-          </ul>
-          <p class="sg-note" id="sg-audit-effect"><strong>Effect:</strong> before this audit the site listed 328 homes, 88 of them Likely Illegal. After the fixes it lists 29, 4 of them Likely Illegal. Of the 302 taken off:
-            <br>• 132 rested on a selective licence checked against a register that doesn't list selective licences.
-            <br>• 99 no longer have any finding, now that their streets' licences are read correctly (most in Liverpool).
-            <br>• 15 are in a council whose register we don't hold.
-            <br>• 22 were cleared by Street View or by a licence on the matched house.
-            <br>• 34 fell below the publication line once probabilities stopped being borrowed or inflated, or a check was still outstanding.
-            <br>Three homes joined the list because their own evidence, counted correctly, is stronger than the borrowed numbers suggested.</p>
-        </article>
-
-        <article class="card-block sg-card" id="sg-stat-audit">
-          <h3>Statistical audit and placebo tests</h3>
-          <p>A follow-up audit (29 Nov 2026) tested the pipeline against cases where the right answer is known. It now runs after every update, and the site isn't refreshed if a check fails.</p>
-          <ul class="sg-list">
-            <li><strong>Licensed houses written like adverts.</strong> 5,541 licensed houses were written the way OpenRent writes an address ("Upney Lane, IG11") and run through the same checks. At first, 10% would have been called "no licence on this street". Registers and EPC records split blocks of flats differently ("Key House Bowling Green Street" against "Key House"), and one licence was filed under its operator's name ("The Brandon Trust"). Licences that share a postcode with the street, or whose name starts or ends with it, now count. The rate is now 0.04%.</li>
-            <li><strong>Names that aren't streets.</strong> 49 strong findings said "no licences on this street" where the "street" was a district ("Clifton, BS8"), a building, a misspelling or a street with its town attached. That claim now needs the street to exist in the EPC register for that district.</li>
-            <li><strong>Licence links pointing at other cities.</strong> Some registers' UPRN column holds a council reference rather than a UPRN, and an address match could land on a same-named building elsewhere. 971 such links were removed. A licence is now only looked up by UPRN inside its own postcode district.</li>
-            <li><strong>Findings that must never happen</strong> (a mandatory HMO finding on a 1–2 bed let, a "no licence" finding on a home matched to a valid licence, or a published alert in a council whose register we don't hold): none.</li>
-            <li><strong>Rate against expectation.</strong> 0.28% of large lets (5+ bedrooms) are published, against roughly 29% of licensable HMOs that are unlicensed nationally. The site is meant to be well below that: it publishes only what it can stand behind.</li>
-          </ul>
-          <p class="sg-note"><strong>Effect:</strong> 29 published homes became 12 (3 Likely Illegal). All 17 removed rested on a "street" that wasn't one (including "Thurgarton Street Nottingham", a real street with licences once the town is dropped), or on a block whose licences were filed under another name. One, on All Hallows Road, Bristol, was Likely Illegal although the street holds a licensed HMO. No homes were added.</p>
-          <p><strong>Address double-checks, tested before keeping</strong></p>
-          <ul class="sg-list">
-            <li><strong>The map pin directs the search, never the verdict.</strong> A pin isn't necessarily where the home is. On 117 adverts whose own photos show their house number, the pin was on that house only about 29% of the time, and a median of 44 m away. So it is used to decide where Street View looks first, and it can hold a claim back, but it never decides which house a finding is about. Findings that came only from "the building nearest the pin" were removed, and the council comes from the advert's postcode or street, not the pin. One brake stays: if the pin is more than 150 m from the street the advert names, nothing is claimed about that street. When an advert named the wrong street, the old check called a licensed house unlicensed 55% of the time; with this brake, 1%.</li>
-            <li><strong>Misspelt streets are read as the real street, without the pin.</strong> "Ganville Road" becomes Granville Road when it closely matches exactly one street in the postcode district. That makes 75% of misspelt adverts checkable, up from 4%, while licensed houses are wrongly called unlicensed 0.14% of the time. Using the pin to choose made that error worse (0.34%), so it was dropped.</li>
-            <li><strong>Tried and dropped: guessing the house from its records.</strong> Giving every home on the street a probability from its size and tenure (big private rentals are likelier lets) flagged 70% of adverts that really were the licensed house, almost as often as unlicensed ones. A licensed HMO looks just like the unlicensed rentals around it, so records alone can't say which house an advert is. They may only order the Street View search.</li>
-            <li><strong>Tried and dropped:</strong> matching the pin's postcode district (nothing beyond the pin check), a parse-error filter (it lost a quarter of genuine detections), fuzzy matching of licence street names (no measurable gain), counting any licence within 50 m of the pin, and requiring the nearest street to be the advert's (both cost too many genuine detections), and re-keying register streets from their postcode (already covered by postcode matching).</li>
-          </ul>
-          <p><strong>Stress tests</strong></p>
-          <ul class="sg-list">
-            <li><strong>Harmless rewrites of an address</strong> (Road/Rd, capitals, apostrophes, "The", a town added with or without a comma) call a licensed house unlicensed in at most 0.1% of 2,330 cases. A town added without a comma used to make the street uncheckable; the parser now drops a known post town there, which changed no stored licence or EPC record.</li>
-            <li><strong>Harmless rewrites of the advert text</strong> (case, punctuation, sentence order, a neutral sentence added) changed no advert's licence requirement out of 600. Deleting every mention of sharing hides 16% of the lets that need a mandatory licence. A landlord can evade the wording check, but most are still caught on room count and room-by-room letting.</li>
-            <li><strong>Missing licences.</strong> If a licensed house's own licence is missing from our copy of the register, the street check calls it unlicensed 17% of the time. That rises to 65–95% in sparse registers (Greenwich, Kensington &amp; Chelsea, Barking &amp; Dagenham, Stockport), where a licensed house is often the only licence on its street. This is the tool's weakest point: a "no licence on this street" finding is only as good as the register's completeness. Every register's completeness is now measured, by two methods: the council's own count of HMO licences (government housing statistics, March 2025), and gaps in the licences' issue dates. A file can be freshly downloaded yet stop months early: Bristol's copy thins out after April 2026 and stops in mid-August, about 185 HMO licences short. Findings are scaled by the lower of the two.</li>
-            <li><strong>Same home, different adverts.</strong> Of 1,151 homes advertised more than once, 62 were flagged at least once, and 39 of those got different verdicts from different adverts. Agreement is only moderately better than chance (a kappa-style score of 0.53), mostly because a room-by-room advert shows sharing and a whole-house advert of the same home doesn't. Verdicts depend on the advert as well as the home.</li>
-            <li><strong>Fairness by rent level.</strong> Within each council and size, the cheapest fifth of lets are flagged at 3.0% and the dearest at 2.2%. The trend is not significant (p = 0.11), and street data coverage barely varies with rent (79% to 81%). There's no sign that cheaper lets are flagged on worse data.</li>
-          </ul>
-          <p class="sg-note"><strong>Repeat landlords, tested.</strong> One advertiser's homes are flagged together 4.7 times more often than chance would suggest. When the shuffle keeps each home within its own council, the excess is 1.6 times; within its postcode district and size, 1.2 times (not significant); on the same street, none. Landlords who keep turning up are mostly landlords working the same streets, where the street's register is the evidence. There was also no sign of a distinct group of "always clean" landlords, though flags are too rare (3%) for that test to see much. That is why a landlord's other homes never raise a finding here.</p>
-        </article>
-
-        <article class="card-block sg-card">
-          <h3>Known limits</h3>
-          <ul class="sg-list">
-            <li>Registers are snapshots. A licence granted after the snapshot date won't show until the next refresh. That is why confidence fades with age and pauses after 180 days.</li>
-            <li>Temporary exemption notices aren't published by most councils, so we can't see them.</li>
-            <li>An advert naming a district that shares its name with a nearby street ("Chadwell Heath" and Chadwell Heath Lane) can be read as that street when no other street in the district is spelt as closely.</li>
-            <li>Whether a home is shared is inferred from the advert's wording. A whole-house let needs strong, repeated evidence of sharers before any HMO finding.</li>
-            <li>Some councils' registers don't say which scheme a licence is under. Those are used only for HMO findings, never for selective ones.</li>
-            <li>Completeness is estimated, not known. The council's count dates from March 2025, and the issue-date method assumes councils issue licences at a steady rate, so a council that genuinely slowed down will look less complete than it is. The error goes in the landlord's favour.</li>
-            <li>No finding has yet been checked against council inspection outcomes, so the certainties are calibrated on the records and blind tests, not on enforcement results (see below).</li>
-          </ul>
-        </article>
-
-        <article class="card-block sg-card">
-          <h3>Improvements we propose</h3>
-          <ul class="sg-list">
-            <li><strong>A right of reply.</strong> Let a landlord or agent show a licence, application or exemption, with any listing it clears taken down within 48 hours, and track how often that happens as a measure of false positives.</li>
-            <li><strong>Calibrate on council outcomes.</strong> Feed back each council's inspection result (confirmed, licensed after all, not an HMO) and refit the certainties on real outcomes, with a held-out set to check them.</li>
-            <li><strong>Two independent lines of evidence.</strong> Require Likely Illegal to rest on two separate sources (such as the register and Street View, or the register and the advert's own room count) so one bad record can never publish a home alone.</li>
-            <li><strong>Publish ranges, not single numbers.</strong> Show an interval such as 70–85%, and use its low end for the tier.</li>
-            <li><strong>Register quality gate.</strong> Refuse to load a register whose addresses rarely match the address gazetteer. Bad parsing would then be caught at load time, not by an audit.</li>
-            <li><strong>Hold back new councils.</strong> Keep a council's findings private until a sample of them has been checked by hand.</li>
-            <li><strong>Use the national landlord database.</strong> From December 2026, cross-check against the government's rental property database as it opens region by region.</li>
-            <li><strong>Regular independent audits</strong> of the code and data, published here with what changed.</li>
-          </ul>
-        </article>
-
-        <article class="card-block sg-card">
-          <h3>Why councils should use this</h3>
-          <ul class="sg-list">
-            <li><strong>It points scarce officers at the right doors.</strong> Many councils have two or fewer full-time officers for private renting, and enforcement is a lottery: in 2023–25 nearly half of councils issued no civil penalties at all (NRLA). A short, ranked list with an evidence pack per home saves the slowest part of the job: finding the property.</li>
-            <li><strong>Enforcement can pay for itself.</strong> Councils keep civil penalty income for housing enforcement. Since 1 May 2026 the maximum penalty is £40,000, rent repayment orders cover up to 24 months' rent, and councils have a duty to enforce. Only about a quarter of penalties issued are collected (NRLA), so good evidence matters.</li>
-            <li><strong>It uses the new powers well.</strong> Since 27 December 2025, councils can require information from third parties, including letting platforms. Each listing here is a ready-made, specific request.</li>
-            <li><strong>Enforcement can fund itself.</strong> Licence fees never paid by unlicensed HMOs come to about £7m–£15m a year, and the average penalty councils issue is about £8,000, which they keep for housing enforcement (see "What the problem costs").</li>
-            <li><strong>It measures the gap.</strong> By councils' own estimates, about 38,500 HMOs that need a mandatory licence don't have one (29%). A per-council count of open leads shows residents and councillors whether that gap is closing.</li>
-            <li><strong>It protects good landlords.</strong> Licensed landlords pay fees and meet standards that unlicensed ones undercut. Finding the unlicensed ones levels the field.</li>
-            <li><strong>What we ask of councils:</strong> refresh registers monthly with the scheme and UPRN for each licence, include applications in progress, and tell us the outcome of each lead, so the system learns where it is wrong.</li>
+          <ul class="sg-list sg-list-short">
+            <li><strong>Only the home's own council register</strong>, and only if it lists that kind of licence.</li>
+            <li><strong>Unknown is never guilty.</strong> A missing record counts as possibly compliant.</li>
+            <li><strong>Each home stands alone.</strong> Other homes, and model scores, never raise a finding.</li>
+            <li><strong>The map pin never decides.</strong> It only directs where Street View looks.</li>
+            <li><strong>Incomplete registers scale findings down</strong>, by how complete each copy measures.</li>
+            <li><strong>Applications and exemptions count</strong> as a defence.</li>
+            <li><strong>No guessed data, and no names:</strong> landlords appear under aliases.</li>
           </ul>
         </article>
 
         <article class="card-block sg-card sg-wide">
-          <h3>The scale of the problem in England</h3>
+          <h3>How we test it</h3>
+          <p>Each test checks the tool against cases where we already know the right answer. They run after every update, and the site isn't refreshed if one fails.</p>
+          <div class="sg-tests">
+          <div class="sg-test">
+            <div class="sg-test-head"><h4>Do we find licences that do exist?</h4><span class="chip fresh">Passes</span></div>
+            <div class="sg-test-fig"><div class="sg-big"><strong>0.04%</strong><span>of 5,541 licensed houses wrongly called unlicensed</span></div></div>
+            <p class="sg-test-result">We took houses we know are licensed and wrote them the way an advert would (“Upney Lane, IG11”). Almost all were found.</p>
+            <p class="sg-test-how">This test found that councils file some licences under a building or company name. We fixed it, and the error rate fell from 10%.</p>
+          </div>
+          <div class="sg-test">
+            <div class="sg-test-head"><h4>Do repeat landlords really stand out?</h4><span class="chip missing">Only the street does</span></div>
+            <div class="sg-test-fig"><svg viewBox="0 0 300 98" class="sg-svg" role="img"><text x="0" y="15" class="sg-svg-lab">Real data</text><rect x="96" y="6" width="151.1" height="11" rx="2" fill="var(--purple)"/><text x="252.1" y="15" class="sg-svg-val">85</text><text x="0" y="33" class="sg-svg-lab">Shuffled: anywhere</text><rect x="96" y="24" width="32.0" height="11" rx="2" fill="var(--muted-border)"/><text x="133.0" y="33" class="sg-svg-val">18</text><text x="0" y="51" class="sg-svg-lab">Same council</text><rect x="96" y="42" width="92.4" height="11" rx="2" fill="var(--muted-border)"/><text x="193.4" y="51" class="sg-svg-val">52</text><text x="0" y="69" class="sg-svg-lab">Same district</text><rect x="96" y="60" width="126.2" height="11" rx="2" fill="var(--muted-border)"/><text x="227.2" y="69" class="sg-svg-val">71</text><text x="0" y="87" class="sg-svg-lab">Same street</text><rect x="96" y="78" width="152.9" height="11" rx="2" fill="var(--muted-border)"/><text x="253.9" y="87" class="sg-svg-val">86</text></svg></div>
+            <p class="sg-test-result">Pairs of flagged homes with the same landlord, against the same flags shuffled at random. Once homes are compared on the same street, the landlord adds nothing.</p>
+            <p class="sg-test-how">So a landlord's other homes never raise a finding here. A placebo test: the shuffle is the “sugar pill”.</p>
+          </div>
+          <div class="sg-test">
+            <div class="sg-test-head"><h4>Things that must never happen</h4><span class="chip fresh">0 found</span></div>
+            <div class="sg-test-fig"><ul class="sg-ticks"><li>A mandatory HMO finding on a 1–2 bed let</li><li>An additional-licence finding on a 1-bed let</li><li>“No licence” on a home matched to a valid licence</li><li>A street claim on something that isn't a street</li><li>A street claim when the map pin is far from that street</li><li>A published licence finding with no council register</li></ul></div>
+            <p class="sg-test-result">Six impossible findings are checked after every update, and none occur.</p>
+            <p class="sg-test-how">If any appears, the site isn't updated.</p>
+          </div>
+          <div class="sg-test">
+            <div class="sg-test-head"><h4>Are cheaper lets treated unfairly?</h4><span class="chip fresh">No bias found</span></div>
+            <div class="sg-test-fig"><svg viewBox="0 0 300 98" class="sg-svg" role="img"><text x="0" y="15" class="sg-svg-lab">Cheapest fifth</text><rect x="96" y="6" width="141.2" height="11" rx="2" fill="var(--accent)"/><text x="242.2" y="15" class="sg-svg-val">3.0%</text><text x="0" y="33" class="sg-svg-lab">2nd</text><rect x="96" y="24" width="141.2" height="11" rx="2" fill="var(--accent)"/><text x="242.2" y="33" class="sg-svg-val">3.0%</text><text x="0" y="51" class="sg-svg-lab">3rd</text><rect x="96" y="42" width="122.4" height="11" rx="2" fill="var(--accent)"/><text x="223.4" y="51" class="sg-svg-val">2.6%</text><text x="0" y="69" class="sg-svg-lab">4th</text><rect x="96" y="60" width="136.5" height="11" rx="2" fill="var(--accent)"/><text x="237.5" y="69" class="sg-svg-val">2.9%</text><text x="0" y="87" class="sg-svg-lab">Dearest fifth</text><rect x="96" y="78" width="103.5" height="11" rx="2" fill="var(--accent)"/><text x="204.5" y="87" class="sg-svg-val">2.2%</text></svg></div>
+            <p class="sg-test-result">Share of lets flagged, from the cheapest fifth to the dearest, within each council and house size. There is no significant trend.</p>
+            <p class="sg-test-how">Street data coverage is almost the same at every rent level (79–81%), so cheaper lets aren't judged on worse data.</p>
+          </div>
+          <div class="sg-test">
+            <div class="sg-test-head"><h4>What if a register is missing licences?</h4><span class="chip stale">Weak point</span></div>
+            <div class="sg-test-fig"><div class="sg-big"><strong>17%</strong><span>of licensed houses would look unlicensed if their own licence were missing from our copy</span></div></div>
+            <p class="sg-test-result">We deleted licences on purpose to see what happens. In sparse registers it can reach 65–95%.</p>
+            <p class="sg-test-how">That's why every register's completeness is now measured (Council Registers tab), and findings are scaled down by it.</p>
+          </div>
+          <div class="sg-test">
+            <div class="sg-test-head"><h4>Does rewording change the answer?</h4><span class="chip fresh">Passes</span></div>
+            <div class="sg-test-fig"><div class="sg-big"><strong>≤0.1%</strong><span>change from harmless rewrites of 2,330 addresses and 600 adverts</span></div></div>
+            <p class="sg-test-result">Road/Rd, capitals, apostrophes, a town added, reordered sentences: none change the verdict.</p>
+            <p class="sg-test-how">A landlord who deletes every mention of sharing hides 16% of HMO lets from the wording check; the rest are still caught on room count.</p>
+          </div>
+          <div class="sg-test">
+            <div class="sg-test-head"><h4>Same home, different adverts</h4><span class="chip stale">Weak point</span></div>
+            <div class="sg-test-fig"><div class="sg-big"><strong>39 of 62</strong><span>homes advertised more than once got different verdicts from different adverts</span></div></div>
+            <p class="sg-test-result">A room-by-room advert shows sharing, while a whole-house advert of the same home may not.</p>
+            <p class="sg-test-how">Combining a home's adverts is the next fix.</p>
+          </div>
+          <div class="sg-test">
+            <div class="sg-test-head"><h4>Is the map pin reliable?</h4><span class="chip aging">Handled</span></div>
+            <div class="sg-test-fig"><svg viewBox="0 0 300 44" class="sg-svg" role="img"><text x="0" y="15" class="sg-svg-lab">On the house</text><rect x="96" y="6" width="61.9" height="11" rx="2" fill="var(--ok)"/><text x="162.9" y="15" class="sg-svg-val">29%</text><text x="0" y="33" class="sg-svg-lab">Elsewhere</text><rect x="96" y="24" width="151.5" height="11" rx="2" fill="var(--muted-border)"/><text x="252.5" y="33" class="sg-svg-val">71%</text></svg></div>
+            <p class="sg-test-result">Checked against house numbers in advert photos, the pin was on the house only 29% of the time (median 44 m away).</p>
+            <p class="sg-test-how">So the pin only tells Street View where to look first. It never decides which house a finding is about.</p>
+          </div>
+          <div class="sg-test">
+            <div class="sg-test-head"><h4>Are we flagging about the right number?</h4><span class="chip fresh">As intended</span></div>
+            <div class="sg-test-fig"><svg viewBox="0 0 300 62" class="sg-svg" role="img"><text x="0" y="15" class="sg-svg-lab">Unlicensed (national)</text><rect x="118" y="6" width="125.1" height="11" rx="2" fill="var(--muted-border)"/><text x="248.1" y="15" class="sg-svg-val">≈29%</text><text x="0" y="33" class="sg-svg-lab">Flagged strongly here</text><rect x="118" y="24" width="9.1" height="11" rx="2" fill="var(--priority)"/><text x="132.1" y="33" class="sg-svg-val">2.1%</text><text x="0" y="51" class="sg-svg-lab">Published here</text><rect x="118" y="42" width="2.0" height="11" rx="2" fill="var(--illegal)"/><text x="125.0" y="51" class="sg-svg-val">0.3%</text></svg></div>
+            <p class="sg-test-result">Of large lets (5+ bedrooms), we publish far fewer than are unlicensed nationally.</p>
+            <p class="sg-test-how">We would rather miss a case than accuse the wrong landlord.</p>
+          </div>
+          </div>
+        </article>
+
+        <article class="card-block sg-card">
+          <h3>Weak points</h3>
+          <ul class="sg-list sg-list-short">
+            <li>A “no licence on this street” finding is only as good as the council's register.</li>
+            <li>The same home can get different verdicts from different adverts.</li>
+            <li>Temporary exemption notices aren't public, so we can't see them.</li>
+            <li>No finding has yet been checked against what council inspectors found.</li>
+          </ul>
+        </article>
+
+        <article class="card-block sg-card">
+          <h3>What would make it better</h3>
+          <ul class="sg-list sg-list-short">
+            <li>Councils telling us what each lead turned out to be, so the certainties can be checked against real outcomes.</li>
+            <li>A right of reply: a landlord who shows a licence or exemption is removed within 48 hours.</li>
+            <li>Combining every advert for the same home.</li>
+            <li>Checking against the national landlord database when it opens.</li>
+          </ul>
+        </article>
+
+        <article class="card-block sg-card sg-wide sg-more">
+          <details>
+            <summary>What the audits changed</summary>
+            <ul class="sg-list">
+              <li><strong>328 → 29 alerts (88 → 4 Likely Illegal):</strong> misread registers fixed (Liverpool's town-in-the-street bug), selective licences no longer checked against HMO-only lists, each home checked against its own council, and doubtful evidence no longer borrowed between findings.</li>
+              <li><strong>29 → 12:</strong> “streets” that weren't streets (districts, buildings, misspellings), blocks of flats whose licences were filed under another name, and licence links that pointed to other cities.</li>
+              <li><strong>12 → 15 (7 Likely Illegal):</strong> findings that relied on the map pin were removed, which exposed streets with no licence at all; misspelt streets are now read correctly; and each register's completeness is measured instead of assumed.</li>
+            </ul>
+          </details>
+          <details>
+            <summary>The scale of the problem in England</summary>
+            
           <table class="sg-table">
             <thead><tr><th>Figure</th><th>What it measures</th><th>Source</th></tr></thead>
             <tbody>
@@ -306,10 +311,11 @@
             </tbody>
           </table>
           <p class="sg-note">Council figures are councils' own estimates, and the 29% gap covers mandatory HMO licensing only (there are no national figures for additional or selective schemes). Policy dates come from the <a href="https://www.gov.uk/government/publications/renters-rights-act-2025-implementation-roadmap/implementing-the-renters-rights-act-2025-our-roadmap-for-reforming-the-private-rented-sector" target="_blank" rel="noopener">Renters' Rights Act roadmap</a> and the <a href="https://www.gov.uk/guidance/register-your-rental-property-service-guidance-for-landlords" target="_blank" rel="noopener">rental property database guidance</a>.</p>
-        </article>
-
-        <article class="card-block sg-card sg-wide" id="sg-cost">
-          <h3>What the problem costs</h3>
+        
+          </details>
+          <details>
+            <summary>What the problem costs</summary>
+            
           <p>No official figure puts a price on unlicensed HMOs, so the table builds one from published inputs. The money splits three ways: rent tenants pay into homes let unlawfully, revenue councils never collect, and wider public costs of poor private renting. The last of these isn't caused by unlicensed HMOs alone.</p>
           <table class="sg-table">
             <thead><tr><th>Figure</th><th>What it measures, and how</th><th>Source</th></tr></thead>
@@ -324,6 +330,22 @@
             </tbody>
           </table>
           <p class="sg-note">England only. Wales licenses landlords through Rent Smart Wales and publishes no comparable figure for unlicensed HMOs. The 38,500 figure and the room rents are estimates, so the table gives ranges, not single numbers.</p>
+        
+          </details>
+          <details>
+            <summary>Why councils should use this</summary>
+            
+          <ul class="sg-list">
+            <li><strong>It points scarce officers at the right doors.</strong> Many councils have two or fewer full-time officers for private renting, and enforcement is a lottery: in 2023–25 nearly half of councils issued no civil penalties at all (NRLA). A short, ranked list with an evidence pack per home saves the slowest part of the job: finding the property.</li>
+            <li><strong>Enforcement can pay for itself.</strong> Councils keep civil penalty income for housing enforcement. Since 1 May 2026 the maximum penalty is £40,000, rent repayment orders cover up to 24 months' rent, and councils have a duty to enforce. Only about a quarter of penalties issued are collected (NRLA), so good evidence matters.</li>
+            <li><strong>It uses the new powers well.</strong> Since 27 December 2025, councils can require information from third parties, including letting platforms. Each listing here is a ready-made, specific request.</li>
+            <li><strong>Enforcement can fund itself.</strong> Licence fees never paid by unlicensed HMOs come to about £7m–£15m a year, and the average penalty councils issue is about £8,000, which they keep for housing enforcement (see "What the problem costs").</li>
+            <li><strong>It measures the gap.</strong> By councils' own estimates, about 38,500 HMOs that need a mandatory licence don't have one (29%). A per-council count of open leads shows residents and councillors whether that gap is closing.</li>
+            <li><strong>It protects good landlords.</strong> Licensed landlords pay fees and meet standards that unlicensed ones undercut. Finding the unlicensed ones levels the field.</li>
+            <li><strong>What we ask of councils:</strong> refresh registers monthly with the scheme and UPRN for each licence, include applications in progress, and tell us the outcome of each lead, so the system learns where it is wrong.</li>
+          </ul>
+        
+          </details>
         </article>
       </div>
     </section>

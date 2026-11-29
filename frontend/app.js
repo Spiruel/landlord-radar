@@ -1694,6 +1694,28 @@
     return `<div class="card-sub">Holds about <strong>${Math.round(c.mandatory * 100)}%</strong> of its HMO licences${parts.length ? ` (${parts.join("; ")})` : ""}</div>`;
   }
 
+  // Safeguards tab: from every advert scanned to the few that are published.
+  function renderSafeguardsFunnel() {
+    const el = document.getElementById("sg-funnel");
+    if (!el) return;
+    const st = (state.data && state.data.stats) || {};
+    const published = Number(st.flagged_properties || 0);
+    const steps = [
+      ["Adverts scanned", Number(st.total_listings_audited || 0), "every advert checked", "accent"],
+      ["Flagged by a check", published + Number(st.excluded_low_or_refuted || 0), "worth a closer look, not an accusation", "priority"],
+      ["Published", published, "High Priority or Likely Illegal", "illegal"],
+      ["Likely Illegal", Number(st.likely_illegal || 0), "no innocent explanation left in the records", "illegal"],
+    ];
+    const max = Math.log10(Math.max(10, steps[0][1]));
+    el.innerHTML = steps.map(([label, n, sub, tone], i) => {
+      const w = Math.max(6, (Math.log10(Math.max(1, n)) / max) * 100);
+      return `<div class="sg-step">
+        <div class="sg-step-bar sg-tone-${tone}" style="width:${w.toFixed(1)}%"><strong>${n.toLocaleString("en-GB")}</strong></div>
+        <div class="sg-step-label"><span>${label}</span><small>${sub}</small></div>
+      </div>${i < steps.length - 1 ? '<div class="sg-step-arrow">↓</div>' : ""}`;
+    }).join("");
+  }
+
   function renderCouncilsView() {
     const regs = (state.data && state.data.registers) || [];
     const cov = (state.data && state.data.stats && state.data.stats.authority_coverage) || {};
@@ -1824,6 +1846,7 @@
     document.getElementById("view-landlords").classList.toggle("hidden", viewName !== "landlords");
     document.getElementById("view-councils").classList.toggle("hidden", viewName !== "councils");
     document.getElementById("view-safeguards").classList.toggle("hidden", viewName !== "safeguards");
+    if (viewName === "safeguards") renderSafeguardsFunnel();
     document.getElementById("mobile-nav").classList.toggle("hidden", viewName !== "properties");
     if (viewName === "properties") {
       setTimeout(() => map.invalidateSize(), 60);
@@ -2013,6 +2036,7 @@
       populateMethodSection();
       renderLandlordsView();
       renderCouncilsView();
+      renderSafeguardsFunnel();
 
       const params = new URLSearchParams(window.location.search);
       const qListing = params.get("listing");
