@@ -1133,7 +1133,7 @@ def street_level_discrepancy_flags(
     council: str | None = None,
     licences: dict[str, Licence] | None = None,
     portfolio_holders: set[str] | None = None,
-    agent_risk_weight: float = 0.5,
+    agent_risk_weight: float = 0.0,
     street_gazetteer: set[str] | None = None,
     max_stale_days: int = 180,
 ) -> list[Flag]:
@@ -1179,7 +1179,14 @@ def street_level_discrepancy_flags(
     and street_level_aggregate=True, so it can never be mistaken for a
     per-property address match.
 
-    ``agent_risk_weight`` is the "zero in on the rogue landlord" step: a
+    ``agent_risk_weight`` defaults to 0 (a uniform split). A stratified placebo test
+    (audits.landlord_placebo, Nov 2026) found that an advertiser's homes are flagged
+    together no more than chance once homes are compared within the same street and
+    size, so a footprint on other shortfall streets is not evidence about this home,
+    and a landlord's other homes never raise a finding (calibration's landlord prior
+    can only lower one). The weighting is kept for experiments only.
+
+    Originally it was the "zero in on the rogue landlord" step: a
     uniform 1/N split (weight=1 for everyone, the entire function's
     previous behaviour) treats every candidate on the street as equally
     likely to be the unlicensed one, which throws away real evidence this

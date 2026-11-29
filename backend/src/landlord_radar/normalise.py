@@ -29,6 +29,8 @@ from dataclasses import dataclass, field
 
 # Deliberately permissive: we want to recover postcodes from dirty text, and
 # validate separately. Handles missing space, lowercase, and O/0 confusion.
+# A segment that is only a postcode or a postcode district ("LE2", "L7 8SE").
+_POSTCODE_ONLY_RE = re.compile(r"^\s*[A-Z]{1,2}[0-9][A-Z0-9]?(\s*[0-9][A-Z]{2})?\s*$", re.IGNORECASE)
 _POSTCODE_RE = re.compile(
     r"\b(?P<outward>[A-Z]{1,2}[0-9][A-Z0-9]?)\s*(?P<inward>[0-9][A-Z]{2})\b",
     re.IGNORECASE,
@@ -416,6 +418,12 @@ def normalise_address(raw: str, *, postcode_hint: str | None = None) -> CanonAdd
     # names such as "Avenue Road Extension" whole.
     if street_seg == len(segments) - 1 and _POSTCODE_RE.search(raw):
         canon_tokens = _drop_trailing_locality(canon_tokens)
+    elif street_seg < len(segments) - 1 and all(_POSTCODE_ONLY_RE.match(x) for x in segments[street_seg + 1:]):
+        # An advert's "Cavendish Road Leicester, LE2": only a postcode follows the street,
+        # and a known post town runs on after its type word. Drop just the town words.
+        idx = [i for i, t in enumerate(canon_tokens) if t in _TYPE_WORDS and i > 0]
+        if idx and idx[-1] + 1 < len(canon_tokens) and all(t in _POST_TOWNS for t in canon_tokens[idx[-1] + 1:]):
+            canon_tokens = canon_tokens[: idx[-1] + 1]
 
     # If nothing numeric was found and the leading tokens look like a name
     # ("Rosebank House"), record it as a building name.

@@ -549,7 +549,7 @@ def test_street_level_discrepancy_flags_reweights_by_agent_cross_street_footprin
         _listing(listing_id="B1", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=other_addr,
                  agent="Rogue R.", description="Five bed house share, bills included, pppw."),
     ]
-    flags = street_level_discrepancy_flags(listings, idx, [])
+    flags = street_level_discrepancy_flags(listings, idx, [], agent_risk_weight=0.5)
     by_id = {f.listing_id: f for f in flags}
 
     # Example Road: Rogue R. (weight 1 + 0.5*1 other-street = 1.5) vs no
