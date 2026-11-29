@@ -152,7 +152,7 @@
         const photoLeads = sv.contrast_margin != null && sv.contrast_margin > 0;
         return {
           key: "confirmed", label: "Address from house number", cls: "fresh",
-          text: `The advert's photos show the house number ${sv.door_number_read}, which fits ${door} next to the map pin, so its licence and EPC records can be checked directly. ${photoLeads
+          text: `The advert's photos show the house number ${sv.door_number_read}, which fits ${door} on the advertised street, so its licence and EPC records can be checked directly. ${photoLeads
             ? `The Street View photo comparison agrees: the advert photo looks more like ${door} than any neighbour checked.`
             : `The Street View photo comparison can't tell ${door} from its neighbours, but doesn't contradict the number.`}${nbrNote}`,
           links,
@@ -198,15 +198,15 @@
     }
     if (p.epc_match_label === "Confirmed Door Match" && p.determined_postcode_type === "exact_door" && p.determined_address) {
       const closer = p.has_closer_non_epc_uprn
-        ? ` Another building without an EPC sits ${p.closer_uprn_dist_m != null ? p.closer_uprn_dist_m + " m" : "slightly"} closer to the map pin, so this match is less certain.` : "";
+        ? ` Another building without an EPC record stands nearby, so this match is less certain.` : "";
       return {
         key: "epc", label: "Address from EPC record", cls: "fresh",
-        text: `${ruledOut}Matched to ${p.determined_address} through its official energy certificate (EPC): the advert's details or map pin point to that building's record.${closer}${landlordLine}`,
+        text: `${ruledOut}Matched to ${p.determined_address} through its official energy certificate (EPC): the house identified for this advert has that record.${closer}${landlordLine}`,
       };
     }
     return {
-      key: "pin", label: "Located from map pin", cls: "aging",
-      text: `${ruledOut}Located from the advert's map pin${p.uncertainty_radius_m ? ` to within about ${Math.round(p.uncertainty_radius_m)} m` : ""}. The exact door isn't confirmed, so findings that depend on the address carry reduced confidence.${landlordLine}`,
+      key: "street", label: "Street known, house not confirmed", cls: "aging",
+      text: `${ruledOut}The advert names the street but not the house. Its map pin only directs our search, because a pin isn't necessarily where the home is, so the house isn't identified and findings that depend on it carry reduced confidence.${landlordLine}`,
     };
   }
 
@@ -342,10 +342,10 @@
     const O = (type, text) => ({ out: [type, text] });
     const B = (when, rest) => Object.assign({ when }, rest);
     const stages = [
-      { title: "Collect the advert", note: "Each advert gives a street, postcode district, map pin, bedroom count, wording and photos. It almost never gives a house number." },
+      { title: "Collect the advert", note: "Each advert gives a street, postcode district, map pin, bedroom count, wording and photos. It almost never gives a house number. The map pin isn't necessarily where the home is, so it only directs the search (where Street View looks first) and can hold a claim back; it never decides which house a finding is about." },
       { title: "Which council is it in?", node: { q: "Taken from the home's own location, never from whichever register covers the area:", b: [
         B("A full postcode is given", O("next", "Council from the EPC certificates for that postcode")),
-        B("The map pin is within 150 m of an EPC address", O("next", "That address's council")),
+        B("The district is split between councils, but one council holds 97%+ of the advert's own street", O("next", "That council")),
         B("One council holds at least 97% of the postcode district", O("next", "That council")),
         B("None of these", O("pause", "Licence findings paused: council unknown")),
       ] } },
@@ -364,15 +364,16 @@
         B("Current and complete", O("next", "Carry on")),
       ] } },
       { title: "Which house is it?", node: { q: "Do we know the house number?", b: [
-        B("<strong>Yes</strong>: in the advert, read from its photos, from the EPC address at the pin, or from a Street View match (step 6)", { sub: { q: "Is that house on the register (by address or UPRN)?", b: [
+        B("<strong>Yes</strong>: in the advert, read from its photos, or from a Street View photo match (step 6)", { sub: { q: "Is that house on the register (by address or UPRN)?", b: [
           B("Yes, and the advert fits the licence: no more rooms than it allows, fewer, or no size recorded", O("clear", "Licensed: cleared")),
           B("Yes, but the advert offers more bedrooms than the licence allows people (by 2 or more), or more than its licensed rooms", O("hp", "Over its licence, s.72(2): a lead, at most High Priority")),
           B("Yes, but the licence has expired with no renewal", O("flag", "Expired licence")),
           B("No", O("flag", "No licence, s.72(1). Houses next door in the same photo that hold a licence take their share off")),
         ] } }),
-        B("<strong>No</strong>: street only", { sub: { q: "Is the street real, and does the map pin agree with it?", b: [
-          B("A misspelt street with a real street of a similar name within 200 m of the pin", O("next", "Read as that street")),
-          B("Not a street in this district (a district, building or typo), or the pin is over 150 m from it", O("clear", "No street-wide claim: the address can't be trusted")),
+        B("<strong>No</strong>: street only", { sub: { q: "Is the street a real street in this district?", b: [
+          B("A misspelling that closely matches exactly one street in the district", O("next", "Read as that street")),
+          B("Not a street in this district (a district, building or typo)", O("clear", "No street-wide claim: the address can't be trusted")),
+          B("Real, but the map pin is over 150 m from it (the pin can hold a claim back, never make one)", O("clear", "No street-wide claim")),
           B("Yes", { sub: { q: "How many licences are on this street, in this postcode district?", b: [
           B("None", O("flag", "Unlicensed whichever house it is; the only doubt left is the register's completeness")),
           B("Some", { sub: { q: "Could any licensed house be this let?", b: [
@@ -383,11 +384,11 @@
           ] } }),
         ] } }),
       ] } },
-      { title: "Street View check", node: { q: "Where the pin points at candidate houses, the advert's outside photo is compared with Street View:", b: [
+      { title: "Street View check", node: { q: "Street View starts looking near the map pin (the pin only directs the search). The advert's outside photo, or a house number in its photos, decides:", b: [
         B("The photo matches one house clearly better than its neighbours", O("next", "House known: back to step 5, with the houses next door in the same photo keeping their share")),
         B("The photo matches a house that holds a licence, or passes the check", O("clear", "Cleared")),
         B("The photo shows a different house from the one suggested", O("clear", "Findings from the suggested house's records dropped")),
-        B("Look-alike terrace: narrowed to a short run of houses", O("next", "Stands only if every house in the run fails the same test")),
+        B("Look-alike terrace: narrowed to a stretch of houses", O("next", "Each viewed house weighted by how well it matches the photo; the finding counts the share on houses it holds for (at most 90%)")),
         B("No outside photo", O("next", "No change")),
       ] } },
       { title: "Other checks (no licence involved)", node: { q: "From the EPC register and the advert itself:", b: [
@@ -535,7 +536,7 @@
           <li><strong>Address doesn't matter:</strong> no building on the street could make the advert legal, so it's illegal whichever house it is.</li>
           <li><strong>Few legal options:</strong> only a handful of buildings could make it legal, so the chance it's an illegal one is still high (85%+).</li>
           <li><strong>Address locked by Street View:</strong> the advert's photo matches one house clearly better than its neighbours, so it can be checked directly.</li>
-          <li><strong>Address from house number:</strong> the advert's own photos show a house number that fits a door on the advertised street next to the map pin. Street View of that door only has to not contradict the photo (at least 55% similar, and no more than 15 points behind a neighbour), because look-alike terraces often can't be told apart by photo.</li>
+          <li><strong>Address from house number:</strong> the advert's own photos show a house number that fits a door on the advertised street. Street View of that door only has to not contradict the photo (at least 55% similar, and no more than 15 points behind a neighbour), because look-alike terraces often can't be told apart by photo.</li>
           <li>Either way, the photo can also take in the houses next door, so a finding keeps full confidence only if those neighbours fail the same test (see card 4).</li>
           <li><strong>Other evidence:</strong> the house number is in the advert, or an EPC record matches. Findings about the advert itself don't need an address.</li>
           <li><strong>Not settled:</strong> otherwise, address-dependent findings carry reduced confidence until Street View settles them.</li>
@@ -545,7 +546,7 @@
         <h4>3. Street View &amp; Vision Confirmation</h4>
         ${svgSv}
         <p>Street View settles the remaining cases, where some houses on a street are licensed and the advert doesn't say which one it is. Camera rays and CLIP + DINOv2 compare the advert's photo of the outside with the candidate door and a neighbouring house. If the match is a different house that isn't licensed, the finding stands; if it lands on a compliant house, the listing is cleared.</p>
-        <p>Where a house number can be read in the advert's own photos (on a door, plaque or bin) and fits a door on the advertised street next to the map pin, that door is used for the register and EPC checks.</p>
+        <p>Where a house number can be read in the advert's own photos (on a door, plaque or bin) and fits a door on the advertised street, that door is used for the register and EPC checks. The map pin never identifies a house on its own: it only directs where Street View looks first.</p>
       </div>
       <div class="explainer-diagram-card">
         <h4>4. Which house in the photo is let</h4>
@@ -1045,7 +1046,7 @@
     let contrastLine = "";
     if (showPhotos && isSvConfirmed(p) && confirmBasis(p) === "number") {
       const photoLeads = sv.contrast_margin != null && sv.contrast_margin > 0;
-      contrastLine = `This match rests on the house number, not the photo comparison: the advert's photos show the number <strong>${esc(sv.door_number_read)}</strong>, which fits ${esc(svAddr)} next to the map pin. `
+      contrastLine = `This match rests on the house number, not the photo comparison: the advert's photos show the number <strong>${esc(sv.door_number_read)}</strong>, which fits ${esc(svAddr)} on the advertised street. `
         + (photoLeads
           ? `The photo comparison agrees: the advert photo is ${tSim} similar to Street View of ${esc(svAddr)}, against ${cSim} for the most similar neighbour, ${esc(neighbour)}.`
           : `On the photo alone this house can't be told from its neighbours: the advert photo is ${tSim} similar to Street View of ${esc(svAddr)} and ${cSim} similar to ${esc(neighbour)}, which is common on streets of look-alike houses. The photo doesn't contradict the number (we drop a number match if the photo is under 55% similar, or more than 15 points behind a neighbour), so the match stands.`);
@@ -1090,10 +1091,10 @@
     const numberHtml = sv.door_number_img_rel ? `
       <div class="sv-evidence-block">
         <p class="sv-compare-explainer"><strong>House number in the advert:</strong> the number <strong>${esc(sv.door_number_read || "")}</strong> was read in this advert photo, and a house with that number on the advertised street is ${sv.match_source === "door_number" || sv.match_source === "pin_target"
-          ? `<strong>${esc(svAddr)}</strong>, next to the map pin. ${sv.contrast_margin != null && sv.contrast_margin > 0
+          ? `<strong>${esc(svAddr)}</strong>, on the advertised street. ${sv.contrast_margin != null && sv.contrast_margin > 0
             ? "The Street View photo comparison also favours this house over its neighbours."
             : "The Street View photo comparison can't tell it from its neighbours, but doesn't contradict it (see below)."}`
-          : "next to the map pin."}</p>
+          : "on the advertised street."}</p>
         <div class="sv-compare-grid">${imgCard({
           src: `./${sv.door_number_img_rel}`,
           cap: `Advert photo showing ${sv.door_number_read || "the number"}`,
