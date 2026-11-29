@@ -162,3 +162,36 @@ def test_match_regions_find_the_same_facade(tmp_path):
     assert meta and meta["n_pairs"] >= sm.MIN_INLIERS
     assert (tmp_path / "glow_advert.png").exists() and Image.open(tmp_path / "glow_target.png").mode == "RGBA"
     assert sm.write_overlays(a, b, tmp_path) == meta  # cached while the photos are unchanged
+
+
+def test_sky_cut_row_cuts_only_mostly_sky_rows():
+    import numpy as np
+
+    from landlord_radar.sky import MAX_CUT, sky_cut_row
+
+    m = np.zeros((100, 50), dtype=bool)
+    assert sky_cut_row(m) == 0
+    m[:30] = True             # sky across the top 30 rows
+    m[30:60, :10] = True      # a gap of sky beside the roof: 20% of those rows
+    assert sky_cut_row(m) == 30
+    m[:90] = True             # almost all sky: never cut more than half
+    assert sky_cut_row(m) == int(100 * MAX_CUT)
+
+
+def test_matching_regions_leave_sky_out(monkeypatch):
+    import numpy as np
+    import pytest
+    from PIL import Image
+
+    from landlord_radar import similarity_map as sm
+
+    # Identical photos: every patch matches itself, so only the sky rule can drop any.
+    feats = np.eye(48, dtype=np.float32)
+    monkeypatch.setattr(sm, "_patch_grid", lambda img: (feats, 8, 6))
+    sky = np.zeros((6, 8), dtype=np.float32)
+    sky[:2] = 1.0             # top two rows of patches are sky
+    monkeypatch.setattr("landlord_radar.sky.sky_fraction_grid", lambda img, gw, gh, mask=None: sky)
+    pytest.importorskip("cv2")
+    img = Image.new("RGB", (80, 60))
+    m = sm.match_regions(img, img)
+    assert m["pairs"] and all(i >= 16 and j >= 16 for i, j, _, _ in m["pairs"])

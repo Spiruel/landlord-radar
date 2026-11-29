@@ -964,7 +964,7 @@
     }
     const glowNote = sv.match_regions
       ? `<label class="sv-glow-toggle"><input type="checkbox"${isRuledOut ? "" : " checked"} onchange="this.closest('.expand-body').classList.toggle('sv-glow-off', !this.checked)"> Show matching regions</label>
-        <p class="sv-compare-explainer sv-glow-note">The glow marks the regions of the advert photo and of Street View that the image model (DINOv2) finds alike, and each number marks the same feature in both photos (enlarge a photo to read the numbers). Only matches that fit one consistent change of viewpoint between the two photos are shown. This explains the image model's part of the similarity score; the score also weighs colour, window layout and other measures.${isRuledOut ? " Here the house was ruled out, so the glow shows only features that look alike, such as windows, not that it is the same house; it starts switched off." : ""}</p>`
+        <p class="sv-compare-explainer sv-glow-note">The glow marks the regions of the advert photo and of Street View that the image model (DINOv2) finds alike, and each number marks the same feature in both photos (enlarge a photo to read the numbers). Sky and clouds are detected and left out, and only matches that fit one consistent change of viewpoint between the two photos are shown. This explains the image model's part of the similarity score; the score also weighs colour, window layout and other measures.${isRuledOut ? " Here the house was ruled out, so the glow shows only features that look alike, such as windows, not that it is the same house; it starts switched off." : ""}</p>`
       : "";
     const galleryHtml = imgs.length
       ? `<p class="sv-compare-explainer">${contrastLine} Click a photo to enlarge it.</p>

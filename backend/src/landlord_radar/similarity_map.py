@@ -4,6 +4,7 @@ DINOv2 (the same `facebook/dinov2-small` the frontage matcher uses) describes ev
 14 x 14 pixel patch of an image, not just the whole picture. Comparing the advert
 photo's patches with the Street View image's shows which regions it finds alike:
 
+* patches that are mostly sky (landlord_radar.sky) are left out: clouds are never evidence;
 * each patch is paired with its most similar patch in the other image, and a pair is
   kept only when the choice is mutual (each is the other's best match);
 * a pair must also stand out: its similarity is compared with the patch's *average*
@@ -38,11 +39,12 @@ OVERLAY_LONG_SIDE = 640    # overlay PNG size (displayed scaled to the photo)
 MIN_INLIERS = 8           # fewer geometrically consistent pairs than this: no overlay
 RANSAC_PATCHES = 1.5      # a pair fits the mapping within 1.5 patches
 MAX_KEEP = 60
+SKY_PATCH_MAX = 0.3       # a patch more than 30% sky (SegFormer) is left out
 N_NUMBERED = 5
 GLOW_RGB = (255, 176, 32)
 MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
-VERSION = 3
+VERSION = 4
 
 _MODEL = None
 
@@ -81,14 +83,23 @@ def match_regions(img_a: Image.Image, img_b: Image.Image) -> dict[str, Any]:
     fa, gwa, gha = _patch_grid(img_a)
     fb, gwb, ghb = _patch_grid(img_b)
     s = fa @ fb.T
+    # Sky and clouds are never evidence: patches that are mostly sky take no part.
+    from landlord_radar.sky import sky_fraction_grid
+
+    sky_a = sky_fraction_grid(img_a, gwa, gha).ravel() > SKY_PATCH_MAX
+    sky_b = sky_fraction_grid(img_b, gwb, ghb).ravel() > SKY_PATCH_MAX
+    if sky_a.all() or sky_b.all():
+        return {"grid_a": (gwa, gha), "grid_b": (gwb, ghb), "pairs": [], "numbered": []}
+    s[sky_a, :] = -1.0
+    s[:, sky_b] = -1.0
     best_ab, best_ba = s.argmax(1), s.argmax(0)
     pairs = []
     for i, j in enumerate(best_ab):
-        if best_ba[j] != i:
+        if best_ba[j] != i or sky_a[i] or sky_b[j]:
             continue
         sim = float(s[i, j])
         # How far this match stands above the patch's typical similarity, both ways.
-        lift = min(sim - float(s[i].mean()), sim - float(s[:, j].mean()))
+        lift = min(sim - float(s[i, ~sky_b].mean()), sim - float(s[~sky_a, j].mean()))
         pairs.append((i, int(j), sim, sim * lift))
     # Both photos show the same facade from different spots, so true matches agree on one
     # perspective mapping between them; RANSAC keeps the pairs that fit it (and drops

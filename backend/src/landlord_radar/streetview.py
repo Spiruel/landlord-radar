@@ -1036,7 +1036,12 @@ class LocalFrontageVisionModel:
         embedding_fn: Callable[[Image.Image], np.ndarray] | None = None,
         use_huggingface: bool = True,
         exterior_threshold: float = 0.52,
+        remove_sky: bool = False,
     ) -> None:
+        # Cut the mostly-sky rows off both photos before comparing them (landlord_radar.sky),
+        # so two skies don't count as a likeness between two houses.
+        self.remove_sky = remove_sky
+        self._sky_cache: dict[int, tuple[Image.Image, Image.Image]] = {}
         if embedding_fn is not None:
             self.embedding_fn = embedding_fn
         elif use_huggingface:
@@ -1193,6 +1198,19 @@ class LocalFrontageVisionModel:
             reason=reason,
         )
 
+    def _below_sky(self, image: Image.Image) -> Image.Image:
+        """The photo below its sky, cached per image object (one advert is compared with many houses)."""
+        hit = self._sky_cache.get(id(image))
+        if hit is not None and hit[0] is image:
+            return hit[1]
+        from landlord_radar.sky import crop_below_sky
+
+        out = crop_below_sky(image)
+        if len(self._sky_cache) > 64:
+            self._sky_cache.clear()
+        self._sky_cache[id(image)] = (image, out)
+        return out
+
     def _extract_facade_roi(self, image: Image.Image) -> np.ndarray:
         """Crop the central building facade band (removing extreme upper sky and
         lower car-bonnet/road foreground) and resize to `384x288` RGB.
@@ -1328,6 +1346,8 @@ class LocalFrontageVisionModel:
                 orb_inliers=0,
             )
 
+        if self.remove_sky:
+            image_a, image_b = self._below_sky(image_a), self._below_sky(image_b)
         roi_a = self._extract_facade_roi(image_a)
         roi_b = self._extract_facade_roi(image_b)
         ent_a = self._extract_entrance_roi(image_a)
