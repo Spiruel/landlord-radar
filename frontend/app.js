@@ -360,7 +360,7 @@
       { title: "Do we hold the right register?", node: { q: "The home's own council's register, checked for the scheme it needs:", b: [
         B("Not that council's register, or it doesn't list this kind of licence (e.g. it holds HMO licences only)", O("pause", "Paused")),
         B("The snapshot is over 180 days old", O("pause", "Paused (younger snapshots lose confidence with age)")),
-        B("It lists fewer licences than the council says it has issued", O("next", "Confidence scaled down by the same share")),
+        B("Our copy holds fewer licences than it should: below the council's own count, or with gaps in the licences' issue dates (such as the latest months missing)", O("next", "Confidence scaled down by the measured share (the lower of the two)")),
         B("Current and complete", O("next", "Carry on")),
       ] } },
       { title: "Which house is it?", node: { q: "Do we know the house number?", b: [
@@ -1680,6 +1680,20 @@
     `).join("") || `<div class="loading-state">No repeat landlord aliases match this filter.</div>`;
   }
 
+  // How complete our copy of a register is, as measured (register_quality): the council's own
+  // count of HMO licences, and gaps in the licences' issue dates.
+  function completenessLine(c) {
+    if (!c || c.mandatory == null) return "";
+    const parts = [];
+    if (c.official != null && c.official_licensed) parts.push(`council reports ${Number(c.official_licensed).toLocaleString("en-GB")} HMO licences`);
+    const d = c.dates_hmo || c.dates_all;
+    if (d) {
+      const lag = d.missing_recent ? `, about ${d.missing_recent} recent licences missing` : "";
+      parts.push(`issuing at its normal rate up to ${fmtDate(d.currency_date)}${lag}`);
+    }
+    return `<div class="card-sub">Holds about <strong>${Math.round(c.mandatory * 100)}%</strong> of its HMO licences${parts.length ? ` (${parts.join("; ")})` : ""}</div>`;
+  }
+
   function renderCouncilsView() {
     const regs = (state.data && state.data.registers) || [];
     const cov = (state.data && state.data.stats && state.data.stats.authority_coverage) || {};
@@ -1701,6 +1715,7 @@
           <div>
             <strong>${esc(r.council)}</strong>
             <div class="card-sub">Export date: ${fmtDate(r.snapshot_date)} (${ageToday}d old today) · ${(r.n_licences || 0).toLocaleString("en-GB")} licences</div>
+            ${completenessLine(r.completeness)}
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
             <span class="chip ${stale ? "stale" : "fresh"}">${stale ? "Paused (>180d)" : "Active"}</span>
