@@ -52,6 +52,7 @@ def test_negative_controls_catch_an_impossible_finding():
         "mandatory_any": [True, True, False], "additional_any": [False, False, False],
         "matched_licence": [False, False, True], "licence_any": [True, True, True],
         "street_dwellings": [10, 0, 5], "licence_strong_text": [False, True, False],
+        "street_pin_m": [5.0, None, 400.0],
     })
     nc = A.negative_controls(df)
     assert nc["mandatory_on_1_2_bed"]["hits"] == 1 and not nc["mandatory_on_1_2_bed"]["ok"]

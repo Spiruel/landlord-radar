@@ -99,7 +99,7 @@ def load_listing_frame(conn, run_id: str | None = None) -> pd.DataFrame:
         )
         SELECT l.listing_id, l.street_key, l.postcode_outward, l.postcode_inward, l.primary_number,
                l.bedrooms, l.max_tenants, l.tenure, l.property_type, l.agent, l.agent_phone, l.landlord_id,
-               l.rent_pcm, l.lat, l.lng, l.seen,
+               l.rent_pcm, l.lat, l.lng, l.seen, l.street_pin_m,
                coalesce(f.kinds, []) AS kinds, coalesce(f.max_p, 0) AS max_p,
                coalesce(f.licence_strong, false) AS licence_strong,
                coalesce(f.licence_any, false) AS licence_any,
@@ -285,6 +285,9 @@ def negative_controls(df: pd.DataFrame) -> dict[str, Any]:
         # "No licence on this street" from the advert's text, where the street isn't
         # one the EPC register knows in that district (a district, building or typo).
         "strong_street_claim_on_unknown_street": (df["street_dwellings"].eq(0), df["licence_strong_text"]),
+        # The map pin is more than 150 m from the street the advert names (address_checks).
+        "strong_street_claim_when_pin_disagrees": (df["street_pin_m"].gt(150).fillna(False) if "street_pin_m" in df
+                                                   else pd.Series(False, index=df.index), df["licence_strong_text"]),
     }
     out = {}
     for name, (pop, hit) in checks.items():
