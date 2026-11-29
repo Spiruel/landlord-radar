@@ -370,13 +370,17 @@
           B("Yes, but the licence has expired with no renewal", O("flag", "Expired licence")),
           B("No", O("flag", "No licence, s.72(1). Houses next door in the same photo that hold a licence take their share off")),
         ] } }),
-        B("<strong>No</strong>: street only", { sub: { q: "How many licences are on this street, in this postcode district?", b: [
+        B("<strong>No</strong>: street only", { sub: { q: "Is the street real, and does the map pin agree with it?", b: [
+          B("A misspelt street with a real street of a similar name within 200 m of the pin", O("next", "Read as that street")),
+          B("Not a street in this district (a district, building or typo), or the pin is over 150 m from it", O("clear", "No street-wide claim: the address can't be trusted")),
+          B("Yes", { sub: { q: "How many licences are on this street, in this postcode district?", b: [
           B("None", O("flag", "Unlicensed whichever house it is; the only doubt left is the register's completeness")),
           B("Some", { sub: { q: "Could any licensed house be this let?", b: [
             B("Yes: one is licensed for at least the advert's size, or its size isn't recorded, or it's split into licensed flats", O("clear", "It could be that house: confidence cut hard, rarely published")),
             B("No: every licensed house is licensed for fewer people than the advert offers", O("hp", "Unlicensed, or over its licence: an offence either way. The weaker of the two confidences is used")),
           ] } }),
           B("Also: more likely-HMO adverts on the street than licences", O("lead", "At least the difference must be unlicensed, shared among those adverts")),
+          ] } }),
         ] } }),
       ] } },
       { title: "Street View check", node: { q: "Where the pin points at candidate houses, the advert's outside photo is compared with Street View:", b: [

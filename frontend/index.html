@@ -225,6 +225,12 @@
             <li><strong>Rate against expectation.</strong> 0.28% of large lets (5+ bedrooms) are published, against roughly 29% of licensable HMOs that are unlicensed nationally. The site is meant to be well below that: it publishes only what it can stand behind.</li>
           </ul>
           <p class="sg-note"><strong>Effect:</strong> 29 published homes became 12 (3 Likely Illegal). All 17 removed rested on a "street" that wasn't one (including "Thurgarton Street Nottingham", a real street with licences once the town is dropped), or on a block whose licences were filed under another name. One, on All Hallows Road, Bristol, was Likely Illegal although the street holds a licensed HMO. No homes were added.</p>
+          <p><strong>Address double-checks, tested before keeping</strong></p>
+          <ul class="sg-list">
+            <li><strong>The map pin must agree with the street.</strong> Real OpenRent pins sit within 19 m of the street they name 90% of the time. When an advert names the wrong street, the old check called a licensed house unlicensed 55% of the time; now that a street-wide claim needs the pin within 150 m of the street, the rate is 1%. Detection on genuinely unlicensed streets fell by under a point. In the current data, 109 adverts' pins are far from their street, and none of them now carries a street-wide claim.</li>
+            <li><strong>Misspelt streets are read as the real street near the pin.</strong> "Ganville Road" becomes Granville Road when Granville Road is within 200 m of the pin and the spelling is close. That made 78% of misspelt adverts checkable, up from 4%, while licensed houses were wrongly called unlicensed 0.17% of the time. 128 adverts were repaired.</li>
+            <li><strong>Tried and dropped:</strong> matching the pin's postcode district (nothing beyond the pin check), a parse-error filter (it lost a quarter of genuine detections), fuzzy matching of licence street names (no measurable gain), counting any licence within 50 m of the pin, and requiring the nearest street to be the advert's (both cost too many genuine detections), and re-keying register streets from their postcode (already covered by postcode matching).</li>
+          </ul>
           <p><strong>Stress tests</strong></p>
           <ul class="sg-list">
             <li><strong>Harmless rewrites of an address</strong> (Road/Rd, capitals, apostrophes, "The", a town added with or without a comma) call a licensed house unlicensed in at most 0.1% of 2,330 cases. A town added without a comma used to make the street uncheckable; the parser now drops a known post town there, which changed no stored licence or EPC record.</li>
@@ -241,6 +247,7 @@
           <ul class="sg-list">
             <li>Registers are snapshots. A licence granted after the snapshot date won't show until the next refresh. That is why confidence fades with age and pauses after 180 days.</li>
             <li>Temporary exemption notices aren't published by most councils, so we can't see them.</li>
+            <li>An advert naming a district that shares its name with a nearby street ("Chadwell Heath" and Chadwell Heath Lane) can be read as that street when the map pin is close to it.</li>
             <li>Whether a home is shared is inferred from the advert's wording. A whole-house let needs strong, repeated evidence of sharers before any HMO finding.</li>
             <li>Some councils' registers don't say which scheme a licence is under. Those are used only for HMO findings, never for selective ones.</li>
             <li>A register's completeness can only be checked where we know the council's own licence count (8 councils so far). Elsewhere, a register that leaves licences out can't be detected yet.</li>
