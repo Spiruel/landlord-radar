@@ -1,6 +1,6 @@
 {
- "generated": "2026-11-29T19:25:44+00:00",
- "run_id": "run-20261129T183039Z",
+ "generated": "2026-11-29T20:01:34+00:00",
+ "run_id": "run-20261129T195444Z",
  "n_adverts": 13975,
  "landlord_placebo": {
   "name_council": {
@@ -8,825 +8,273 @@
     "strata": [
      "none"
     ],
-    "n_homes": 11560,
-    "n_landlords_2plus": 1400,
-    "base_rate": 0.0323,
+    "n_homes": 11556,
+    "n_landlords_2plus": 1395,
+    "base_rate": 0.0177,
     "n_strata": 1,
     "stats": {
      "flagged_pairs": {
-      "observed": 89.0,
-      "placebo_mean": 18.26,
-      "placebo_95": [
-       9.0,
-       30.0
-      ],
-      "ratio": 4.875,
-      "z": 12.49,
-      "p_upper": 0.001
-     },
-     "landlords_2plus_flagged": {
-      "observed": 40.0,
-      "placebo_mean": 13.22,
-      "placebo_95": [
-       7.0,
-       20.0
-      ],
-      "ratio": 3.026,
-      "z": 8.29,
-      "p_upper": 0.001
-     },
-     "clean_landlords_3plus": {
-      "observed": 543.0,
-      "placebo_mean": 551.47,
-      "placebo_95": [
-       537.0,
-       566.0
-      ],
-      "ratio": 0.985,
-      "z": -1.13,
-      "p_upper": 0.8861
-     },
-     "all_flagged_landlords_3plus": {
-      "observed": 5.0,
-      "placebo_mean": 0.01,
-      "placebo_95": [
-       0.0,
-       0.0
-      ],
-      "ratio": 333.333,
-      "z": 40.99,
-      "p_upper": 0.001
-     },
-     "landlords_2plus_offence_homes": {
-      "observed": 0.0,
-      "placebo_mean": 0.06,
-      "placebo_95": [
-       0.0,
-       1.0
-      ],
-      "ratio": 0.0,
-      "z": -0.26,
-      "p_upper": 1.0
-     }
-    },
-    "p_flag_given_other_flagged": 0.1104,
-    "p_flag_given_others_clean": 0.0271
-   },
-   "licence_strong|none": {
-    "strata": [
-     "none"
-    ],
-    "n_homes": 11560,
-    "n_landlords_2plus": 1400,
-    "base_rate": 0.0126,
-    "n_strata": 1,
-    "stats": {
-     "flagged_pairs": {
-      "observed": 30.0,
-      "placebo_mean": 2.78,
-      "placebo_95": [
-       0.0,
-       8.0
-      ],
-      "ratio": 10.807,
-      "z": 14.29,
-      "p_upper": 0.001
-     },
-     "landlords_2plus_flagged": {
-      "observed": 15.0,
-      "placebo_mean": 2.45,
-      "placebo_95": [
-       0.0,
-       6.0
-      ],
-      "ratio": 6.117,
-      "z": 8.25,
-      "p_upper": 0.001
-     },
-     "clean_landlords_3plus": {
-      "observed": 618.0,
-      "placebo_mean": 611.8,
-      "placebo_95": [
-       601.0,
-       622.0
-      ],
-      "ratio": 1.01,
-      "z": 1.19,
-      "p_upper": 0.1369
-     },
-     "all_flagged_landlords_3plus": {
-      "observed": 3.0,
-      "placebo_mean": 0.0,
-      "placebo_95": [
-       0.0,
-       0.0
-      ],
-      "ratio": 3000.0,
-      "z": 94.84,
-      "p_upper": 0.001
-     },
-     "landlords_2plus_offence_homes": {
-      "observed": 0.0,
-      "placebo_mean": 0.06,
-      "placebo_95": [
-       0.0,
-       1.0
-      ],
-      "ratio": 0.0,
-      "z": -0.26,
-      "p_upper": 1.0
-     }
-    },
-    "p_flag_given_other_flagged": 0.1457,
-    "p_flag_given_others_clean": 0.0085
-   },
-   "flagged|council": {
-    "strata": [
-     "council"
-    ],
-    "n_homes": 11560,
-    "n_landlords_2plus": 1400,
-    "base_rate": 0.0323,
-    "n_strata": 72,
-    "stats": {
-     "flagged_pairs": {
-      "observed": 89.0,
-      "placebo_mean": 54.24,
-      "placebo_95": [
-       32.0,
-       84.0
-      ],
-      "ratio": 1.641,
-      "z": 2.62,
-      "p_upper": 0.02
-     },
-     "landlords_2plus_flagged": {
-      "observed": 40.0,
-      "placebo_mean": 25.74,
-      "placebo_95": [
-       19.0,
-       33.0
-      ],
-      "ratio": 1.554,
-      "z": 3.86,
-      "p_upper": 0.001
-     },
-     "clean_landlords_3plus": {
-      "observed": 543.0,
-      "placebo_mean": 550.96,
-      "placebo_95": [
-       537.975,
-       564.0
-      ],
-      "ratio": 0.986,
-      "z": -1.2,
-      "p_upper": 0.9011
-     },
-     "all_flagged_landlords_3plus": {
-      "observed": 5.0,
-      "placebo_mean": 0.19,
-      "placebo_95": [
-       0.0,
-       1.0
-      ],
-      "ratio": 26.738,
-      "z": 11.15,
-      "p_upper": 0.001
-     },
-     "landlords_2plus_offence_homes": {
-      "observed": 0.0,
-      "placebo_mean": 0.45,
-      "placebo_95": [
-       0.0,
-       2.0
-      ],
-      "ratio": 0.0,
-      "z": -0.71,
-      "p_upper": 1.0
-     }
-    },
-    "p_flag_given_other_flagged": 0.1104,
-    "p_flag_given_others_clean": 0.0271
-   },
-   "licence_strong|council": {
-    "strata": [
-     "council"
-    ],
-    "n_homes": 11560,
-    "n_landlords_2plus": 1400,
-    "base_rate": 0.0126,
-    "n_strata": 72,
-    "stats": {
-     "flagged_pairs": {
-      "observed": 30.0,
-      "placebo_mean": 26.81,
-      "placebo_95": [
-       13.0,
-       51.0
-      ],
-      "ratio": 1.119,
-      "z": 0.33,
-      "p_upper": 0.3117
-     },
-     "landlords_2plus_flagged": {
-      "observed": 15.0,
-      "placebo_mean": 12.65,
-      "placebo_95": [
-       8.0,
-       18.0
-      ],
-      "ratio": 1.185,
-      "z": 0.89,
-      "p_upper": 0.2428
-     },
-     "clean_landlords_3plus": {
-      "observed": 618.0,
-      "placebo_mean": 613.03,
-      "placebo_95": [
-       605.0,
-       621.0
-      ],
-      "ratio": 1.008,
-      "z": 1.22,
-      "p_upper": 0.1389
-     },
-     "all_flagged_landlords_3plus": {
-      "observed": 3.0,
-      "placebo_mean": 0.12,
-      "placebo_95": [
-       0.0,
-       1.0
-      ],
-      "ratio": 26.087,
-      "z": 8.47,
-      "p_upper": 0.002
-     },
-     "landlords_2plus_offence_homes": {
-      "observed": 0.0,
-      "placebo_mean": 0.45,
-      "placebo_95": [
-       0.0,
-       2.0
-      ],
-      "ratio": 0.0,
-      "z": -0.71,
-      "p_upper": 1.0
-     }
-    },
-    "p_flag_given_other_flagged": 0.1457,
-    "p_flag_given_others_clean": 0.0085
-   },
-   "flagged|district_x_size": {
-    "strata": [
-     "postcode_outward",
-     "bed_band"
-    ],
-    "n_homes": 11560,
-    "n_landlords_2plus": 1400,
-    "base_rate": 0.0323,
-    "n_strata": 1010,
-    "stats": {
-     "flagged_pairs": {
-      "observed": 89.0,
-      "placebo_mean": 73.72,
-      "placebo_95": [
-       53.0,
-       98.0
-      ],
-      "ratio": 1.207,
-      "z": 1.33,
-      "p_upper": 0.1109
-     },
-     "landlords_2plus_flagged": {
-      "observed": 40.0,
-      "placebo_mean": 38.99,
-      "placebo_95": [
-       31.0,
-       47.0
-      ],
-      "ratio": 1.026,
-      "z": 0.25,
-      "p_upper": 0.4466
-     },
-     "clean_landlords_3plus": {
-      "observed": 543.0,
-      "placebo_mean": 537.86,
-      "placebo_95": [
-       526.0,
-       549.0
-      ],
-      "ratio": 1.01,
-      "z": 0.88,
-      "p_upper": 0.2248
-     },
-     "all_flagged_landlords_3plus": {
-      "observed": 5.0,
-      "placebo_mean": 0.75,
-      "placebo_95": [
-       0.0,
-       2.0
-      ],
-      "ratio": 6.667,
-      "z": 5.34,
-      "p_upper": 0.001
-     },
-     "landlords_2plus_offence_homes": {
-      "observed": 0.0,
-      "placebo_mean": 0.55,
-      "placebo_95": [
-       0.0,
-       2.0
-      ],
-      "ratio": 0.0,
-      "z": -0.79,
-      "p_upper": 1.0
-     }
-    },
-    "p_flag_given_other_flagged": 0.1104,
-    "p_flag_given_others_clean": 0.0271
-   },
-   "licence_strong|district_x_size": {
-    "strata": [
-     "postcode_outward",
-     "bed_band"
-    ],
-    "n_homes": 11560,
-    "n_landlords_2plus": 1400,
-    "base_rate": 0.0126,
-    "n_strata": 1010,
-    "stats": {
-     "flagged_pairs": {
-      "observed": 30.0,
-      "placebo_mean": 19.49,
-      "placebo_95": [
-       12.0,
-       29.024999999999977
-      ],
-      "ratio": 1.539,
-      "z": 2.21,
-      "p_upper": 0.026
-     },
-     "landlords_2plus_flagged": {
-      "observed": 15.0,
-      "placebo_mean": 14.07,
-      "placebo_95": [
-       9.0,
-       19.024999999999977
-      ],
-      "ratio": 1.066,
-      "z": 0.35,
-      "p_upper": 0.4266
-     },
-     "clean_landlords_3plus": {
-      "observed": 618.0,
-      "placebo_mean": 611.64,
-      "placebo_95": [
-       604.0,
-       619.0
-      ],
-      "ratio": 1.01,
-      "z": 1.69,
-      "p_upper": 0.0559
-     },
-     "all_flagged_landlords_3plus": {
-      "observed": 3.0,
-      "placebo_mean": 0.37,
-      "placebo_95": [
-       0.0,
-       2.0
-      ],
-      "ratio": 8.13,
-      "z": 4.78,
-      "p_upper": 0.004
-     },
-     "landlords_2plus_offence_homes": {
-      "observed": 0.0,
-      "placebo_mean": 0.55,
-      "placebo_95": [
-       0.0,
-       2.0
-      ],
-      "ratio": 0.0,
-      "z": -0.79,
-      "p_upper": 1.0
-     }
-    },
-    "p_flag_given_other_flagged": 0.1457,
-    "p_flag_given_others_clean": 0.0085
-   },
-   "flagged|street_x_size": {
-    "strata": [
-     "postcode_outward",
-     "street_key",
-     "bed_band"
-    ],
-    "n_homes": 11560,
-    "n_landlords_2plus": 1400,
-    "base_rate": 0.0323,
-    "n_strata": 9375,
-    "stats": {
-     "flagged_pairs": {
-      "observed": 89.0,
-      "placebo_mean": 90.01,
-      "placebo_95": [
-       84.0,
-       97.0
-      ],
-      "ratio": 0.989,
-      "z": -0.3,
-      "p_upper": 0.6613
-     },
-     "landlords_2plus_flagged": {
-      "observed": 40.0,
-      "placebo_mean": 41.41,
-      "placebo_95": [
-       39.0,
-       44.0
-      ],
-      "ratio": 0.966,
-      "z": -1.08,
-      "p_upper": 0.9331
-     },
-     "clean_landlords_3plus": {
-      "observed": 543.0,
-      "placebo_mean": 543.27,
-      "placebo_95": [
-       539.0,
-       548.0
-      ],
-      "ratio": 0.999,
-      "z": -0.12,
-      "p_upper": 0.6444
-     },
-     "all_flagged_landlords_3plus": {
-      "observed": 5.0,
+      "observed": 50.0,
       "placebo_mean": 5.35,
       "placebo_95": [
-       5.0,
-       6.0
+       1.0,
+       12.0
       ],
-      "ratio": 0.935,
-      "z": -0.73,
-      "p_upper": 1.0
-     },
-     "landlords_2plus_offence_homes": {
-      "observed": 0.0,
-      "placebo_mean": 0.5,
-      "placebo_95": [
-       0.0,
-       2.0
-      ],
-      "ratio": 0.0,
-      "z": -0.81,
-      "p_upper": 1.0
-     }
-    },
-    "p_flag_given_other_flagged": 0.1104,
-    "p_flag_given_others_clean": 0.0271
-   },
-   "licence_strong|street_x_size": {
-    "strata": [
-     "postcode_outward",
-     "street_key",
-     "bed_band"
-    ],
-    "n_homes": 11560,
-    "n_landlords_2plus": 1400,
-    "base_rate": 0.0126,
-    "n_strata": 9375,
-    "stats": {
-     "flagged_pairs": {
-      "observed": 30.0,
-      "placebo_mean": 29.17,
-      "placebo_95": [
-       29.0,
-       30.0
-      ],
-      "ratio": 1.029,
-      "z": 2.23,
-      "p_upper": 0.1678
-     },
-     "landlords_2plus_flagged": {
-      "observed": 15.0,
-      "placebo_mean": 14.17,
-      "placebo_95": [
-       14.0,
-       15.0
-      ],
-      "ratio": 1.059,
-      "z": 2.23,
-      "p_upper": 0.1678
-     },
-     "clean_landlords_3plus": {
-      "observed": 618.0,
-      "placebo_mean": 618.2,
-      "placebo_95": [
-       616.0,
-       620.0
-      ],
-      "ratio": 1.0,
-      "z": -0.2,
-      "p_upper": 0.7692
-     },
-     "all_flagged_landlords_3plus": {
-      "observed": 3.0,
-      "placebo_mean": 3.0,
-      "placebo_95": [
-       3.0,
-       3.0
-      ],
-      "ratio": 1.0,
-      "z": null,
-      "p_upper": 1.0
-     },
-     "landlords_2plus_offence_homes": {
-      "observed": 0.0,
-      "placebo_mean": 0.5,
-      "placebo_95": [
-       0.0,
-       2.0
-      ],
-      "ratio": 0.0,
-      "z": -0.81,
-      "p_upper": 1.0
-     }
-    },
-    "p_flag_given_other_flagged": 0.1457,
-    "p_flag_given_others_clean": 0.0085
-   }
-  },
-  "name_district": {
-   "flagged|none": {
-    "strata": [
-     "none"
-    ],
-    "n_homes": 11556,
-    "n_landlords_2plus": 1297,
-    "base_rate": 0.0323,
-    "n_strata": 1,
-    "stats": {
-     "flagged_pairs": {
-      "observed": 53.0,
-      "placebo_mean": 6.39,
-      "placebo_95": [
-       2.0,
-       13.0
-      ],
-      "ratio": 8.288,
-      "z": 16.0,
+      "ratio": 9.353,
+      "z": 16.15,
       "p_upper": 0.001
      },
      "landlords_2plus_flagged": {
-      "observed": 26.0,
-      "placebo_mean": 5.55,
+      "observed": 21.0,
+      "placebo_mean": 4.43,
       "placebo_95": [
-       2.0,
-       10.0
+       1.0,
+       9.0
       ],
-      "ratio": 4.68,
-      "z": 8.94,
+      "ratio": 4.736,
+      "z": 8.41,
       "p_upper": 0.001
      },
      "clean_landlords_3plus": {
-      "observed": 417.0,
-      "placebo_mean": 424.86,
+      "observed": 594.0,
+      "placebo_mean": 590.05,
       "placebo_95": [
-       412.0,
-       438.0
+       578.0,
+       601.0
       ],
-      "ratio": 0.981,
-      "z": -1.15,
-      "p_upper": 0.8951
+      "ratio": 1.007,
+      "z": 0.66,
+      "p_upper": 0.2877
      },
      "all_flagged_landlords_3plus": {
       "observed": 4.0,
-      "placebo_mean": 0.01,
-      "placebo_95": [
-       0.0,
-       0.0
-      ],
-      "ratio": 363.636,
-      "z": 38.23,
-      "p_upper": 0.001
-     },
-     "landlords_2plus_offence_homes": {
-      "observed": 0.0,
-      "placebo_mean": 0.03,
-      "placebo_95": [
-       0.0,
-       1.0
-      ],
-      "ratio": 0.0,
-      "z": -0.16,
-      "p_upper": 1.0
-     }
-    },
-    "p_flag_given_other_flagged": 0.1588,
-    "p_flag_given_others_clean": 0.0287
-   },
-   "licence_strong|none": {
-    "strata": [
-     "none"
-    ],
-    "n_homes": 11556,
-    "n_landlords_2plus": 1297,
-    "base_rate": 0.0126,
-    "n_strata": 1,
-    "stats": {
-     "flagged_pairs": {
-      "observed": 20.0,
-      "placebo_mean": 0.95,
-      "placebo_95": [
-       0.0,
-       4.0
-      ],
-      "ratio": 21.008,
-      "z": 18.06,
-      "p_upper": 0.001
-     },
-     "landlords_2plus_flagged": {
-      "observed": 12.0,
-      "placebo_mean": 0.9,
-      "placebo_95": [
-       0.0,
-       3.0
-      ],
-      "ratio": 13.333,
-      "z": 11.69,
-      "p_upper": 0.001
-     },
-     "clean_landlords_3plus": {
-      "observed": 470.0,
-      "placebo_mean": 463.4,
-      "placebo_95": [
-       455.0,
-       472.0
-      ],
-      "ratio": 1.014,
-      "z": 1.48,
-      "p_upper": 0.0829
-     },
-     "all_flagged_landlords_3plus": {
-      "observed": 2.0,
       "placebo_mean": 0.0,
       "placebo_95": [
        0.0,
        0.0
       ],
       "ratio": 2000.0,
-      "z": 63.21,
+      "z": 89.44,
       "p_upper": 0.001
      },
      "landlords_2plus_offence_homes": {
       "observed": 0.0,
-      "placebo_mean": 0.03,
+      "placebo_mean": 0.0,
       "placebo_95": [
        0.0,
-       1.0
+       0.0
       ],
-      "ratio": 0.0,
-      "z": -0.16,
+      "ratio": null,
+      "z": null,
       "p_upper": 1.0
      }
     },
-    "p_flag_given_other_flagged": 0.2414,
-    "p_flag_given_others_clean": 0.0079
+    "p_flag_given_other_flagged": 0.1247,
+    "p_flag_given_others_clean": 0.0124
+   },
+   "licence_strong|none": {
+    "strata": [
+     "none"
+    ],
+    "n_homes": 11556,
+    "n_landlords_2plus": 1395,
+    "base_rate": 0.0118,
+    "n_strata": 1,
+    "stats": {
+     "flagged_pairs": {
+      "observed": 30.0,
+      "placebo_mean": 2.34,
+      "placebo_95": [
+       0.0,
+       6.0
+      ],
+      "ratio": 12.799,
+      "z": 16.28,
+      "p_upper": 0.001
+     },
+     "landlords_2plus_flagged": {
+      "observed": 15.0,
+      "placebo_mean": 2.08,
+      "placebo_95": [
+       0.0,
+       5.0
+      ],
+      "ratio": 7.225,
+      "z": 9.41,
+      "p_upper": 0.001
+     },
+     "clean_landlords_3plus": {
+      "observed": 615.0,
+      "placebo_mean": 609.27,
+      "placebo_95": [
+       598.0,
+       619.0
+      ],
+      "ratio": 1.009,
+      "z": 1.1,
+      "p_upper": 0.1638
+     },
+     "all_flagged_landlords_3plus": {
+      "observed": 3.0,
+      "placebo_mean": 0.0,
+      "placebo_95": [
+       0.0,
+       0.0
+      ],
+      "ratio": 1500.0,
+      "z": 67.07,
+      "p_upper": 0.001
+     },
+     "landlords_2plus_offence_homes": {
+      "observed": 0.0,
+      "placebo_mean": 0.0,
+      "placebo_95": [
+       0.0,
+       0.0
+      ],
+      "ratio": null,
+      "z": null,
+      "p_upper": 1.0
+     }
+    },
+    "p_flag_given_other_flagged": 0.1721,
+    "p_flag_given_others_clean": 0.0071
    },
    "flagged|council": {
     "strata": [
      "council"
     ],
     "n_homes": 11556,
-    "n_landlords_2plus": 1297,
-    "base_rate": 0.0323,
+    "n_landlords_2plus": 1395,
+    "base_rate": 0.0177,
     "n_strata": 72,
     "stats": {
      "flagged_pairs": {
-      "observed": 53.0,
-      "placebo_mean": 21.09,
+      "observed": 50.0,
+      "placebo_mean": 31.85,
       "placebo_95": [
-       11.0,
-       36.0
+       17.0,
+       54.0
       ],
-      "ratio": 2.514,
-      "z": 4.81,
-      "p_upper": 0.001
+      "ratio": 1.57,
+      "z": 1.87,
+      "p_upper": 0.0579
      },
      "landlords_2plus_flagged": {
-      "observed": 26.0,
-      "placebo_mean": 13.68,
+      "observed": 21.0,
+      "placebo_mean": 15.43,
       "placebo_95": [
-       8.0,
-       20.0
+       10.0,
+       21.0
       ],
-      "ratio": 1.901,
-      "z": 3.99,
-      "p_upper": 0.002
+      "ratio": 1.361,
+      "z": 1.96,
+      "p_upper": 0.045
      },
      "clean_landlords_3plus": {
-      "observed": 417.0,
-      "placebo_mean": 425.19,
+      "observed": 594.0,
+      "placebo_mean": 593.1,
       "placebo_95": [
-       412.0,
-       437.0
+       583.0,
+       602.0
       ],
-      "ratio": 0.981,
-      "z": -1.34,
-      "p_upper": 0.9231
+      "ratio": 1.002,
+      "z": 0.18,
+      "p_upper": 0.4805
      },
      "all_flagged_landlords_3plus": {
       "observed": 4.0,
-      "placebo_mean": 0.19,
+      "placebo_mean": 0.13,
       "placebo_95": [
        0.0,
        1.0
       ],
-      "ratio": 21.505,
-      "z": 9.0,
+      "ratio": 30.769,
+      "z": 11.02,
       "p_upper": 0.001
      },
      "landlords_2plus_offence_homes": {
       "observed": 0.0,
-      "placebo_mean": 0.23,
+      "placebo_mean": 0.0,
       "placebo_95": [
        0.0,
-       1.0
+       0.0
       ],
-      "ratio": 0.0,
-      "z": -0.5,
+      "ratio": null,
+      "z": null,
       "p_upper": 1.0
      }
     },
-    "p_flag_given_other_flagged": 0.1588,
-    "p_flag_given_others_clean": 0.0287
+    "p_flag_given_other_flagged": 0.1247,
+    "p_flag_given_others_clean": 0.0124
    },
    "licence_strong|council": {
     "strata": [
      "council"
     ],
     "n_homes": 11556,
-    "n_landlords_2plus": 1297,
-    "base_rate": 0.0126,
+    "n_landlords_2plus": 1395,
+    "base_rate": 0.0118,
     "n_strata": 72,
     "stats": {
      "flagged_pairs": {
-      "observed": 20.0,
-      "placebo_mean": 11.67,
+      "observed": 30.0,
+      "placebo_mean": 25.78,
       "placebo_95": [
-       4.0,
-       23.024999999999977
+       13.0,
+       47.0
       ],
-      "ratio": 1.714,
-      "z": 1.67,
-      "p_upper": 0.0759
+      "ratio": 1.164,
+      "z": 0.48,
+      "p_upper": 0.2717
      },
      "landlords_2plus_flagged": {
-      "observed": 12.0,
-      "placebo_mean": 7.25,
+      "observed": 15.0,
+      "placebo_mean": 12.11,
       "placebo_95": [
-       3.0,
-       12.0
+       8.0,
+       17.0
       ],
-      "ratio": 1.654,
-      "z": 2.12,
-      "p_upper": 0.038
+      "ratio": 1.239,
+      "z": 1.14,
+      "p_upper": 0.1788
      },
      "clean_landlords_3plus": {
-      "observed": 470.0,
-      "placebo_mean": 463.49,
+      "observed": 615.0,
+      "placebo_mean": 610.63,
       "placebo_95": [
-       456.0,
-       470.0
+       603.0,
+       618.0
       ],
-      "ratio": 1.014,
-      "z": 1.85,
-      "p_upper": 0.036
+      "ratio": 1.007,
+      "z": 1.14,
+      "p_upper": 0.1608
      },
      "all_flagged_landlords_3plus": {
-      "observed": 2.0,
-      "placebo_mean": 0.1,
+      "observed": 3.0,
+      "placebo_mean": 0.11,
       "placebo_95": [
        0.0,
        1.0
       ],
-      "ratio": 20.619,
-      "z": 6.28,
-      "p_upper": 0.003
+      "ratio": 27.273,
+      "z": 8.79,
+      "p_upper": 0.001
      },
      "landlords_2plus_offence_homes": {
       "observed": 0.0,
-      "placebo_mean": 0.23,
+      "placebo_mean": 0.0,
       "placebo_95": [
        0.0,
-       1.0
+       0.0
       ],
-      "ratio": 0.0,
-      "z": -0.5,
+      "ratio": null,
+      "z": null,
       "p_upper": 1.0
      }
     },
-    "p_flag_given_other_flagged": 0.2414,
-    "p_flag_given_others_clean": 0.0079
+    "p_flag_given_other_flagged": 0.1721,
+    "p_flag_given_others_clean": 0.0071
    },
    "flagged|district_x_size": {
     "strata": [
@@ -834,68 +282,68 @@
      "bed_band"
     ],
     "n_homes": 11556,
-    "n_landlords_2plus": 1297,
-    "base_rate": 0.0323,
+    "n_landlords_2plus": 1395,
+    "base_rate": 0.0177,
     "n_strata": 1010,
     "stats": {
      "flagged_pairs": {
-      "observed": 53.0,
-      "placebo_mean": 29.25,
+      "observed": 50.0,
+      "placebo_mean": 32.63,
       "placebo_95": [
-       19.0,
-       41.0
+       21.0,
+       45.0
       ],
-      "ratio": 1.812,
-      "z": 4.22,
-      "p_upper": 0.001
+      "ratio": 1.532,
+      "z": 2.83,
+      "p_upper": 0.003
      },
      "landlords_2plus_flagged": {
-      "observed": 26.0,
-      "placebo_mean": 21.79,
+      "observed": 21.0,
+      "placebo_mean": 21.06,
       "placebo_95": [
        15.0,
-       29.0
+       27.0
       ],
-      "ratio": 1.193,
-      "z": 1.22,
-      "p_upper": 0.1289
+      "ratio": 0.997,
+      "z": -0.02,
+      "p_upper": 0.5694
      },
      "clean_landlords_3plus": {
-      "observed": 417.0,
-      "placebo_mean": 413.52,
+      "observed": 594.0,
+      "placebo_mean": 591.16,
       "placebo_95": [
-       403.0,
-       424.0
+       583.0,
+       600.0
       ],
-      "ratio": 1.008,
-      "z": 0.66,
-      "p_upper": 0.2977
+      "ratio": 1.005,
+      "z": 0.68,
+      "p_upper": 0.2797
      },
      "all_flagged_landlords_3plus": {
       "observed": 4.0,
-      "placebo_mean": 0.78,
+      "placebo_mean": 0.46,
       "placebo_95": [
        0.0,
-       3.0
+       2.0
       ],
-      "ratio": 5.128,
-      "z": 4.02,
+      "ratio": 8.696,
+      "z": 5.66,
       "p_upper": 0.001
      },
      "landlords_2plus_offence_homes": {
       "observed": 0.0,
-      "placebo_mean": 0.29,
+      "placebo_mean": 0.0,
       "placebo_95": [
        0.0,
-       1.0
+       0.0
       ],
-      "ratio": 0.0,
-      "z": -0.57,
+      "ratio": null,
+      "z": null,
       "p_upper": 1.0
      }
     },
-    "p_flag_given_other_flagged": 0.1588,
-    "p_flag_given_others_clean": 0.0287
+    "p_flag_given_other_flagged": 0.1247,
+    "p_flag_given_others_clean": 0.0124
    },
    "licence_strong|district_x_size": {
     "strata": [
@@ -903,68 +351,68 @@
      "bed_band"
     ],
     "n_homes": 11556,
-    "n_landlords_2plus": 1297,
-    "base_rate": 0.0126,
+    "n_landlords_2plus": 1395,
+    "base_rate": 0.0118,
     "n_strata": 1010,
     "stats": {
      "flagged_pairs": {
-      "observed": 20.0,
-      "placebo_mean": 8.91,
+      "observed": 30.0,
+      "placebo_mean": 17.75,
       "placebo_95": [
-       4.0,
-       15.0
+       10.0,
+       27.0
       ],
-      "ratio": 2.245,
-      "z": 4.07,
-      "p_upper": 0.001
+      "ratio": 1.69,
+      "z": 2.67,
+      "p_upper": 0.011
      },
      "landlords_2plus_flagged": {
-      "observed": 12.0,
-      "placebo_mean": 7.64,
+      "observed": 15.0,
+      "placebo_mean": 12.92,
       "placebo_95": [
-       4.0,
-       12.0
+       8.0,
+       18.0
       ],
-      "ratio": 1.57,
-      "z": 2.17,
-      "p_upper": 0.04
+      "ratio": 1.161,
+      "z": 0.82,
+      "p_upper": 0.2607
      },
      "clean_landlords_3plus": {
-      "observed": 470.0,
-      "placebo_mean": 468.42,
+      "observed": 615.0,
+      "placebo_mean": 608.98,
       "placebo_95": [
-       462.0,
-       475.0
+       602.0,
+       616.0
       ],
-      "ratio": 1.003,
-      "z": 0.51,
-      "p_upper": 0.3606
+      "ratio": 1.01,
+      "z": 1.73,
+      "p_upper": 0.0599
      },
      "all_flagged_landlords_3plus": {
-      "observed": 2.0,
-      "placebo_mean": 0.35,
+      "observed": 3.0,
+      "placebo_mean": 0.41,
       "placebo_95": [
        0.0,
-       1.0
+       2.0
       ],
-      "ratio": 5.747,
-      "z": 3.2,
-      "p_upper": 0.019
+      "ratio": 7.407,
+      "z": 4.48,
+      "p_upper": 0.004
      },
      "landlords_2plus_offence_homes": {
       "observed": 0.0,
-      "placebo_mean": 0.29,
+      "placebo_mean": 0.0,
       "placebo_95": [
        0.0,
-       1.0
+       0.0
       ],
-      "ratio": 0.0,
-      "z": -0.57,
+      "ratio": null,
+      "z": null,
       "p_upper": 1.0
      }
     },
-    "p_flag_given_other_flagged": 0.2414,
-    "p_flag_given_others_clean": 0.0079
+    "p_flag_given_other_flagged": 0.1721,
+    "p_flag_given_others_clean": 0.0071
    },
    "flagged|street_x_size": {
     "strata": [
@@ -973,52 +421,52 @@
      "bed_band"
     ],
     "n_homes": 11556,
-    "n_landlords_2plus": 1297,
-    "base_rate": 0.0323,
-    "n_strata": 9375,
+    "n_landlords_2plus": 1395,
+    "base_rate": 0.0177,
+    "n_strata": 9378,
     "stats": {
      "flagged_pairs": {
-      "observed": 53.0,
-      "placebo_mean": 51.98,
+      "observed": 50.0,
+      "placebo_mean": 49.16,
       "placebo_95": [
-       48.0,
-       56.0
+       49.0,
+       50.0
       ],
-      "ratio": 1.02,
-      "z": 0.44,
-      "p_upper": 0.4186
+      "ratio": 1.017,
+      "z": 2.32,
+      "p_upper": 0.1578
      },
      "landlords_2plus_flagged": {
-      "observed": 26.0,
-      "placebo_mean": 26.86,
+      "observed": 21.0,
+      "placebo_mean": 20.16,
       "placebo_95": [
-       25.0,
-       29.0
+       20.0,
+       21.0
       ],
-      "ratio": 0.968,
-      "z": -0.85,
-      "p_upper": 0.9231
+      "ratio": 1.042,
+      "z": 2.32,
+      "p_upper": 0.1578
      },
      "clean_landlords_3plus": {
-      "observed": 417.0,
-      "placebo_mean": 414.83,
+      "observed": 594.0,
+      "placebo_mean": 592.97,
       "placebo_95": [
-       411.0,
-       419.0
+       591.0,
+       595.0
       ],
-      "ratio": 1.005,
-      "z": 1.0,
-      "p_upper": 0.2318
+      "ratio": 1.002,
+      "z": 0.87,
+      "p_upper": 0.3327
      },
      "all_flagged_landlords_3plus": {
       "observed": 4.0,
-      "placebo_mean": 4.31,
+      "placebo_mean": 4.0,
       "placebo_95": [
        4.0,
-       5.0
+       4.0
       ],
-      "ratio": 0.928,
-      "z": -0.67,
+      "ratio": 1.0,
+      "z": null,
       "p_upper": 1.0
      },
      "landlords_2plus_offence_homes": {
@@ -1033,8 +481,8 @@
       "p_upper": 1.0
      }
     },
-    "p_flag_given_other_flagged": 0.1588,
-    "p_flag_given_others_clean": 0.0287
+    "p_flag_given_other_flagged": 0.1247,
+    "p_flag_given_others_clean": 0.0124
    },
    "licence_strong|street_x_size": {
     "strata": [
@@ -1043,41 +491,593 @@
      "bed_band"
     ],
     "n_homes": 11556,
-    "n_landlords_2plus": 1297,
-    "base_rate": 0.0126,
-    "n_strata": 9375,
+    "n_landlords_2plus": 1395,
+    "base_rate": 0.0118,
+    "n_strata": 9378,
+    "stats": {
+     "flagged_pairs": {
+      "observed": 30.0,
+      "placebo_mean": 29.16,
+      "placebo_95": [
+       29.0,
+       30.0
+      ],
+      "ratio": 1.029,
+      "z": 2.32,
+      "p_upper": 0.1578
+     },
+     "landlords_2plus_flagged": {
+      "observed": 15.0,
+      "placebo_mean": 14.16,
+      "placebo_95": [
+       14.0,
+       15.0
+      ],
+      "ratio": 1.06,
+      "z": 2.32,
+      "p_upper": 0.1578
+     },
+     "clean_landlords_3plus": {
+      "observed": 615.0,
+      "placebo_mean": 614.68,
+      "placebo_95": [
+       613.0,
+       616.0
+      ],
+      "ratio": 1.001,
+      "z": 0.38,
+      "p_upper": 0.5904
+     },
+     "all_flagged_landlords_3plus": {
+      "observed": 3.0,
+      "placebo_mean": 3.0,
+      "placebo_95": [
+       3.0,
+       3.0
+      ],
+      "ratio": 1.0,
+      "z": null,
+      "p_upper": 1.0
+     },
+     "landlords_2plus_offence_homes": {
+      "observed": 0.0,
+      "placebo_mean": 0.0,
+      "placebo_95": [
+       0.0,
+       0.0
+      ],
+      "ratio": null,
+      "z": null,
+      "p_upper": 1.0
+     }
+    },
+    "p_flag_given_other_flagged": 0.1721,
+    "p_flag_given_others_clean": 0.0071
+   }
+  },
+  "name_district": {
+   "flagged|none": {
+    "strata": [
+     "none"
+    ],
+    "n_homes": 11556,
+    "n_landlords_2plus": 1296,
+    "base_rate": 0.0177,
+    "n_strata": 1,
+    "stats": {
+     "flagged_pairs": {
+      "observed": 29.0,
+      "placebo_mean": 1.96,
+      "placebo_95": [
+       0.0,
+       6.0
+      ],
+      "ratio": 14.819,
+      "z": 17.86,
+      "p_upper": 0.001
+     },
+     "landlords_2plus_flagged": {
+      "observed": 16.0,
+      "placebo_mean": 1.82,
+      "placebo_95": [
+       0.0,
+       5.0
+      ],
+      "ratio": 8.767,
+      "z": 10.75,
+      "p_upper": 0.001
+     },
+     "clean_landlords_3plus": {
+      "observed": 459.0,
+      "placebo_mean": 454.14,
+      "placebo_95": [
+       443.0,
+       464.0
+      ],
+      "ratio": 1.011,
+      "z": 0.91,
+      "p_upper": 0.2158
+     },
+     "all_flagged_landlords_3plus": {
+      "observed": 3.0,
+      "placebo_mean": 0.0,
+      "placebo_95": [
+       0.0,
+       0.0
+      ],
+      "ratio": 1500.0,
+      "z": 67.07,
+      "p_upper": 0.001
+     },
+     "landlords_2plus_offence_homes": {
+      "observed": 0.0,
+      "placebo_mean": 0.0,
+      "placebo_95": [
+       0.0,
+       0.0
+      ],
+      "ratio": null,
+      "z": null,
+      "p_upper": 1.0
+     }
+    },
+    "p_flag_given_other_flagged": 0.2077,
+    "p_flag_given_others_clean": 0.0117
+   },
+   "licence_strong|none": {
+    "strata": [
+     "none"
+    ],
+    "n_homes": 11556,
+    "n_landlords_2plus": 1296,
+    "base_rate": 0.0118,
+    "n_strata": 1,
     "stats": {
      "flagged_pairs": {
       "observed": 20.0,
-      "placebo_mean": 19.17,
+      "placebo_mean": 0.87,
+      "placebo_95": [
+       0.0,
+       3.0
+      ],
+      "ratio": 22.936,
+      "z": 19.56,
+      "p_upper": 0.001
+     },
+     "landlords_2plus_flagged": {
+      "observed": 12.0,
+      "placebo_mean": 0.83,
+      "placebo_95": [
+       0.0,
+       3.0
+      ],
+      "ratio": 14.371,
+      "z": 12.36,
+      "p_upper": 0.001
+     },
+     "clean_landlords_3plus": {
+      "observed": 472.0,
+      "placebo_mean": 466.33,
+      "placebo_95": [
+       457.0,
+       474.0
+      ],
+      "ratio": 1.012,
+      "z": 1.3,
+      "p_upper": 0.1009
+     },
+     "all_flagged_landlords_3plus": {
+      "observed": 2.0,
+      "placebo_mean": 0.0,
+      "placebo_95": [
+       0.0,
+       0.0
+      ],
+      "ratio": 2000.0,
+      "z": 63.21,
+      "p_upper": 0.001
+     },
+     "landlords_2plus_offence_homes": {
+      "observed": 0.0,
+      "placebo_mean": 0.0,
+      "placebo_95": [
+       0.0,
+       0.0
+      ],
+      "ratio": null,
+      "z": null,
+      "p_upper": 1.0
+     }
+    },
+    "p_flag_given_other_flagged": 0.25,
+    "p_flag_given_others_clean": 0.0071
+   },
+   "flagged|council": {
+    "strata": [
+     "council"
+    ],
+    "n_homes": 11556,
+    "n_landlords_2plus": 1296,
+    "base_rate": 0.0177,
+    "n_strata": 72,
+    "stats": {
+     "flagged_pairs": {
+      "observed": 29.0,
+      "placebo_mean": 13.51,
+      "placebo_95": [
+       5.0,
+       26.0
+      ],
+      "ratio": 2.147,
+      "z": 2.88,
+      "p_upper": 0.012
+     },
+     "landlords_2plus_flagged": {
+      "observed": 16.0,
+      "placebo_mean": 8.66,
+      "placebo_95": [
+       4.0,
+       14.0
+      ],
+      "ratio": 1.847,
+      "z": 3.02,
+      "p_upper": 0.007
+     },
+     "clean_landlords_3plus": {
+      "observed": 459.0,
+      "placebo_mean": 454.97,
+      "placebo_95": [
+       446.0,
+       464.0
+      ],
+      "ratio": 1.009,
+      "z": 0.91,
+      "p_upper": 0.2048
+     },
+     "all_flagged_landlords_3plus": {
+      "observed": 3.0,
+      "placebo_mean": 0.13,
+      "placebo_95": [
+       0.0,
+       1.0
+      ],
+      "ratio": 22.901,
+      "z": 7.72,
+      "p_upper": 0.002
+     },
+     "landlords_2plus_offence_homes": {
+      "observed": 0.0,
+      "placebo_mean": 0.0,
+      "placebo_95": [
+       0.0,
+       0.0
+      ],
+      "ratio": null,
+      "z": null,
+      "p_upper": 1.0
+     }
+    },
+    "p_flag_given_other_flagged": 0.2077,
+    "p_flag_given_others_clean": 0.0117
+   },
+   "licence_strong|council": {
+    "strata": [
+     "council"
+    ],
+    "n_homes": 11556,
+    "n_landlords_2plus": 1296,
+    "base_rate": 0.0118,
+    "n_strata": 72,
+    "stats": {
+     "flagged_pairs": {
+      "observed": 20.0,
+      "placebo_mean": 11.29,
+      "placebo_95": [
+       4.0,
+       23.024999999999977
+      ],
+      "ratio": 1.771,
+      "z": 1.74,
+      "p_upper": 0.0719
+     },
+     "landlords_2plus_flagged": {
+      "observed": 12.0,
+      "placebo_mean": 7.06,
+      "placebo_95": [
+       3.0,
+       12.0
+      ],
+      "ratio": 1.699,
+      "z": 2.26,
+      "p_upper": 0.033
+     },
+     "clean_landlords_3plus": {
+      "observed": 472.0,
+      "placebo_mean": 465.93,
+      "placebo_95": [
+       459.0,
+       473.0
+      ],
+      "ratio": 1.013,
+      "z": 1.71,
+      "p_upper": 0.0609
+     },
+     "all_flagged_landlords_3plus": {
+      "observed": 2.0,
+      "placebo_mean": 0.11,
+      "placebo_95": [
+       0.0,
+       1.0
+      ],
+      "ratio": 17.544,
+      "z": 5.46,
+      "p_upper": 0.01
+     },
+     "landlords_2plus_offence_homes": {
+      "observed": 0.0,
+      "placebo_mean": 0.0,
+      "placebo_95": [
+       0.0,
+       0.0
+      ],
+      "ratio": null,
+      "z": null,
+      "p_upper": 1.0
+     }
+    },
+    "p_flag_given_other_flagged": 0.25,
+    "p_flag_given_others_clean": 0.0071
+   },
+   "flagged|district_x_size": {
+    "strata": [
+     "postcode_outward",
+     "bed_band"
+    ],
+    "n_homes": 11556,
+    "n_landlords_2plus": 1296,
+    "base_rate": 0.0177,
+    "n_strata": 1010,
+    "stats": {
+     "flagged_pairs": {
+      "observed": 29.0,
+      "placebo_mean": 13.87,
+      "placebo_95": [
+       8.0,
+       22.0
+      ],
+      "ratio": 2.091,
+      "z": 4.17,
+      "p_upper": 0.001
+     },
+     "landlords_2plus_flagged": {
+      "observed": 16.0,
+      "placebo_mean": 11.24,
+      "placebo_95": [
+       6.975000000000001,
+       16.024999999999977
+      ],
+      "ratio": 1.424,
+      "z": 1.84,
+      "p_upper": 0.048
+     },
+     "clean_landlords_3plus": {
+      "observed": 459.0,
+      "placebo_mean": 458.91,
+      "placebo_95": [
+       452.0,
+       465.0
+      ],
+      "ratio": 1.0,
+      "z": 0.03,
+      "p_upper": 0.5604
+     },
+     "all_flagged_landlords_3plus": {
+      "observed": 3.0,
+      "placebo_mean": 0.46,
+      "placebo_95": [
+       0.0,
+       2.0
+      ],
+      "ratio": 6.494,
+      "z": 4.0,
+      "p_upper": 0.008
+     },
+     "landlords_2plus_offence_homes": {
+      "observed": 0.0,
+      "placebo_mean": 0.0,
+      "placebo_95": [
+       0.0,
+       0.0
+      ],
+      "ratio": null,
+      "z": null,
+      "p_upper": 1.0
+     }
+    },
+    "p_flag_given_other_flagged": 0.2077,
+    "p_flag_given_others_clean": 0.0117
+   },
+   "licence_strong|district_x_size": {
+    "strata": [
+     "postcode_outward",
+     "bed_band"
+    ],
+    "n_homes": 11556,
+    "n_landlords_2plus": 1296,
+    "base_rate": 0.0118,
+    "n_strata": 1010,
+    "stats": {
+     "flagged_pairs": {
+      "observed": 20.0,
+      "placebo_mean": 8.4,
+      "placebo_95": [
+       4.0,
+       14.0
+      ],
+      "ratio": 2.38,
+      "z": 4.19,
+      "p_upper": 0.001
+     },
+     "landlords_2plus_flagged": {
+      "observed": 12.0,
+      "placebo_mean": 7.29,
+      "placebo_95": [
+       4.0,
+       12.0
+      ],
+      "ratio": 1.647,
+      "z": 2.22,
+      "p_upper": 0.033
+     },
+     "clean_landlords_3plus": {
+      "observed": 472.0,
+      "placebo_mean": 471.79,
+      "placebo_95": [
+       467.0,
+       477.0
+      ],
+      "ratio": 1.0,
+      "z": 0.08,
+      "p_upper": 0.5475
+     },
+     "all_flagged_landlords_3plus": {
+      "observed": 2.0,
+      "placebo_mean": 0.38,
+      "placebo_95": [
+       0.0,
+       2.0
+      ],
+      "ratio": 5.249,
+      "z": 2.91,
+      "p_upper": 0.036
+     },
+     "landlords_2plus_offence_homes": {
+      "observed": 0.0,
+      "placebo_mean": 0.0,
+      "placebo_95": [
+       0.0,
+       0.0
+      ],
+      "ratio": null,
+      "z": null,
+      "p_upper": 1.0
+     }
+    },
+    "p_flag_given_other_flagged": 0.25,
+    "p_flag_given_others_clean": 0.0071
+   },
+   "flagged|street_x_size": {
+    "strata": [
+     "postcode_outward",
+     "street_key",
+     "bed_band"
+    ],
+    "n_homes": 11556,
+    "n_landlords_2plus": 1296,
+    "base_rate": 0.0177,
+    "n_strata": 9378,
+    "stats": {
+     "flagged_pairs": {
+      "observed": 29.0,
+      "placebo_mean": 28.16,
+      "placebo_95": [
+       28.0,
+       29.0
+      ],
+      "ratio": 1.03,
+      "z": 2.32,
+      "p_upper": 0.1578
+     },
+     "landlords_2plus_flagged": {
+      "observed": 16.0,
+      "placebo_mean": 15.16,
+      "placebo_95": [
+       15.0,
+       16.0
+      ],
+      "ratio": 1.056,
+      "z": 2.32,
+      "p_upper": 0.1578
+     },
+     "clean_landlords_3plus": {
+      "observed": 459.0,
+      "placebo_mean": 459.82,
+      "placebo_95": [
+       459.0,
+       461.0
+      ],
+      "ratio": 0.998,
+      "z": -1.21,
+      "p_upper": 1.0
+     },
+     "all_flagged_landlords_3plus": {
+      "observed": 3.0,
+      "placebo_mean": 3.0,
+      "placebo_95": [
+       3.0,
+       3.0
+      ],
+      "ratio": 1.0,
+      "z": null,
+      "p_upper": 1.0
+     },
+     "landlords_2plus_offence_homes": {
+      "observed": 0.0,
+      "placebo_mean": 0.0,
+      "placebo_95": [
+       0.0,
+       0.0
+      ],
+      "ratio": null,
+      "z": null,
+      "p_upper": 1.0
+     }
+    },
+    "p_flag_given_other_flagged": 0.2077,
+    "p_flag_given_others_clean": 0.0117
+   },
+   "licence_strong|street_x_size": {
+    "strata": [
+     "postcode_outward",
+     "street_key",
+     "bed_band"
+    ],
+    "n_homes": 11556,
+    "n_landlords_2plus": 1296,
+    "base_rate": 0.0118,
+    "n_strata": 9378,
+    "stats": {
+     "flagged_pairs": {
+      "observed": 20.0,
+      "placebo_mean": 19.16,
       "placebo_95": [
        19.0,
        20.0
       ],
       "ratio": 1.044,
-      "z": 2.24,
-      "p_upper": 0.1668
+      "z": 2.32,
+      "p_upper": 0.1578
      },
      "landlords_2plus_flagged": {
       "observed": 12.0,
-      "placebo_mean": 11.17,
+      "placebo_mean": 11.16,
       "placebo_95": [
        11.0,
        12.0
       ],
-      "ratio": 1.075,
-      "z": 2.24,
-      "p_upper": 0.1668
+      "ratio": 1.076,
+      "z": 2.32,
+      "p_upper": 0.1578
      },
      "clean_landlords_3plus": {
-      "observed": 470.0,
-      "placebo_mean": 470.51,
+      "observed": 472.0,
+      "placebo_mean": 472.0,
       "placebo_95": [
-       470.0,
-       471.0
+       472.0,
+       472.0
       ],
-      "ratio": 0.999,
-      "z": -1.02,
+      "ratio": 1.0,
+      "z": null,
       "p_upper": 1.0
      },
      "all_flagged_landlords_3plus": {
@@ -1103,8 +1103,8 @@
       "p_upper": 1.0
      }
     },
-    "p_flag_given_other_flagged": 0.2414,
-    "p_flag_given_others_clean": 0.0079
+    "p_flag_given_other_flagged": 0.25,
+    "p_flag_given_others_clean": 0.0071
    }
   },
   "name": {
@@ -1114,67 +1114,67 @@
     ],
     "n_homes": 11556,
     "n_landlords_2plus": 1605,
-    "base_rate": 0.0323,
+    "base_rate": 0.0177,
     "n_strata": 1,
     "stats": {
      "flagged_pairs": {
-      "observed": 128.0,
-      "placebo_mean": 68.08,
+      "observed": 54.0,
+      "placebo_mean": 20.43,
       "placebo_95": [
-       38.0,
-       113.07499999999993
+       8.0,
+       39.02499999999998
       ],
-      "ratio": 1.88,
-      "z": 3.03,
-      "p_upper": 0.01
+      "ratio": 2.644,
+      "z": 3.97,
+      "p_upper": 0.006
      },
      "landlords_2plus_flagged": {
-      "observed": 44.0,
-      "placebo_mean": 24.39,
+      "observed": 23.0,
+      "placebo_mean": 10.02,
       "placebo_95": [
-       17.0,
-       32.0
+       5.0,
+       16.0
       ],
-      "ratio": 1.804,
-      "z": 5.04,
+      "ratio": 2.294,
+      "z": 5.0,
       "p_upper": 0.001
      },
      "clean_landlords_3plus": {
-      "observed": 676.0,
-      "placebo_mean": 678.95,
+      "observed": 744.0,
+      "placebo_mean": 737.33,
       "placebo_95": [
-       665.0,
-       695.0
+       724.0,
+       750.0
       ],
-      "ratio": 0.996,
-      "z": -0.37,
-      "p_upper": 0.6613
+      "ratio": 1.009,
+      "z": 1.02,
+      "p_upper": 0.1718
      },
      "all_flagged_landlords_3plus": {
-      "observed": 3.0,
-      "placebo_mean": 0.01,
+      "observed": 2.0,
+      "placebo_mean": 0.0,
       "placebo_95": [
        0.0,
        0.0
       ],
-      "ratio": 250.0,
-      "z": 27.43,
+      "ratio": 2000.0,
+      "z": 63.21,
       "p_upper": 0.001
      },
      "landlords_2plus_offence_homes": {
       "observed": 0.0,
-      "placebo_mean": 0.24,
+      "placebo_mean": 0.0,
       "placebo_95": [
        0.0,
-       2.0
+       0.0
       ],
-      "ratio": 0.0,
-      "z": -0.5,
+      "ratio": null,
+      "z": null,
       "p_upper": 1.0
      }
     },
-    "p_flag_given_other_flagged": 0.0665,
-    "p_flag_given_others_clean": 0.027
+    "p_flag_given_other_flagged": 0.0551,
+    "p_flag_given_others_clean": 0.0134
    },
    "licence_strong|none": {
     "strata": [
@@ -1182,41 +1182,41 @@
     ],
     "n_homes": 11556,
     "n_landlords_2plus": 1605,
-    "base_rate": 0.0126,
+    "base_rate": 0.0118,
     "n_strata": 1,
     "stats": {
      "flagged_pairs": {
       "observed": 31.0,
-      "placebo_mean": 10.46,
+      "placebo_mean": 8.87,
       "placebo_95": [
-       2.9750000000000014,
-       24.024999999999977
+       2.0,
+       20.0
       ],
-      "ratio": 2.963,
-      "z": 3.8,
-      "p_upper": 0.004
+      "ratio": 3.495,
+      "z": 4.7,
+      "p_upper": 0.003
      },
      "landlords_2plus_flagged": {
       "observed": 16.0,
-      "placebo_mean": 6.01,
+      "placebo_mean": 5.28,
       "placebo_95": [
        2.0,
-       10.0
+       9.0
       ],
-      "ratio": 2.664,
-      "z": 4.9,
+      "ratio": 3.029,
+      "z": 5.52,
       "p_upper": 0.001
      },
      "clean_landlords_3plus": {
-      "observed": 766.0,
-      "placebo_mean": 760.24,
+      "observed": 770.0,
+      "placebo_mean": 764.05,
       "placebo_95": [
-       750.0,
-       771.0
+       753.0,
+       775.0
       ],
       "ratio": 1.008,
-      "z": 1.06,
-      "p_upper": 0.1668
+      "z": 1.09,
+      "p_upper": 0.1508
      },
      "all_flagged_landlords_3plus": {
       "observed": 1.0,
@@ -1231,18 +1231,18 @@
      },
      "landlords_2plus_offence_homes": {
       "observed": 0.0,
-      "placebo_mean": 0.24,
+      "placebo_mean": 0.0,
       "placebo_95": [
        0.0,
-       2.0
+       0.0
       ],
-      "ratio": 0.0,
-      "z": -0.5,
+      "ratio": null,
+      "z": null,
       "p_upper": 1.0
      }
     },
-    "p_flag_given_other_flagged": 0.0576,
-    "p_flag_given_others_clean": 0.0092
+    "p_flag_given_other_flagged": 0.0649,
+    "p_flag_given_others_clean": 0.0082
    },
    "flagged|council": {
     "strata": [
@@ -1250,67 +1250,67 @@
     ],
     "n_homes": 11556,
     "n_landlords_2plus": 1605,
-    "base_rate": 0.0323,
+    "base_rate": 0.0177,
     "n_strata": 72,
     "stats": {
      "flagged_pairs": {
-      "observed": 128.0,
-      "placebo_mean": 89.89,
+      "observed": 54.0,
+      "placebo_mean": 38.03,
       "placebo_95": [
-       59.975,
-       132.0
+       20.975,
+       61.0
       ],
-      "ratio": 1.424,
-      "z": 2.01,
-      "p_upper": 0.035
+      "ratio": 1.42,
+      "z": 1.46,
+      "p_upper": 0.0939
      },
      "landlords_2plus_flagged": {
-      "observed": 44.0,
-      "placebo_mean": 33.1,
+      "observed": 23.0,
+      "placebo_mean": 17.56,
       "placebo_95": [
-       25.0,
-       42.0
+       12.0,
+       24.0
       ],
-      "ratio": 1.329,
-      "z": 2.7,
-      "p_upper": 0.011
+      "ratio": 1.31,
+      "z": 1.78,
+      "p_upper": 0.0549
      },
      "clean_landlords_3plus": {
-      "observed": 676.0,
-      "placebo_mean": 683.14,
+      "observed": 744.0,
+      "placebo_mean": 741.0,
       "placebo_95": [
-       668.0,
-       697.0
+       729.0,
+       751.025
       ],
-      "ratio": 0.99,
-      "z": -0.94,
-      "p_upper": 0.8352
+      "ratio": 1.004,
+      "z": 0.53,
+      "p_upper": 0.3596
      },
      "all_flagged_landlords_3plus": {
-      "observed": 3.0,
-      "placebo_mean": 0.18,
+      "observed": 2.0,
+      "placebo_mean": 0.09,
       "placebo_95": [
        0.0,
        1.0
       ],
-      "ratio": 16.854,
-      "z": 7.0,
-      "p_upper": 0.001
+      "ratio": 22.727,
+      "z": 6.58,
+      "p_upper": 0.003
      },
      "landlords_2plus_offence_homes": {
       "observed": 0.0,
-      "placebo_mean": 0.46,
+      "placebo_mean": 0.0,
       "placebo_95": [
        0.0,
-       2.0
+       0.0
       ],
-      "ratio": 0.0,
-      "z": -0.71,
+      "ratio": null,
+      "z": null,
       "p_upper": 1.0
      }
     },
-    "p_flag_given_other_flagged": 0.0665,
-    "p_flag_given_others_clean": 0.027
+    "p_flag_given_other_flagged": 0.0551,
+    "p_flag_given_others_clean": 0.0134
    },
    "licence_strong|council": {
     "strata": [
@@ -1318,67 +1318,67 @@
     ],
     "n_homes": 11556,
     "n_landlords_2plus": 1605,
-    "base_rate": 0.0126,
+    "base_rate": 0.0118,
     "n_strata": 72,
     "stats": {
      "flagged_pairs": {
       "observed": 31.0,
-      "placebo_mean": 28.47,
+      "placebo_mean": 27.14,
       "placebo_95": [
-       14.975000000000001,
-       49.0
+       14.0,
+       48.02499999999998
       ],
-      "ratio": 1.089,
-      "z": 0.28,
-      "p_upper": 0.3536
+      "ratio": 1.142,
+      "z": 0.43,
+      "p_upper": 0.2947
      },
      "landlords_2plus_flagged": {
       "observed": 16.0,
-      "placebo_mean": 13.51,
+      "placebo_mean": 12.75,
       "placebo_95": [
        8.0,
-       19.0
+       18.0
       ],
-      "ratio": 1.184,
-      "z": 0.93,
-      "p_upper": 0.2188
+      "ratio": 1.255,
+      "z": 1.25,
+      "p_upper": 0.1568
      },
      "clean_landlords_3plus": {
-      "observed": 766.0,
-      "placebo_mean": 764.03,
+      "observed": 770.0,
+      "placebo_mean": 767.43,
       "placebo_95": [
-       755.0,
-       773.0
+       759.0,
+       776.0
       ],
       "ratio": 1.003,
-      "z": 0.42,
-      "p_upper": 0.3836
+      "z": 0.57,
+      "p_upper": 0.3217
      },
      "all_flagged_landlords_3plus": {
       "observed": 1.0,
-      "placebo_mean": 0.1,
+      "placebo_mean": 0.08,
       "placebo_95": [
        0.0,
        1.0
       ],
-      "ratio": 10.309,
-      "z": 2.98,
-      "p_upper": 0.0959
+      "ratio": 12.821,
+      "z": 3.34,
+      "p_upper": 0.0769
      },
      "landlords_2plus_offence_homes": {
       "observed": 0.0,
-      "placebo_mean": 0.46,
+      "placebo_mean": 0.0,
       "placebo_95": [
        0.0,
-       2.0
+       0.0
       ],
-      "ratio": 0.0,
-      "z": -0.71,
+      "ratio": null,
+      "z": null,
       "p_upper": 1.0
      }
     },
-    "p_flag_given_other_flagged": 0.0576,
-    "p_flag_given_others_clean": 0.0092
+    "p_flag_given_other_flagged": 0.0649,
+    "p_flag_given_others_clean": 0.0082
    },
    "flagged|district_x_size": {
     "strata": [
@@ -1387,67 +1387,67 @@
     ],
     "n_homes": 11556,
     "n_landlords_2plus": 1605,
-    "base_rate": 0.0323,
+    "base_rate": 0.0177,
     "n_strata": 1010,
     "stats": {
      "flagged_pairs": {
-      "observed": 128.0,
-      "placebo_mean": 96.42,
+      "observed": 54.0,
+      "placebo_mean": 34.83,
       "placebo_95": [
-       72.0,
-       128.0
+       23.0,
+       48.0
       ],
-      "ratio": 1.328,
-      "z": 2.16,
-      "p_upper": 0.029
+      "ratio": 1.55,
+      "z": 2.99,
+      "p_upper": 0.003
      },
      "landlords_2plus_flagged": {
-      "observed": 44.0,
-      "placebo_mean": 44.55,
+      "observed": 23.0,
+      "placebo_mean": 22.42,
       "placebo_95": [
-       37.0,
-       52.02499999999998
+       16.0,
+       29.0
       ],
-      "ratio": 0.988,
-      "z": -0.13,
-      "p_upper": 0.5994
+      "ratio": 1.026,
+      "z": 0.18,
+      "p_upper": 0.4795
      },
      "clean_landlords_3plus": {
-      "observed": 676.0,
-      "placebo_mean": 673.68,
+      "observed": 744.0,
+      "placebo_mean": 742.92,
       "placebo_95": [
-       662.0,
-       686.0
+       734.0,
+       753.0
       ],
-      "ratio": 1.003,
-      "z": 0.37,
-      "p_upper": 0.3756
+      "ratio": 1.001,
+      "z": 0.22,
+      "p_upper": 0.4505
      },
      "all_flagged_landlords_3plus": {
-      "observed": 3.0,
-      "placebo_mean": 0.69,
+      "observed": 2.0,
+      "placebo_mean": 0.42,
       "placebo_95": [
        0.0,
        2.0
       ],
-      "ratio": 4.329,
-      "z": 2.98,
-      "p_upper": 0.019
+      "ratio": 4.762,
+      "z": 2.58,
+      "p_upper": 0.0579
      },
      "landlords_2plus_offence_homes": {
       "observed": 0.0,
-      "placebo_mean": 0.67,
+      "placebo_mean": 0.0,
       "placebo_95": [
        0.0,
-       2.0
+       0.0
       ],
-      "ratio": 0.0,
-      "z": -0.86,
+      "ratio": null,
+      "z": null,
       "p_upper": 1.0
      }
     },
-    "p_flag_given_other_flagged": 0.0665,
-    "p_flag_given_others_clean": 0.027
+    "p_flag_given_other_flagged": 0.0551,
+    "p_flag_given_others_clean": 0.0134
    },
    "licence_strong|district_x_size": {
     "strata": [
@@ -1456,67 +1456,67 @@
     ],
     "n_homes": 11556,
     "n_landlords_2plus": 1605,
-    "base_rate": 0.0126,
+    "base_rate": 0.0118,
     "n_strata": 1010,
     "stats": {
      "flagged_pairs": {
       "observed": 31.0,
-      "placebo_mean": 20.01,
+      "placebo_mean": 18.27,
       "placebo_95": [
-       12.0,
-       30.024999999999977
+       10.0,
+       28.0
       ],
-      "ratio": 1.549,
-      "z": 2.32,
-      "p_upper": 0.026
+      "ratio": 1.697,
+      "z": 2.75,
+      "p_upper": 0.01
      },
      "landlords_2plus_flagged": {
       "observed": 16.0,
-      "placebo_mean": 14.43,
+      "placebo_mean": 13.33,
       "placebo_95": [
-       10.0,
-       20.0
+       9.0,
+       19.0
       ],
-      "ratio": 1.109,
-      "z": 0.61,
-      "p_upper": 0.3267
+      "ratio": 1.2,
+      "z": 1.03,
+      "p_upper": 0.1918
      },
      "clean_landlords_3plus": {
-      "observed": 766.0,
-      "placebo_mean": 765.08,
+      "observed": 770.0,
+      "placebo_mean": 769.21,
       "placebo_95": [
-       757.0,
-       772.0
+       761.0,
+       777.0
       ],
       "ratio": 1.001,
-      "z": 0.23,
-      "p_upper": 0.4635
+      "z": 0.2,
+      "p_upper": 0.4595
      },
      "all_flagged_landlords_3plus": {
       "observed": 1.0,
       "placebo_mean": 0.36,
       "placebo_95": [
        0.0,
-       1.0
+       2.0
       ],
-      "ratio": 2.762,
-      "z": 1.21,
-      "p_upper": 0.3397
+      "ratio": 2.801,
+      "z": 1.17,
+      "p_upper": 0.3227
      },
      "landlords_2plus_offence_homes": {
       "observed": 0.0,
-      "placebo_mean": 0.67,
+      "placebo_mean": 0.0,
       "placebo_95": [
        0.0,
-       2.0
+       0.0
       ],
-      "ratio": 0.0,
-      "z": -0.86,
+      "ratio": null,
+      "z": null,
       "p_upper": 1.0
      }
     },
-    "p_flag_given_other_flagged": 0.0576,
-    "p_flag_given_others_clean": 0.0092
+    "p_flag_given_other_flagged": 0.0649,
+    "p_flag_given_others_clean": 0.0082
    },
    "flagged|street_x_size": {
     "strata": [
@@ -1526,67 +1526,67 @@
     ],
     "n_homes": 11556,
     "n_landlords_2plus": 1605,
-    "base_rate": 0.0323,
-    "n_strata": 9375,
+    "base_rate": 0.0177,
+    "n_strata": 9378,
     "stats": {
      "flagged_pairs": {
-      "observed": 128.0,
-      "placebo_mean": 121.08,
+      "observed": 54.0,
+      "placebo_mean": 53.16,
       "placebo_95": [
-       111.0,
-       133.0
+       53.0,
+       54.0
       ],
-      "ratio": 1.057,
-      "z": 1.16,
-      "p_upper": 0.1409
+      "ratio": 1.016,
+      "z": 2.32,
+      "p_upper": 0.1578
      },
      "landlords_2plus_flagged": {
-      "observed": 44.0,
-      "placebo_mean": 47.12,
+      "observed": 23.0,
+      "placebo_mean": 22.16,
       "placebo_95": [
-       44.0,
-       50.0
+       22.0,
+       23.0
       ],
-      "ratio": 0.934,
-      "z": -2.15,
-      "p_upper": 0.994
+      "ratio": 1.038,
+      "z": 2.32,
+      "p_upper": 0.1578
      },
      "clean_landlords_3plus": {
-      "observed": 676.0,
-      "placebo_mean": 675.34,
+      "observed": 744.0,
+      "placebo_mean": 742.45,
       "placebo_95": [
-       671.0,
-       680.0
+       741.0,
+       744.0
       ],
-      "ratio": 1.001,
-      "z": 0.29,
-      "p_upper": 0.4725
+      "ratio": 1.002,
+      "z": 1.72,
+      "p_upper": 0.1149
      },
      "all_flagged_landlords_3plus": {
-      "observed": 3.0,
-      "placebo_mean": 3.31,
+      "observed": 2.0,
+      "placebo_mean": 2.0,
       "placebo_95": [
-       3.0,
-       4.0
+       2.0,
+       2.0
       ],
-      "ratio": 0.906,
-      "z": -0.67,
+      "ratio": 1.0,
+      "z": null,
       "p_upper": 1.0
      },
      "landlords_2plus_offence_homes": {
       "observed": 0.0,
-      "placebo_mean": 0.51,
+      "placebo_mean": 0.0,
       "placebo_95": [
        0.0,
-       2.0
+       0.0
       ],
-      "ratio": 0.0,
-      "z": -0.86,
+      "ratio": null,
+      "z": null,
       "p_upper": 1.0
      }
     },
-    "p_flag_given_other_flagged": 0.0665,
-    "p_flag_given_others_clean": 0.027
+    "p_flag_given_other_flagged": 0.0551,
+    "p_flag_given_others_clean": 0.0134
    },
    "licence_strong|street_x_size": {
     "strata": [
@@ -1596,41 +1596,41 @@
     ],
     "n_homes": 11556,
     "n_landlords_2plus": 1605,
-    "base_rate": 0.0126,
-    "n_strata": 9375,
+    "base_rate": 0.0118,
+    "n_strata": 9378,
     "stats": {
      "flagged_pairs": {
       "observed": 31.0,
-      "placebo_mean": 30.17,
+      "placebo_mean": 30.16,
       "placebo_95": [
        30.0,
        31.0
       ],
       "ratio": 1.028,
-      "z": 2.24,
-      "p_upper": 0.1668
+      "z": 2.32,
+      "p_upper": 0.1578
      },
      "landlords_2plus_flagged": {
       "observed": 16.0,
-      "placebo_mean": 15.17,
+      "placebo_mean": 15.16,
       "placebo_95": [
        15.0,
        16.0
       ],
-      "ratio": 1.055,
-      "z": 2.24,
-      "p_upper": 0.1668
+      "ratio": 1.056,
+      "z": 2.32,
+      "p_upper": 0.1578
      },
      "clean_landlords_3plus": {
-      "observed": 766.0,
-      "placebo_mean": 765.15,
+      "observed": 770.0,
+      "placebo_mean": 769.16,
       "placebo_95": [
-       764.0,
-       767.0
+       769.0,
+       770.0
       ],
       "ratio": 1.001,
-      "z": 1.07,
-      "p_upper": 0.3317
+      "z": 2.32,
+      "p_upper": 0.1578
      },
      "all_flagged_landlords_3plus": {
       "observed": 1.0,
@@ -1645,18 +1645,18 @@
      },
      "landlords_2plus_offence_homes": {
       "observed": 0.0,
-      "placebo_mean": 0.51,
+      "placebo_mean": 0.0,
       "placebo_95": [
        0.0,
-       2.0
+       0.0
       ],
-      "ratio": 0.0,
-      "z": -0.86,
+      "ratio": null,
+      "z": null,
       "p_upper": 1.0
      }
     },
-    "p_flag_given_other_flagged": 0.0576,
-    "p_flag_given_others_clean": 0.0092
+    "p_flag_given_other_flagged": 0.0649,
+    "p_flag_given_others_clean": 0.0082
    }
   }
  },
@@ -1676,28 +1676,28 @@
    "ok": true
   },
   "no_licence_on_licence_matched_home": {
-   "n": 15,
+   "n": 0,
    "hits": 0,
-   "rate": 0.0,
+   "rate": null,
    "examples": [],
    "ok": true
   },
   "strong_street_claim_on_unknown_street": {
-   "n": 2886,
+   "n": 2889,
    "hits": 0,
    "rate": 0.0,
    "examples": [],
    "ok": true
   },
   "strong_street_claim_when_pin_disagrees": {
-   "n": 109,
+   "n": 137,
    "hits": 0,
    "rate": 0.0,
    "examples": [],
    "ok": true
   },
   "published_licence_finding_without_own_register": {
-   "n": 12,
+   "n": 15,
    "hits": 0,
    "rate": 0.0,
    "examples": [],
@@ -2024,33 +2024,29 @@
    },
    {
     "council": "Birmingham",
-    "n": 400,
-    "false_strong": 2,
-    "lookup_miss": 3,
-    "rate": 0.005,
-    "street_key_agreement": 0.985,
+    "n": 398,
+    "false_strong": 1,
+    "lookup_miss": 1,
+    "rate": 0.0025,
+    "street_key_agreement": 0.9824,
     "false_strong_examples": [
-     "Florence Buildings, B29",
      "Florence Buildings, B29"
     ],
     "disagreement_examples": [
      "EPC 'florence bldgs' vs licence 'nan'",
-     "EPC '113 showell green ln' vs licence 'showell green ln'",
-     "EPC 'bill slater house 10 hospital st' vs licence 'bill slater house'"
+     "EPC 'russell rd' vs licence '- 63a russell rd'",
+     "EPC 'school ter' vs licence 'school ter hubert rd'"
     ]
    },
    {
     "council": "Bristol, City of",
-    "n": 398,
+    "n": 399,
     "false_strong": 0,
     "lookup_miss": 0,
     "rate": 0.0,
-    "street_key_agreement": 0.995,
+    "street_key_agreement": 1.0,
     "false_strong_examples": [],
-    "disagreement_examples": [
-     "EPC 'clevedon ter' vs licence 'rear first floor flat 2 clevedon ter'",
-     "EPC 'parkside apartments' vs licence 'bristol'"
-    ]
+    "disagreement_examples": []
    },
    {
     "council": "Greenwich",
@@ -2062,25 +2058,22 @@
     "false_strong_examples": [],
     "disagreement_examples": [
      "EPC 'wyatt point' vs licence 'wyatt point erebus dr'",
-     "EPC 'tideslea tower' vs licence 'tideslea tower erebus dr'",
-     "EPC 'granary mansions' vs licence 'granary mansions erebus dr'"
+     "EPC 'wyatt point' vs licence 'wyatt point erebus dr'",
+     "EPC 'tideslea tower' vs licence 'tideslea tower erebus dr'"
     ]
    },
    {
     "council": "Hackney",
     "n": 399,
-    "false_strong": 2,
-    "lookup_miss": 3,
-    "rate": 0.005,
-    "street_key_agreement": 0.7068,
-    "false_strong_examples": [
-     "Stroud Green Road, N4",
-     "John Kennedy Court, N1"
-    ],
+    "false_strong": 0,
+    "lookup_miss": 1,
+    "rate": 0.0,
+    "street_key_agreement": 0.6792,
+    "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'hathaway house' vs licence 'hathaway house arden estate'",
-     "EPC 'dekker house' vs licence 'dekker house dalston sq'",
-     "EPC 'parkway apartments' vs licence 'parkway apartments goodchild rd'"
+     "EPC 'stanway ct' vs licence 'stanway ct geffrye estate'",
+     "EPC 'buxton ct' vs licence 'thoresby st'",
+     "EPC 'rubber studios' vs licence 'rubber studios wallis rd'"
     ]
    },
    {
@@ -2093,24 +2086,22 @@
     "false_strong_examples": [],
     "disagreement_examples": [
      "EPC 'beaufort mansions' vs licence 'beaufort mansions beaufort st'",
-     "EPC 'beaufort mansions' vs licence 'beaufort mansions beaufort st'",
-     "EPC 'lawrence mansions' vs licence 'lawrence mansions lordship pl'"
+     "EPC 'thurloe ct' vs licence 'thurloe ct fulham rd'",
+     "EPC 'kings mansions' vs licence 'kings mansions lawrence st'"
     ]
    },
    {
     "council": "Lambeth",
-    "n": 399,
-    "false_strong": 1,
-    "lookup_miss": 1,
-    "rate": 0.0025,
-    "street_key_agreement": 0.792,
-    "false_strong_examples": [
-     "Clapham Common West Side, SW4"
-    ],
+    "n": 397,
+    "false_strong": 0,
+    "lookup_miss": 0,
+    "rate": 0.0,
+    "street_key_agreement": 0.7632,
+    "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'nash house' vs licence 'nash house poynders gdns'",
-     "EPC 'peter house' vs licence 'peter house wyvil rd'",
-     "EPC 'kasauli' vs licence 'kasauli poynders rd'"
+     "EPC 'mcconnell house' vs licence 'mcconnell house deeley rd'",
+     "EPC 'leppoc rd' vs licence 'tremadoc rd'",
+     "EPC 'suffolk house' vs licence 'suffolk house rushcroft rd'"
     ]
    },
    {
@@ -2119,26 +2110,26 @@
     "false_strong": 0,
     "lookup_miss": 0,
     "rate": 0.0,
-    "street_key_agreement": 0.898,
+    "street_key_agreement": 0.9235,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'welford rd' vs licence 'flat 34 welford rd'",
-     "EPC 'western rd' vs licence 'second floor western rd'",
-     "EPC 'oxford st' vs licence 'flat 23 old school oxford st'"
+     "EPC 'wellington st' vs licence 'flat d wellington st'",
+     "EPC 'ave house' vs licence 'ave house college ave'",
+     "EPC 'london rd' vs licence 'victoria house london rd'"
     ]
    },
    {
     "council": "Liverpool",
-    "n": 399,
+    "n": 400,
     "false_strong": 0,
-    "lookup_miss": 1,
+    "lookup_miss": 2,
     "rate": 0.0,
-    "street_key_agreement": 0.9774,
+    "street_key_agreement": 0.9825,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'huntley rd' vs licence 'huntly rd'",
-     "EPC 'ranelagh house 43-45' vs licence 'ranelagh st'",
-     "EPC 'g1 - - 7 agnes jones house 1a catharine st' vs licence 'catharine st'"
+     "EPC 'dean patey ct liverpool john moores university' vs licence 'dean patey ct'",
+     "EPC 'g1 - - 7 agnes jones house 1a catharine st' vs licence 'catharine st'",
+     "EPC 'seymour ter' vs licence 'seymour ter seymour st'"
     ]
    },
    {
@@ -2147,64 +2138,68 @@
     "false_strong": 0,
     "lookup_miss": 0,
     "rate": 0.0,
-    "street_key_agreement": 1.0,
+    "street_key_agreement": 0.9975,
     "false_strong_examples": [],
-    "disagreement_examples": []
+    "disagreement_examples": [
+     "EPC 'bridgelea rd' vs licence 'bridgelea mews'"
+    ]
    },
    {
     "council": "Nottingham",
-    "n": 399,
+    "n": 395,
     "false_strong": 0,
-    "lookup_miss": 1,
+    "lookup_miss": 0,
     "rate": 0.0,
-    "street_key_agreement": 0.9474,
+    "street_key_agreement": 0.9468,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'old community' vs licence 'st pauls ave'",
-     "EPC 'coalville st' vs licence 'colville st'",
-     "EPC 'g06-g07' vs licence 'studios g06-g07'"
+     "EPC 'castle boulevard' vs licence 'lower ground floor'",
+     "EPC 'quays' vs licence 'regatta house'",
+     "EPC 'haydn rd' vs licence 'royal ct'"
     ]
    },
    {
     "council": "Redbridge",
-    "n": 399,
+    "n": 398,
     "false_strong": 0,
-    "lookup_miss": 2,
+    "lookup_miss": 0,
     "rate": 0.0,
-    "street_key_agreement": 0.8647,
+    "street_key_agreement": 0.8191,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'ferndown' vs licence 'ferndown woodford rd'",
-     "EPC 'ave ter' vs licence 'ave ter crownfield ave'",
-     "EPC 'spearpoint gdns' vs licence 'spearpoint gdns aldborough rd n'"
+     "EPC 'memorial heights' vs licence 'memorial heights monarch way'",
+     "EPC 'vw' vs licence 'vw axon pl'",
+     "EPC 'heath ct' vs licence 'heath ct hollybush hill'"
     ]
    },
    {
     "council": "Sheffield",
-    "n": 399,
-    "false_strong": 0,
-    "lookup_miss": 15,
-    "rate": 0.0,
-    "street_key_agreement": 0.9424,
-    "false_strong_examples": [],
+    "n": 400,
+    "false_strong": 1,
+    "lookup_miss": 19,
+    "rate": 0.0025,
+    "street_key_agreement": 0.93,
+    "false_strong_examples": [
+     "Fitzalan Square, S1"
+    ],
     "disagreement_examples": [
-     "EPC 'norfolk pk rd' vs licence 'norfolk pk village'",
      "EPC 'norfolk pk rd' vs licence 'norfolk pk student villag'",
+     "EPC 'norfolk pk rd' vs licence 'norfolk pk village'",
      "EPC 'pk village' vs licence 'norfolk pk village'"
     ]
    },
    {
     "council": "Southwark",
-    "n": 397,
+    "n": 399,
     "false_strong": 0,
     "lookup_miss": 0,
     "rate": 0.0,
-    "street_key_agreement": 0.7003,
+    "street_key_agreement": 0.6441,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'new amelia apartments' vs licence 'abbey st'",
-     "EPC 'holford house' vs licence 'holford house manor estate camilla rd'",
-     "EPC 'st johns estate' vs licence 'st johns estate tower bridge rd'"
+     "EPC 'baldock house' vs licence 'baldock house crawford estate crawford rd'",
+     "EPC 'fontenelle' vs licence 'fontenelle sceaux gdns'",
+     "EPC 'brenley house' vs licence 'brenley house tabard gdns estate tennis st'"
     ]
    },
    {
@@ -2216,44 +2211,44 @@
     "street_key_agreement": 0.9583,
     "false_strong_examples": [],
     "disagreement_examples": [
+     "EPC 'windmill ln' vs licence 'windmilll ln'",
      "EPC 'norwood rd' vs licence 'norwod rd'",
-     "EPC 'crosby st' vs licence 'crosby rd'",
-     "EPC 'windmill ln' vs licence 'windmilll ln'"
+     "EPC 'heathland ter' vs licence 'heathland terace'"
     ]
    },
    {
     "council": "Waltham Forest",
-    "n": 388,
+    "n": 383,
     "false_strong": 0,
     "lookup_miss": 0,
     "rate": 0.0,
-    "street_key_agreement": 0.9149,
+    "street_key_agreement": 0.9191,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'leyton high rd' vs licence 'high rd leyton'",
-     "EPC 'wheel house' vs licence 'wickford way'",
-     "EPC 'sopwith ave' vs licence 'blackhorse ln'"
+     "EPC 'batten house' vs licence 'dr'",
+     "EPC 'leyton pk rd' vs licence '41'",
+     "EPC 'vanguard way' vs licence '1'"
     ]
    },
    {
     "council": "Westminster",
-    "n": 392,
+    "n": 394,
     "false_strong": 0,
     "lookup_miss": 0,
     "rate": 0.0,
-    "street_key_agreement": 0.7245,
+    "street_key_agreement": 0.7487,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'forsyth house' vs licence 'tachbrook st'",
-     "EPC 'denbigh st' vs licence '22'",
-     "EPC 'gilbert house' vs licence 'gilbert house churchill gdns estate'"
+     "EPC 'shelley house' vs licence 'shelley house churchill gdns estate'",
+     "EPC 'ruskin house' vs licence 'ruskin house erasmus st'",
+     "EPC 'de quincey house' vs licence 'de quincey house lupus st'"
     ]
    }
   ],
-  "n": 5550,
-  "false_strong_rate": 0.0009,
-  "lookup_miss_rate": 0.0047,
-  "street_key_agreement": 0.8831,
+  "n": 5543,
+  "false_strong_rate": 0.0004,
+  "lookup_miss_rate": 0.0041,
+  "street_key_agreement": 0.8748,
   "ok": true,
   "note": "Covers registers whose licences link to an EPC UPRN in the same district."
  },
@@ -2261,19 +2256,19 @@
   "national_unlicensed_share": 0.29,
   "n_large_lets": 3202,
   "mandatory_any": {
-   "hits": 534,
-   "rate": 0.1668,
+   "hits": 636,
+   "rate": 0.1986,
    "ci95": [
-    0.1543,
-    0.1801
+    0.1852,
+    0.2128
    ]
   },
   "mandatory_strong": {
-   "hits": 67,
-   "rate": 0.0209,
+   "hits": 55,
+   "rate": 0.0172,
    "ci95": [
-    0.0165,
-    0.0265
+    0.0132,
+    0.0223
    ]
   },
   "by_council": [
@@ -2289,13 +2284,13 @@
     "ok": true
    },
    {
-    "council": "Bristol, City of",
-    "n": 228,
-    "strong": 12,
-    "rate": 0.0526,
+    "council": "Unresolved",
+    "n": 219,
+    "strong": 0,
+    "rate": 0.0,
     "ci95": [
-     0.0304,
-     0.0897
+     0.0,
+     0.0172
     ],
     "ok": true
    },
@@ -2311,46 +2306,35 @@
     "ok": true
    },
    {
-    "council": "Birmingham",
-    "n": 188,
-    "strong": 13,
-    "rate": 0.0691,
+    "council": "Bristol, City of",
+    "n": 213,
+    "strong": 4,
+    "rate": 0.0188,
     "ci95": [
-     0.0409,
-     0.1147
+     0.0073,
+     0.0473
+    ],
+    "ok": true
+   },
+   {
+    "council": "Birmingham",
+    "n": 187,
+    "strong": 13,
+    "rate": 0.0695,
+    "ci95": [
+     0.0411,
+     0.1153
     ],
     "ok": true
    },
    {
     "council": "Newham",
-    "n": 166,
+    "n": 158,
     "strong": 6,
-    "rate": 0.0361,
+    "rate": 0.038,
     "ci95": [
-     0.0167,
-     0.0766
-    ],
-    "ok": true
-   },
-   {
-    "council": "Lambeth",
-    "n": 162,
-    "strong": 0,
-    "rate": 0.0,
-    "ci95": [
-     -0.0,
-     0.0232
-    ],
-    "ok": true
-   },
-   {
-    "council": "Redbridge",
-    "n": 154,
-    "strong": 0,
-    "rate": 0.0,
-    "ci95": [
-     0.0,
-     0.0243
+     0.0175,
+     0.0804
     ],
     "ok": true
    },
@@ -2366,35 +2350,35 @@
     "ok": true
    },
    {
-    "council": "Nottingham",
-    "n": 150,
-    "strong": 1,
-    "rate": 0.0067,
-    "ci95": [
-     0.0012,
-     0.0368
-    ],
-    "ok": true
-   },
-   {
-    "council": "Unresolved",
-    "n": 124,
-    "strong": 0,
-    "rate": 0.0,
-    "ci95": [
-     -0.0,
-     0.03
-    ],
-    "ok": true
-   },
-   {
-    "council": "Leeds",
-    "n": 117,
+    "council": "Redbridge",
+    "n": 153,
     "strong": 0,
     "rate": 0.0,
     "ci95": [
      0.0,
-     0.0318
+     0.0245
+    ],
+    "ok": true
+   },
+   {
+    "council": "Nottingham",
+    "n": 140,
+    "strong": 0,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.0267
+    ],
+    "ok": true
+   },
+   {
+    "council": "Lambeth",
+    "n": 139,
+    "strong": 0,
+    "rate": 0.0,
+    "ci95": [
+     -0.0,
+     0.0269
     ],
     "ok": true
    },
@@ -2410,35 +2394,46 @@
     "ok": true
    },
    {
-    "council": "Haringey",
-    "n": 102,
+    "council": "Leeds",
+    "n": 115,
     "strong": 0,
     "rate": 0.0,
     "ci95": [
      0.0,
-     0.0363
+     0.0323
     ],
     "ok": true
    },
    {
-    "council": "Leicester",
+    "council": "Haringey",
     "n": 101,
-    "strong": 3,
-    "rate": 0.0297,
+    "strong": 0,
+    "rate": 0.0,
     "ci95": [
-     0.0102,
-     0.0837
+     -0.0,
+     0.0366
     ],
     "ok": true
    },
    {
     "council": "Sheffield",
     "n": 99,
-    "strong": 3,
-    "rate": 0.0303,
+    "strong": 2,
+    "rate": 0.0202,
     "ci95": [
-     0.0104,
-     0.0853
+     0.0056,
+     0.0707
+    ],
+    "ok": true
+   },
+   {
+    "council": "Leicester",
+    "n": 94,
+    "strong": 1,
+    "rate": 0.0106,
+    "ci95": [
+     0.0019,
+     0.0578
     ],
     "ok": true
    },
@@ -2466,67 +2461,67 @@
    },
    {
     "council": "Barking and Dagenham",
-    "n": 79,
+    "n": 78,
     "strong": 0,
     "rate": 0.0,
     "ci95": [
-     -0.0,
-     0.0464
+     0.0,
+     0.0469
     ],
     "ok": true
    },
    {
     "council": "Wandsworth",
-    "n": 60,
+    "n": 55,
     "strong": 0,
     "rate": 0.0,
     "ci95": [
-     -0.0,
-     0.0602
+     0.0,
+     0.0653
     ],
     "ok": true
    },
    {
     "council": "Southwark",
-    "n": 58,
+    "n": 50,
     "strong": 0,
     "rate": 0.0,
     "ci95": [
      0.0,
-     0.0621
+     0.0714
     ],
     "ok": true
    },
    {
     "council": "Hackney",
-    "n": 49,
+    "n": 48,
     "strong": 0,
     "rate": 0.0,
     "ci95": [
      0.0,
-     0.0727
+     0.0741
     ],
     "ok": true
    },
    {
     "council": "Salford",
-    "n": 45,
+    "n": 42,
     "strong": 0,
     "rate": 0.0,
     "ci95": [
      0.0,
-     0.0787
+     0.0838
     ],
     "ok": true
    },
    {
     "council": "South Gloucestershire",
-    "n": 43,
+    "n": 39,
     "strong": 22,
-    "rate": 0.5116,
+    "rate": 0.5641,
     "ci95": [
-     0.3675,
-     0.6538
+     0.4098,
+     0.707
     ],
     "ok": true
    },
@@ -2587,12 +2582,12 @@
    },
    {
     "council": "Broxtowe",
-    "n": 24,
+    "n": 21,
     "strong": 4,
-    "rate": 0.1667,
+    "rate": 0.1905,
     "ci95": [
-     0.0668,
-     0.3585
+     0.0767,
+     0.4
     ],
     "ok": true
    },
@@ -2608,28 +2603,6 @@
     "ok": true
    },
    {
-    "council": "Rushcliffe",
-    "n": 16,
-    "strong": 1,
-    "rate": 0.0625,
-    "ci95": [
-     0.0111,
-     0.2833
-    ],
-    "ok": true
-   },
-   {
-    "council": "Havering",
-    "n": 15,
-    "strong": 0,
-    "rate": 0.0,
-    "ci95": [
-     -0.0,
-     0.2039
-    ],
-    "ok": true
-   },
-   {
     "council": "Mansfield",
     "n": 15,
     "strong": 0,
@@ -2637,6 +2610,17 @@
     "ci95": [
      -0.0,
      0.2039
+    ],
+    "ok": true
+   },
+   {
+    "council": "Rushcliffe",
+    "n": 15,
+    "strong": 1,
+    "rate": 0.0667,
+    "ci95": [
+     0.0119,
+     0.2982
     ],
     "ok": true
    },
@@ -2653,6 +2637,17 @@
    },
    {
     "council": "Erewash",
+    "n": 14,
+    "strong": 0,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.2153
+    ],
+    "ok": true
+   },
+   {
+    "council": "Havering",
     "n": 14,
     "strong": 0,
     "rate": 0.0,
@@ -2696,17 +2691,6 @@
     "ok": true
    },
    {
-    "council": "Trafford",
-    "n": 8,
-    "strong": 0,
-    "rate": 0.0,
-    "ci95": [
-     0.0,
-     0.3244
-    ],
-    "ok": true
-   },
-   {
     "council": "Gateshead",
     "n": 7,
     "strong": 0,
@@ -2719,6 +2703,17 @@
    },
    {
     "council": "Tameside",
+    "n": 7,
+    "strong": 0,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.3543
+    ],
+    "ok": true
+   },
+   {
+    "council": "Trafford",
     "n": 7,
     "strong": 0,
     "rate": 0.0,
@@ -2762,18 +2757,29 @@
     "ok": true
    },
    {
-    "council": "Sefton",
-    "n": 5,
+    "council": "Ashfield",
+    "n": 4,
     "strong": 0,
     "rate": 0.0,
     "ci95": [
-     -0.0,
-     0.4345
+     0.0,
+     0.4899
     ],
     "ok": true
    },
    {
-    "council": "Ashfield",
+    "council": "Blaby",
+    "n": 4,
+    "strong": 0,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.4899
+    ],
+    "ok": true
+   },
+   {
+    "council": "Sefton",
     "n": 4,
     "strong": 0,
     "rate": 0.0,
@@ -2835,17 +2841,6 @@
     "ci95": [
      0.0,
      0.5615
-    ],
-    "ok": true
-   },
-   {
-    "council": "Blaby",
-    "n": 2,
-    "strong": 0,
-    "rate": 0.0,
-    "ci95": [
-     0.0,
-     0.6576
     ],
     "ok": true
    },
@@ -2928,11 +2923,11 @@
    }
   ],
   "published": {
-   "hits": 8,
-   "rate": 0.0025,
+   "hits": 11,
+   "rate": 0.0034,
    "ci95": [
-    0.0013,
-    0.0049
+    0.0019,
+    0.0061
    ],
    "ok": true
   }
@@ -2941,94 +2936,94 @@
   "strong_licence_by_street_size_5plus_beds": [
    {
     "street_size": "1-10",
-    "n": 132,
-    "hits": 6,
-    "rate": 0.0455,
+    "n": 127,
+    "hits": 4,
+    "rate": 0.0315,
     "ci95": [
-     0.021,
-     0.0956
+     0.0123,
+     0.0782
     ]
    },
    {
     "street_size": "11-30",
-    "n": 414,
-    "hits": 18,
-    "rate": 0.0435,
+    "n": 415,
+    "hits": 15,
+    "rate": 0.0361,
     "ci95": [
-     0.0277,
-     0.0677
+     0.022,
+     0.0588
     ]
    },
    {
     "street_size": "31-80",
-    "n": 884,
-    "hits": 26,
-    "rate": 0.0294,
+    "n": 885,
+    "hits": 24,
+    "rate": 0.0271,
     "ci95": [
-     0.0201,
-     0.0427
+     0.0183,
+     0.04
     ]
    },
    {
     "street_size": "81+",
-    "n": 997,
+    "n": 1000,
     "hits": 15,
     "rate": 0.015,
     "ci95": [
      0.0091,
-     0.0247
+     0.0246
     ]
    },
    {
     "street_size": "not in EPC",
     "n": 775,
-    "hits": 5,
-    "rate": 0.0065,
+    "hits": 0,
+    "rate": 0.0,
     "ci95": [
-     0.0028,
-     0.015
+     0.0,
+     0.0049
     ]
    }
   ],
   "strong_licence_by_street_licences_5plus_beds": [
    {
     "street_licences_band": "0",
-    "n": 1757,
-    "hits": 62,
-    "rate": 0.0353,
+    "n": 1756,
+    "hits": 56,
+    "rate": 0.0319,
     "ci95": [
-     0.0276,
-     0.045
+     0.0246,
+     0.0412
     ]
    },
    {
     "street_licences_band": "1-2",
-    "n": 316,
-    "hits": 4,
-    "rate": 0.0127,
+    "n": 318,
+    "hits": 1,
+    "rate": 0.0031,
     "ci95": [
-     0.0049,
-     0.0321
+     0.0006,
+     0.0176
     ]
    },
    {
     "street_licences_band": "11+",
-    "n": 627,
-    "hits": 1,
-    "rate": 0.0016,
+    "n": 629,
+    "hits": 0,
+    "rate": 0.0,
     "ci95": [
-     0.0003,
-     0.009
+     0.0,
+     0.0061
     ]
    },
    {
     "street_licences_band": "3-10",
-    "n": 502,
-    "hits": 3,
-    "rate": 0.006,
+    "n": 499,
+    "hits": 1,
+    "rate": 0.002,
     "ci95": [
-     0.002,
-     0.0174
+     0.0004,
+     0.0113
     ]
    }
   ],
@@ -3036,11 +3031,11 @@
    {
     "door_known": "False",
     "n": 13975,
-    "hits": 421,
-    "rate": 0.0301,
+    "hits": 230,
+    "rate": 0.0165,
     "ci95": [
-     0.0274,
-     0.0331
+     0.0145,
+     0.0187
     ]
    }
   ],
@@ -3048,41 +3043,41 @@
    {
     "bed_band": "1-2",
     "n": 3519,
-    "hits": 37,
-    "rate": 0.0105,
+    "hits": 27,
+    "rate": 0.0077,
     "ci95": [
-     0.0076,
-     0.0145
+     0.0053,
+     0.0111
     ]
    },
    {
     "bed_band": "3-4",
     "n": 7243,
-    "hits": 111,
-    "rate": 0.0153,
+    "hits": 81,
+    "rate": 0.0112,
     "ci95": [
-     0.0127,
-     0.0184
+     0.009,
+     0.0139
     ]
    },
    {
     "bed_band": "5-6",
     "n": 2577,
-    "hits": 191,
-    "rate": 0.0741,
+    "hits": 110,
+    "rate": 0.0427,
     "ci95": [
-     0.0646,
-     0.0849
+     0.0355,
+     0.0512
     ]
    },
    {
     "bed_band": "7+",
     "n": 625,
-    "hits": 82,
-    "rate": 0.1312,
+    "hits": 12,
+    "rate": 0.0192,
     "ci95": [
-     0.107,
-     0.1599
+     0.011,
+     0.0333
     ]
    },
    {
@@ -3099,209 +3094,221 @@
   "flagged_by_portfolio_size": [
    {
     "portfolio": "1",
-    "n": 6369,
-    "hits": 156,
-    "rate": 0.0245,
+    "n": 6430,
+    "hits": 93,
+    "rate": 0.0145,
     "ci95": [
-     0.021,
-     0.0286
+     0.0118,
+     0.0177
     ]
    },
    {
     "portfolio": "2",
-    "n": 1488,
-    "hits": 48,
-    "rate": 0.0323,
+    "n": 1490,
+    "hits": 27,
+    "rate": 0.0181,
     "ci95": [
-     0.0244,
-     0.0425
+     0.0125,
+     0.0262
     ]
    },
    {
     "portfolio": "3-5",
-    "n": 1666,
-    "hits": 90,
-    "rate": 0.054,
+    "n": 1677,
+    "hits": 51,
+    "rate": 0.0304,
     "ci95": [
-     0.0442,
-     0.0659
+     0.0232,
+     0.0398
     ]
    },
    {
     "portfolio": "6+",
-    "n": 2037,
-    "hits": 79,
-    "rate": 0.0388,
+    "n": 1959,
+    "hits": 34,
+    "rate": 0.0174,
     "ci95": [
-     0.0312,
-     0.0481
+     0.0124,
+     0.0242
     ]
    }
   ],
-  "strong_on_streets_not_in_epc": 7,
+  "strong_on_streets_not_in_epc": 0,
   "adverts_per_home": 1.147
  },
  "register_loss_stress": {
-  "n_houses": 2968,
+  "n_houses": 2961,
   "by_rate": [
    {
     "drop_rate": 0.1,
-    "false_strong_given_own_missing": 0.1701,
+    "false_strong_given_own_missing": 0.1699,
     "ci95": [
-     0.1571,
-     0.1841
+     0.1568,
+     0.1838
     ],
     "expected_false_accusations_per_licensed_house": 0.017,
     "by_council": {
      "Barking and Dagenham": 0.6483,
-     "Birmingham": 0.0804,
-     "Bristol, City of": 0.05,
+     "Birmingham": 0.09,
+     "Bristol, City of": 0.0653,
      "Greenwich": 0.9524,
-     "Hackney": 0.1055,
+     "Hackney": 0.1005,
      "Kensington and Chelsea": 0.7541,
-     "Lambeth": 0.105,
-     "Leicester": 0.1212,
-     "Liverpool": 0.07,
-     "Manchester": 0.08,
-     "Nottingham": 0.005,
-     "Redbridge": 0.0202,
-     "Sheffield": 0.095,
-     "Southwark": 0.0955,
+     "Lambeth": 0.1,
+     "Leicester": 0.1237,
+     "Liverpool": 0.0653,
+     "Manchester": 0.06,
+     "Nottingham": 0.0,
+     "Redbridge": 0.005,
+     "Sheffield": 0.06,
+     "Southwark": 0.0859,
      "Stockport": 0.65,
-     "Waltham Forest": 0.2632,
-     "Westminster": 0.0609
+     "Waltham Forest": 0.2926,
+     "Westminster": 0.102
     }
    },
    {
     "drop_rate": 0.25,
-    "false_strong_given_own_missing": 0.1826,
+    "false_strong_given_own_missing": 0.1793,
     "ci95": [
-     0.1691,
-     0.1969
+     0.1659,
+     0.1936
     ],
-    "expected_false_accusations_per_licensed_house": 0.0457,
+    "expected_false_accusations_per_licensed_house": 0.0448,
     "by_council": {
      "Barking and Dagenham": 0.6483,
-     "Birmingham": 0.0804,
-     "Bristol, City of": 0.05,
+     "Birmingham": 0.095,
+     "Bristol, City of": 0.0704,
      "Greenwich": 0.9524,
-     "Hackney": 0.1256,
+     "Hackney": 0.1457,
      "Kensington and Chelsea": 0.7541,
-     "Lambeth": 0.145,
-     "Leicester": 0.1414,
-     "Liverpool": 0.075,
-     "Manchester": 0.08,
-     "Nottingham": 0.0201,
-     "Redbridge": 0.0303,
-     "Sheffield": 0.1,
-     "Southwark": 0.1206,
+     "Lambeth": 0.12,
+     "Leicester": 0.1237,
+     "Liverpool": 0.0754,
+     "Manchester": 0.065,
+     "Nottingham": 0.005,
+     "Redbridge": 0.005,
+     "Sheffield": 0.075,
+     "Southwark": 0.101,
      "Stockport": 0.6333,
-     "Waltham Forest": 0.2947,
-     "Westminster": 0.0863
+     "Waltham Forest": 0.3138,
+     "Westminster": 0.1071
     }
    },
    {
     "drop_rate": 0.5,
-    "false_strong_given_own_missing": 0.2146,
+    "false_strong_given_own_missing": 0.2172,
     "ci95": [
-     0.2002,
-     0.2298
+     0.2027,
+     0.2324
     ],
-    "expected_false_accusations_per_licensed_house": 0.1073,
+    "expected_false_accusations_per_licensed_house": 0.1086,
     "by_council": {
      "Barking and Dagenham": 0.6759,
-     "Birmingham": 0.1256,
-     "Bristol, City of": 0.075,
+     "Birmingham": 0.15,
+     "Bristol, City of": 0.1005,
      "Greenwich": 0.9683,
-     "Hackney": 0.1307,
+     "Hackney": 0.1457,
      "Kensington and Chelsea": 0.8197,
-     "Lambeth": 0.195,
-     "Leicester": 0.1818,
-     "Liverpool": 0.095,
-     "Manchester": 0.105,
-     "Nottingham": 0.0251,
-     "Redbridge": 0.0455,
-     "Sheffield": 0.14,
-     "Southwark": 0.1508,
+     "Lambeth": 0.16,
+     "Leicester": 0.1649,
+     "Liverpool": 0.0854,
+     "Manchester": 0.12,
+     "Nottingham": 0.0151,
+     "Redbridge": 0.035,
+     "Sheffield": 0.15,
+     "Southwark": 0.1465,
      "Stockport": 0.6917,
-     "Waltham Forest": 0.3684,
-     "Westminster": 0.1117
+     "Waltham Forest": 0.367,
+     "Westminster": 0.148
     }
    }
   ]
  },
  "address_variant_robustness": {
-  "n_houses": 2315,
+  "n_houses": 2322,
   "variants": {
    "as_written": {
-    "false_strong": 1,
-    "rate": 0.0004,
-    "abstain_rate": 0.0039,
+    "false_strong": 3,
+    "rate": 0.0013,
+    "abstain_rate": 0.0026,
     "examples": [
-     "wilds Rents, SE1"
+     "Florence Buildings, B29",
+     "Provost Street, N1",
+     "Reginald Sorenson House, E11"
     ],
     "ok": true
    },
    "abbreviation": {
-    "false_strong": 1,
-    "rate": 0.0004,
-    "abstain_rate": 0.0039,
+    "false_strong": 3,
+    "rate": 0.0013,
+    "abstain_rate": 0.0026,
     "examples": [
-     "wilds Rents, SE1"
+     "Florence Buildings, B29",
+     "Provost St, N1",
+     "Reginald Sorenson House, E11"
     ],
     "ok": true
    },
    "town_with_comma": {
-    "false_strong": 1,
-    "rate": 0.0004,
-    "abstain_rate": 0.0039,
+    "false_strong": 3,
+    "rate": 0.0013,
+    "abstain_rate": 0.0026,
     "examples": [
-     "wilds Rents, London, SE1"
+     "Florence Buildings, Birmingham, B29",
+     "Provost Street, London, N1",
+     "Reginald Sorenson House, London, E11"
     ],
     "ok": true
    },
    "town_no_comma": {
-    "false_strong": 0,
-    "rate": 0.0,
-    "abstain_rate": 0.1365,
-    "examples": [],
+    "false_strong": 2,
+    "rate": 0.0009,
+    "abstain_rate": 0.1305,
+    "examples": [
+     "Florence Buildings Birmingham, B29",
+     "Provost Street London, N1"
+    ],
     "ok": true
    },
    "upper_case": {
-    "false_strong": 1,
-    "rate": 0.0004,
-    "abstain_rate": 0.0039,
+    "false_strong": 3,
+    "rate": 0.0013,
+    "abstain_rate": 0.0026,
     "examples": [
-     "WILDS RENTS, SE1"
+     "FLORENCE BUILDINGS, B29",
+     "PROVOST STREET, N1",
+     "REGINALD SORENSON HOUSE, E11"
     ],
     "ok": true
    },
    "no_apostrophes": {
-    "false_strong": 1,
-    "rate": 0.0004,
-    "abstain_rate": 0.0039,
+    "false_strong": 3,
+    "rate": 0.0013,
+    "abstain_rate": 0.0026,
     "examples": [
-     "wilds Rents, SE1"
+     "Florence Buildings, B29",
+     "Provost Street, N1",
+     "Reginald Sorenson House, E11"
     ],
     "ok": true
    },
    "leading_the": {
-    "false_strong": 1,
-    "rate": 0.0004,
-    "abstain_rate": 0.0048,
+    "false_strong": 3,
+    "rate": 0.0013,
+    "abstain_rate": 0.0039,
     "examples": [
-     "The wilds Rents, SE1"
+     "The Florence Buildings, B29",
+     "The Provost Street, N1",
+     "The Reginald Sorenson House, E11"
     ],
     "ok": true
    },
    "one_letter_typo": {
-    "false_strong": 2,
-    "rate": 0.0009,
-    "abstain_rate": 0.9425,
-    "examples": [
-     "Brinningtno Road, SK1",
-     "Eccleston Srteet, SW1W"
-    ],
+    "false_strong": 0,
+    "rate": 0.0,
+    "abstain_rate": 0.9466,
+    "examples": [],
     "ok": true
    }
   }
@@ -3348,27 +3355,27 @@
   }
  },
  "same_home_consistency": {
-  "n_homes_with_2plus_adverts": 1162,
-  "n_adverts": 2861,
+  "n_homes_with_2plus_adverts": 1164,
+  "n_adverts": 2867,
   "outcomes": {
    "flagged": {
-    "homes_with_any_positive": 62,
-    "homes_with_mixed_verdicts": 39,
-    "disagreement_among_positive_homes": 0.629,
-    "chance_mixed": 83.6,
-    "kappa_like": 0.533,
+    "homes_with_any_positive": 38,
+    "homes_with_mixed_verdicts": 24,
+    "disagreement_among_positive_homes": 0.6316,
+    "chance_mixed": 44.9,
+    "kappa_like": 0.466,
     "examples": [
      "B15|cambridge cres|satnam s.|Birmingham|6|House",
      "B16|mead ave|abbas h.|Birmingham|6|House",
-     "B17|metchley dr|siu k.|Birmingham|5|House"
+     "B24|oval rd|assure h.|Birmingham|6|House"
     ]
    },
    "licence_strong": {
-    "homes_with_any_positive": 32,
+    "homes_with_any_positive": 31,
     "homes_with_mixed_verdicts": 17,
-    "disagreement_among_positive_homes": 0.5312,
-    "chance_mixed": 34.2,
-    "kappa_like": 0.503,
+    "disagreement_among_positive_homes": 0.5484,
+    "chance_mixed": 30.8,
+    "kappa_like": 0.448,
     "examples": [
      "B15|cambridge cres|satnam s.|Birmingham|6|House",
      "B16|mead ave|abbas h.|Birmingham|6|House",
@@ -3376,96 +3383,96 @@
     ]
    },
    "mandatory_any": {
-    "homes_with_any_positive": 98,
-    "homes_with_mixed_verdicts": 71,
-    "disagreement_among_positive_homes": 0.7245,
-    "chance_mixed": 99.0,
-    "kappa_like": 0.283,
+    "homes_with_any_positive": 113,
+    "homes_with_mixed_verdicts": 76,
+    "disagreement_among_positive_homes": 0.6726,
+    "chance_mixed": 108.6,
+    "kappa_like": 0.3,
     "examples": [
      "B15|cambridge cres|satnam s.|Birmingham|6|House",
-     "B16|mead ave|abbas h.|Birmingham|6|House",
-     "B17|metchley dr|siu k.|Birmingham|5|House"
+     "B15|leasow dr|crossroads housing & support c.|Birmingham|5|House",
+     "B16|mead ave|abbas h.|Birmingham|6|House"
     ]
    }
   }
  },
  "fairness_by_rent": {
-  "n_adverts": 12880,
-  "n_strata": 97,
+  "n_adverts": 12953,
+  "n_strata": 98,
   "by_quintile": [
    {
     "rent_quintile": 1,
-    "n": 2613,
-    "flagged": 0.0299,
+    "n": 2631,
+    "flagged": 0.0156,
     "flagged_ci95": [
-     0.024,
-     0.0371
+     0.0115,
+     0.0211
     ],
-    "licence_strong": 0.0122,
-    "street_in_epc": 0.7983,
-    "street_has_licences": 0.3406
+    "licence_strong": 0.0114,
+    "street_in_epc": 0.7955,
+    "street_has_licences": 0.3379
    },
    {
     "rent_quintile": 2,
-    "n": 2557,
-    "flagged": 0.0301,
+    "n": 2570,
+    "flagged": 0.0179,
     "flagged_ci95": [
-     0.0242,
-     0.0375
+     0.0134,
+     0.0238
     ],
-    "licence_strong": 0.0141,
-    "street_in_epc": 0.8005,
-    "street_has_licences": 0.3508
+    "licence_strong": 0.0125,
+    "street_in_epc": 0.7953,
+    "street_has_licences": 0.3494
    },
    {
     "rent_quintile": 3,
-    "n": 2558,
-    "flagged": 0.0262,
+    "n": 2572,
+    "flagged": 0.0159,
     "flagged_ci95": [
-     0.0207,
-     0.0331
+     0.0118,
+     0.0216
     ],
-    "licence_strong": 0.0152,
-    "street_in_epc": 0.8151,
-    "street_has_licences": 0.3409
+    "licence_strong": 0.0124,
+    "street_in_epc": 0.806,
+    "street_has_licences": 0.3367
    },
    {
     "rent_quintile": 4,
-    "n": 2557,
-    "flagged": 0.0293,
+    "n": 2570,
+    "flagged": 0.0167,
     "flagged_ci95": [
-     0.0235,
-     0.0366
+     0.0124,
+     0.0225
     ],
-    "licence_strong": 0.0137,
-    "street_in_epc": 0.817,
-    "street_has_licences": 0.3664
+    "licence_strong": 0.0128,
+    "street_in_epc": 0.8105,
+    "street_has_licences": 0.3599
    },
    {
     "rent_quintile": 5,
-    "n": 2595,
-    "flagged": 0.0224,
+    "n": 2610,
+    "flagged": 0.01,
     "flagged_ci95": [
-     0.0173,
-     0.0288
+     0.0068,
+     0.0146
     ],
-    "licence_strong": 0.0081,
-    "street_in_epc": 0.8069,
-    "street_has_licences": 0.3553
+    "licence_strong": 0.008,
+    "street_in_epc": 0.8111,
+    "street_has_licences": 0.3659
    }
   ],
   "note": "Quintile 1 = cheapest fifth of lets of that size in that council.",
   "trend_flagged": {
-   "corr_with_rent_quintile": -0.0137,
-   "p_two_sided": 0.1089
+   "corr_with_rent_quintile": -0.0144,
+   "p_two_sided": 0.0889
   },
   "trend_licence_strong": {
-   "corr_with_rent_quintile": -0.011,
-   "p_two_sided": 0.1708
+   "corr_with_rent_quintile": -0.0085,
+   "p_two_sided": 0.2977
   },
   "trend_street_in_epc": {
-   "corr_with_rent_quintile": 0.0121,
-   "p_two_sided": 0.033
+   "corr_with_rent_quintile": 0.0165,
+   "p_two_sided": 0.002
   }
  },
  "failures": []
