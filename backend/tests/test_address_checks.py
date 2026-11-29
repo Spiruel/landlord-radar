@@ -37,10 +37,19 @@ def test_misspelt_street_is_repaired_to_the_real_one_by_the_pin():
     assert l.street_pin_m is not None and l.street_pin_m < 30 and stats["repaired"] == 1
 
 
-def test_no_repair_when_the_similar_street_is_far_from_the_pin():
+def test_repair_ignores_the_pin_and_needs_one_clear_spelling_in_the_district():
     conn = _store()
-    (l,), _ = check_listings(conn, [_advert("Oaak Road, L15", 53.40000, -2.90000)])  # Oak Road is 1 km away
-    assert l.street_repaired_from is None and l.street_pin_m is None
+    # Oak Road is 1 km from the pin: the pin doesn't decide, so the spelling still repairs.
+    (l,), _ = check_listings(conn, [_advert("Oaak Road, L15", 53.40000, -2.90000)])
+    assert l.address.street_key == normalise_address("Oak Road, L15").street_key
+    assert l.street_pin_m > PIN_STREET_MAX_M  # but the pin's distance still holds a street claim back
+    # Two streets equally close in spelling: no repair.
+    a = normalise_address("1 Oat Road, L15 1AA")
+    conn.execute("INSERT INTO epc_records (lmk_key, uprn, street_key, primary_number, postcode_outward, postcode_inward, "
+                 "address_raw) VALUES ('k9', '9', ?, 1, 'L15', '1AA', '1 Oat Road')", [a.street_key])
+    conn.execute("INSERT INTO uprn_points (uprn, easting, northing, lat, lng) VALUES ('9', 0, 0, 53.4, -2.9)")
+    (m,), _ = check_listings(conn, [_advert("Oag Road, L15", 53.40000, -2.90000)])
+    assert m.street_repaired_from is None
 
 
 def test_pin_far_from_the_named_street_blocks_a_street_wide_claim():

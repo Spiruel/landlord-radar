@@ -1120,7 +1120,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
     elif street_alt == "stronger_match":
         p["location_basis"] = "street_wide_zero_licences"
     else:
-        p["location_basis"] = "pin_candidate"
+        p["location_basis"] = "street_unconfirmed"  # street from the advert; house not identified
     full_pc = extract_full_postcode(p.get("full_postcode"), p.get("epc_postcode"), p.get("determined_postcode"))
     if full_pc:
         p["full_postcode"] = full_pc

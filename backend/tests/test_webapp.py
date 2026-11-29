@@ -294,12 +294,11 @@ def test_mees_refutation_and_register_staleness_in_frontend_payload(tmp_path):
     assert "Refuted via Door Verification" in p["refuted_flags"][0]["badge"]
     # Severity downgraded from strong to review because mees_breach was refuted
     assert p["severity"] == "review"
-    assert p["epc_current_band"] == "D"
-    assert p["epc_address"] == "69a Norwood Road"
-    assert p["determined_postcode"] == "S5 7BP"
-    assert p["determined_postcode_type"] == "exact_door"
-    assert "S5 7BP" in p["epc_link_text"]
-    assert "S5 7BP" in p["epc_btn_text"]
+    # The camera ray can rule a house out, but an unconfirmed ray-hit house is never shown as
+    # the advert's address or EPC: only a photo or house-number match identifies the home.
+    assert p["epc_current_band"] is None
+    assert p["epc_address"] is None
+    assert p["determined_postcode_type"] == "street_district"
 
 
 def test_shadow_hmo_evasion_score_and_flag():

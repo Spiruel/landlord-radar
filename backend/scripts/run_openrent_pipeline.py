@@ -616,7 +616,7 @@ def main() -> None:
         # see triage_listing's own docstring) - either is a legitimate
         # single address to live-recheck, so picking one is a scope
         # simplification, not a correctness gap.
-        for candidate in (epc_record, geo_epc_match.matched if geo_epc_match else None):
+        for candidate in (epc_record,):  # not the pin's nearest building: the pin doesn't decide
             if candidate is not None and (candidate.current_band or "").strip().upper()[:1] in MEES_FLOOR_BANDS:
                 mees_epc_by_listing_id[listing.listing_id] = candidate
                 break
@@ -632,7 +632,11 @@ def main() -> None:
                 epc=epc_record,
                 epc_street=epc_street,
                 epc_index=epc_index,
-                geo_epc_match=geo_epc_match,
+                # The map pin only directs the search (Street View starts near it); it
+                # never decides which building a finding is about, because it isn't
+                # necessarily where the home is. So the pin -> nearest building route
+                # produces no findings.
+                geo_epc_match=None,
                 exempt_uprns=exempt_uprns,
                 council=area.council if area else None,
                 ward=area.ward if area else None,

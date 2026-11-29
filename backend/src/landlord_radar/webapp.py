@@ -551,8 +551,12 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             SELECT l.listing_id,
                    l.street_key,
                    l.postcode_outward,
-                   coalesce(sv.inferred_door_number, l.primary_number) AS door_num,
-                   sv.ray_confirmed_uprn
+                   -- A door or building from Street View counts only once the advert photo or a
+                   -- house number in it confirmed it: the camera ray from the advert's own view
+                   -- (like the map pin) only directs the search.
+                   coalesce(CASE WHEN sv.status = 'confirmed_match' THEN sv.inferred_door_number END,
+                            l.primary_number) AS door_num,
+                   CASE WHEN sv.status = 'confirmed_match' THEN sv.ray_confirmed_uprn END AS ray_confirmed_uprn
             FROM (SELECT DISTINCT listing_id, street_key, postcode_outward, primary_number FROM listings) l
             LEFT JOIN streetview_verifications sv ON sv.listing_id = l.listing_id
         ),
@@ -855,12 +859,13 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             determined_address = epc_address_raw
             determined_postcode = epc_postcode or sv_extracted_pc or listing_pc or (p_out if p_out else None)
             determined_postcode_type = "exact_door"
-        elif sv_info and sv_info.get("sv_reverse_address") and sv_info.get("sv_reverse_address") != "Target Building":
+        elif (sv_status == "confirmed_match" and sv_info.get("sv_reverse_address")
+              and sv_info.get("sv_reverse_address") != "Target Building"):
             determined_address = str(sv_info["sv_reverse_address"]).strip()
             determined_postcode = sv_extracted_pc or epc_postcode or listing_pc or (p_out if p_out else None)
             if sv_info.get("inferred_door_number") or sv_extracted_pc or epc_rank >= 2:
                 determined_postcode_type = "exact_door"
-        elif sv_info and sv_info.get("inferred_door_number"):
+        elif sv_status == "confirmed_match" and sv_info.get("inferred_door_number"):
             door_no = sv_info["inferred_door_number"]
             st_key = str(c_info.get("street_key") or "").title()
             determined_address = f"{door_no} {st_key}".strip()
@@ -1167,7 +1172,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             # The council from the listing's own postcode or pin, never from whichever
             # register happens to cover its postcode district.
             "council": (
-                (council_resolver.resolve(p_out, c_info.get("postcode_inward"), f_lat, f_lng) or "Unresolved")
+                (council_resolver.resolve(p_out, c_info.get("postcode_inward"), c_info.get("street_key")) or "Unresolved")
                 if council_resolver.ok
                 else (str(row.get("council") or "Unresolved") if pd.notna(row.get("council")) else "Unresolved")
             ),
@@ -5659,10 +5664,11 @@ def build_site_payload(
 class _CouncilResolver:
     """Which council a listing is in, from EPC certificates' own local-authority labels.
 
-    In order: the full postcode; the nearest EPC-addressed building to the map pin
-    (within 150 m); the postcode district, only if one council holds 97%+ of its
-    certificates. Otherwise None: a district such as BS16, split between Bristol and
-    South Gloucestershire, can't say which council's register applies.
+    In order: the full postcode; the postcode district, if one council holds 97%+ of its
+    certificates; the advert's street, if one council holds 97%+ of the certificates on
+    that street in that district. Otherwise None: a district such as BS16, split between
+    Bristol and South Gloucestershire, can't say which council's register applies. The
+    map pin is never used: it only directs the search and isn't necessarily the home.
     """
 
     def __init__(self, conn: duckdb.DuckDBPyConnection):
@@ -5680,20 +5686,19 @@ class _CouncilResolver:
         ).fetchone()
         return str(row[0]) if row else None
 
-    def _pin(self, lat: float, lng: float) -> str | None:
-        d = 150.0 / 110574.0
-        row = self.conn.execute(
+    def street(self, street_key: str, ow: str) -> str | None:
+        """The council of the advert's street, if one council holds 97%+ of its certificates."""
+        rows = self.conn.execute(
             """
-            SELECT e.postcode_outward || ' ' || e.postcode_inward
-            FROM epc_records e JOIN uprn_points u USING (uprn)
-            WHERE u.lat BETWEEN ? AND ? AND u.lng BETWEEN ? AND ?
-              AND e.postcode_inward IS NOT NULL
-            ORDER BY (u.lat - ?) * (u.lat - ?) + ((u.lng - ?) * cos(radians(?))) * ((u.lng - ?) * cos(radians(?)))
-            LIMIT 1
+            SELECT c.council, sum(c.n) FROM (SELECT DISTINCT postcode_outward || ' ' || postcode_inward AS pc
+                                              FROM epc_records WHERE street_key = ? AND postcode_outward = ?
+                                                AND postcode_inward IS NOT NULL) s
+            JOIN epc_postcode_council c ON c.postcode = s.pc GROUP BY 1 ORDER BY 2 DESC
             """,
-            [lat - d, lat + d, lng - 1.7 * d, lng + 1.7 * d, lat, lat, lng, lat, lng, lat],
-        ).fetchone()
-        return self._postcode(str(row[0]).upper()) if row else None
+            [street_key, ow],
+        ).fetchall()
+        total = sum(int(r[1]) for r in rows)
+        return str(rows[0][0]) if rows and total and int(rows[0][1]) / total >= 0.97 else None
 
     def _outward(self, ow: str) -> str | None:
         if ow not in self._ow:
@@ -5705,7 +5710,7 @@ class _CouncilResolver:
             self._ow[ow] = str(rows[0][0]) if rows and total and int(rows[0][1]) / total >= 0.97 else None
         return self._ow[ow]
 
-    def resolve(self, outward: str | None, inward: str | None, lat: Any, lng: Any) -> str | None:
+    def resolve(self, outward: str | None, inward: str | None, street_key: str | None = None) -> str | None:
         if not self.ok:
             return None
         ow = (outward or "").strip().upper()
@@ -5713,14 +5718,12 @@ class _CouncilResolver:
             c = self._postcode(f"{ow} {str(inward).strip().upper()}")
             if c:
                 return c
-        try:
-            if lat is not None and lng is not None and not (pd.isna(lat) or pd.isna(lng)):
-                c = self._pin(float(lat), float(lng))
-                if c:
-                    return c
-        except Exception:
-            pass
-        return self._outward(ow) if ow else None
+        if not ow:
+            return None
+        c = self._outward(ow)
+        if c is None and street_key:
+            c = self.street(str(street_key), ow)
+        return c
 
 
 def export_static_site(

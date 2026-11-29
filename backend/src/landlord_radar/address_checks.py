@@ -1,30 +1,29 @@
-"""Double-checks on an advert's street, using its map pin.
+"""Double-checks on an advert's street.
 
 OpenRent adverts give a street name and a postcode district, plus a map pin. The street
 name is parsed text and can be wrong (a misspelling, a district or building name, a
-same-named street elsewhere); the pin is independent evidence of where the home is.
-Real pins sit close to the street they name: median 3 m, 90% within 19 m, 99% within
-150 m (measured on 10,867 adverts whose street is in the EPC register).
+same-named street elsewhere). The map pin isn't necessarily where the home is, so it is
+never used to decide anything about a home: it only directs the search (where Street
+View looks first), and it can hold a claim back, never make one.
 
 Two checks survived testing (scripts/address_checks_eval.py, data/audits/
-address_checks_eval.json), against licensed houses and houses on unlicensed streets
-with simulated pins:
+address_checks_eval.json), against licensed houses and houses on unlicensed streets:
 
-* Pin-street agreement. The advert's street must pass within PIN_STREET_MAX_M of the pin
-  before anything is claimed about "this street". When the advert named the wrong
-  street, the street-wide check called a licensed house unlicensed 55% of the time;
-  with this check, 1%. Detection on genuinely unlicensed streets fell 0.7 points.
-* Misspelling repair near the pin. An advert street that isn't a street in its district
-  is replaced by the most similar street name (rapidfuzz ratio >= REPAIR_MIN_RATIO)
-  among streets within REPAIR_RADIUS_M of the pin. Misspelt adverts on unlicensed
-  streets went from 4% checkable to 78%; licensed misspelt ones were wrongly called
-  unlicensed 0.17% of the time.
+* Pin-street disagreement holds a claim back. If the pin is more than PIN_STREET_MAX_M
+  from the street the advert names, nothing is claimed about "this street" (real pins
+  sit within 19 m of their named street 90% of the time). When an advert named the
+  wrong street, the street-wide check called a licensed house unlicensed 55% of the
+  time; with this brake, 1%. It only ever removes a claim.
+* Misspelling repair across the district. An advert street that isn't a street in its
+  district is replaced by the most similar street name in that district (rapidfuzz ratio
+  >= REPAIR_MIN_RATIO, at least REPAIR_MIN_LEAD ahead of the next one). The pin plays no
+  part. Misspelt adverts on unlicensed streets went from 4% checkable to 75%; licensed
+  misspelt ones were wrongly called unlicensed 0.14% of the time (0.34% when the pin
+  was used to choose, so it was dropped).
 
-Torn down after the same test: district agreement (no gain beyond the pin check), a
-parse-error lint (lost a quarter of detection), a fuzzy pass over licence street names
-(no measurable gain), counting licences within 50 m of the pin (worse than the pin
-check), a nearest-street vote (lost 18 points of detection) and re-keying register
-streets from their postcode (no gain beyond postcode matching in the licence lookup).
+Torn down after the same test: district agreement, a parse-error lint, a fuzzy pass over
+licence street names, counting licences near the pin, a nearest-street vote and
+re-keying register streets from their postcode.
 """
 
 from __future__ import annotations
@@ -35,8 +34,8 @@ from collections import defaultdict
 from typing import Any
 
 PIN_STREET_MAX_M = 150.0
-REPAIR_RADIUS_M = 200.0
 REPAIR_MIN_RATIO = 85
+REPAIR_MIN_LEAD = 5  # the best spelling must beat the next street in the district by this much
 _M_LAT = 110574.0
 
 
@@ -50,6 +49,7 @@ class StreetGeo:
     def __init__(self, conn, districts: set[str]):
         self.street_pts: dict[tuple[str, str], list[tuple[float, float]]] = defaultdict(list)
         self.grid: dict[tuple[float, float], list[tuple[str, str, float, float]]] = defaultdict(list)
+        self._by_ow: dict[str, list[str]] = {}
         districts = {d for d in districts if d}
         if not districts:
             return
@@ -64,6 +64,11 @@ class StreetGeo:
 
     def knows(self, street_key: str | None, outward: str | None) -> bool:
         return (street_key, outward) in self.street_pts
+
+    def streets_in(self, outward: str) -> list[str]:
+        if outward not in self._by_ow:
+            self._by_ow[outward] = sorted(sk for (sk, ow) in self.street_pts if ow == outward)
+        return self._by_ow[outward]
 
     def street_distance(self, street_key: str, outward: str, lat: float, lng: float) -> float | None:
         pts = self.street_pts.get((street_key, outward))
@@ -98,12 +103,14 @@ def check_listings(conn, listings: list) -> tuple[list, dict[str, Any]]:
         update: dict[str, Any] = {}
         key = a.street_key
         if not geo.knows(key, a.postcode_outward) and a.primary_number is None:
-            near = geo.streets_near(l.lat, l.lng, REPAIR_RADIUS_M, a.postcode_outward)
-            best = process.extractOne(key, near, scorer=fuzz.ratio) if near else None
-            if best and best[1] >= REPAIR_MIN_RATIO:
-                update["address"] = dataclasses.replace(a, street_key=best[0])
+            # The whole district, not the pin's surroundings: the pin only directs the
+            # search. Accept only an unambiguous close spelling.
+            cands = process.extract(key, geo.streets_in(a.postcode_outward), scorer=fuzz.ratio, limit=2)
+            if cands and cands[0][1] >= REPAIR_MIN_RATIO and (
+                    len(cands) < 2 or cands[1][1] < cands[0][1] - REPAIR_MIN_LEAD):
+                update["address"] = dataclasses.replace(a, street_key=cands[0][0])
                 update["street_repaired_from"] = key
-                key = best[0]
+                key = cands[0][0]
                 n_rep += 1
         d = geo.street_distance(key, a.postcode_outward, l.lat, l.lng)
         if d is not None:

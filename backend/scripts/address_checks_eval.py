@@ -165,6 +165,9 @@ def main() -> int:
         known.add((sk, ow))
         if iw:
             pcs[(sk, ow)].add((ow, iw))
+    district_streets = defaultdict(set)
+    for sk, ow in known:
+        district_streets[ow].add(sk)
     lic_keys_by_ow = defaultdict(set)
     for r in lic_df.itertuples():
         if isinstance(r.street_key, str) and isinstance(r.postcode_outward, str):
@@ -245,7 +248,12 @@ def main() -> int:
     def verdict(text, ow, pin, ideas, g):
         a = normalise_address(text)
         la, ln = pin
-        repair = next((x for x in ideas if x.startswith("fuzzy_repair")), None)
+        if "fuzzy_repair_district" in ideas and (a.street_key, a.postcode_outward) not in known and a.street_key:
+            # The whole district, no pin: only an unambiguous close spelling.
+            cands = process.extract(a.street_key, district_streets.get(a.postcode_outward, ()), scorer=fuzz.ratio, limit=2)
+            if cands and cands[0][1] >= 85 and (len(cands) < 2 or cands[1][1] < cands[0][1] - 5):
+                a = normalise_address(f"{cands[0][0]}, {a.postcode_outward}")
+        repair = next((x for x in ideas if x.startswith("fuzzy_repair") and x != "fuzzy_repair_district"), None)
         if repair and (a.street_key, a.postcode_outward) not in known and a.street_key:
             thr, rad = (90, 60) if repair == "fuzzy_repair_strict" else (85, 200)
             near = {sk for _, sk, o in g.near(la, ln, rad) if o == a.postcode_outward}
@@ -289,6 +297,7 @@ def main() -> int:
         "6_nearest_street_vote": {"nearest_street"},
         "7_register_key_repair": {"register_repair"},
         "keep_1+4b": {"pin_street", "fuzzy_repair"},
+        "1+repair_district_no_pin": {"pin_street", "fuzzy_repair_district"},
         "keep_1+4b_strict": {"pin_street", "fuzzy_repair_strict"},
         "all_cheap_1+2+4a+4b_strict": {"pin_street", "district", "fuzzy_licence", "fuzzy_repair_strict"},
     }

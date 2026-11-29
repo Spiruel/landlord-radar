@@ -130,7 +130,7 @@ def load_listing_frame(conn, run_id: str | None = None) -> pd.DataFrame:
 def attach_council(conn, df: pd.DataFrame) -> pd.DataFrame:
     """Each advert's council, by the published resolver's order: full postcode, then the
     postcode district where one council holds 97%+ of it (both in bulk), then the
-    nearest EPC address to the pin for the rest (cached on a ~100 m grid)."""
+    advert's street (cached per street). The map pin is never used."""
     from landlord_radar.webapp import _CouncilResolver
 
     df = df.copy()
@@ -146,13 +146,13 @@ def attach_council(conn, df: pd.DataFrame) -> pd.DataFrame:
     res = _CouncilResolver(conn)
     cache: dict[tuple, str | None] = {}
     out = []
-    for o, i, la, ln in zip(df["postcode_outward"], df["postcode_inward"], df["lat"], df["lng"]):
+    for o, i, sk in zip(df["postcode_outward"], df["postcode_inward"], df["street_key"]):
         c = by_pc.get(f"{o} {i}") if o and i else None
         c = c or (by_ow.get(o) if o else None)
-        if c is None and res.ok and la == la and ln == ln and la is not None:
-            key = (round(float(la), 3), round(float(ln), 3))
+        if c is None and res.ok and o and isinstance(sk, str) and sk:
+            key = (sk, o)
             if key not in cache:
-                cache[key] = res._pin(float(la), float(ln))
+                cache[key] = res.street(sk, o)
             c = cache[key]
         out.append(c or "Unresolved")
     df["council"] = out

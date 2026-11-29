@@ -76,6 +76,16 @@ change and an explicit note in the commit message.
 8. **British English in code comments, docstrings and prose.** Existing code
    uses `normalise`, `licence`, `analyse`.
 
+9. **The map pin directs the search; it never decides.** An OpenRent pin isn't
+   necessarily where the home is. It may order where Street View looks first, and
+   it may hold a claim back (`address_checks.pin_agrees`: no street-wide claim when
+   the pin is over 150 m from the named street), but it must never choose the house
+   a finding is about, raise an identity, pick the council, or repair a street name.
+   The same goes for the camera ray from the advert's own Street View view: an
+   address, door or EPC from it counts only after a photo or house-number match
+   confirms it (`status == "confirmed_match"`). The pin -> nearest building route
+   (`uprn.geo_match_epc`) is not passed to triage for this reason.
+
 ## Known limitations, already documented
 
 Do not "fix" these silently or treat them as bugs without reading the README

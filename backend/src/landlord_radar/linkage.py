@@ -567,9 +567,10 @@ def absence_posterior(
             snapshot_date=eff_snapshot,
         )
 
-    if n_lic == 0 and street_known is False and not no_coverage:
-        # "No licence on this street" means nothing when the street itself can't be
-        # found in this district: the advert may name a district ("Clifton, BS8"), a
+    if street_known is False and not no_coverage and (n_lic == 0 or addr.is_street_only):
+        # "No licence on this street" (or "every licence here is too small for it")
+        # means nothing when the street itself can't be found in this district, or the
+        # map pin disagrees with it: the advert may name a district ("Clifton, BS8"), a
         # building, a misspelling or a street with its town attached. Only the base
         # rate is left, as for any advert we can't place.
         return AbsenceEvidence(

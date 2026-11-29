@@ -149,3 +149,14 @@ def test_triage_flags_unlicensed_or_over_licence_at_the_weaker_breach():
     res = triage_listing(listing, idx, lics, [], council="Leeds")
     f = next(f for f in res.flags if f.kind is FlagKind.NO_LICENCE_MANDATORY)
     assert f.severity is Severity.STRONG and f.p_breach <= 0.55 and "s.72(2)" in f.statute
+
+
+def test_too_small_licences_make_no_claim_on_a_street_we_cannot_trust():
+    from landlord_radar.linkage import absence_posterior
+    from landlord_radar.normalise import normalise_address
+
+    idx, lics = _street_index([(4, 4), (10, 3)])
+    addr = normalise_address("Oak Road, Leeds LS6")
+    assert absence_posterior(addr, idx, licences=lics, occupants=8).over_licence_only
+    held = absence_posterior(addr, idx, licences=lics, occupants=8, street_known=False)
+    assert not held.over_licence_only and held.is_street_level_only
