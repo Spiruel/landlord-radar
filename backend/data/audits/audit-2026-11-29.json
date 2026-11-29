@@ -1,5 +1,5 @@
 {
- "generated": "2026-11-29T20:01:34+00:00",
+ "generated": "2026-11-29T21:11:26+00:00",
  "run_id": "run-20261129T195444Z",
  "n_adverts": 13975,
  "landlord_placebo": {
@@ -2024,29 +2024,33 @@
    },
    {
     "council": "Birmingham",
-    "n": 398,
-    "false_strong": 1,
-    "lookup_miss": 1,
-    "rate": 0.0025,
-    "street_key_agreement": 0.9824,
+    "n": 397,
+    "false_strong": 2,
+    "lookup_miss": 2,
+    "rate": 0.005,
+    "street_key_agreement": 0.9849,
     "false_strong_examples": [
+     "Florence Buildings, B29",
      "Florence Buildings, B29"
     ],
     "disagreement_examples": [
-     "EPC 'florence bldgs' vs licence 'nan'",
-     "EPC 'russell rd' vs licence '- 63a russell rd'",
-     "EPC 'school ter' vs licence 'school ter hubert rd'"
+     "EPC 'bill slater house 10 hospital st' vs licence 'bill slater house'",
+     "EPC 'school ter' vs licence 'school ter hubert rd'",
+     "EPC '5a-7a' vs licence '- 7a birchfield rd'"
     ]
    },
    {
     "council": "Bristol, City of",
-    "n": 399,
+    "n": 400,
     "false_strong": 0,
     "lookup_miss": 0,
     "rate": 0.0,
-    "street_key_agreement": 1.0,
+    "street_key_agreement": 0.995,
     "false_strong_examples": [],
-    "disagreement_examples": []
+    "disagreement_examples": [
+     "EPC 'clyde house' vs licence 'clyde rd'",
+     "EPC 'auburn house' vs licence 'auburn rd'"
+    ]
    },
    {
     "council": "Greenwich",
@@ -2058,22 +2062,22 @@
     "false_strong_examples": [],
     "disagreement_examples": [
      "EPC 'wyatt point' vs licence 'wyatt point erebus dr'",
-     "EPC 'wyatt point' vs licence 'wyatt point erebus dr'",
-     "EPC 'tideslea tower' vs licence 'tideslea tower erebus dr'"
+     "EPC 'granary mansions' vs licence 'granary mansions erebus dr'",
+     "EPC 'sark tower' vs licence 'sark tower erebus dr'"
     ]
    },
    {
     "council": "Hackney",
     "n": 399,
     "false_strong": 0,
-    "lookup_miss": 1,
+    "lookup_miss": 0,
     "rate": 0.0,
-    "street_key_agreement": 0.6792,
+    "street_key_agreement": 0.7043,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'stanway ct' vs licence 'stanway ct geffrye estate'",
-     "EPC 'buxton ct' vs licence 'thoresby st'",
-     "EPC 'rubber studios' vs licence 'rubber studios wallis rd'"
+     "EPC 'finn house' vs licence 'finn house bevenden st'",
+     "EPC 'dekker house' vs licence 'dekker house dalston sq'",
+     "EPC 'morland estate' vs licence 'morland estate richmond rd'"
     ]
    },
    {
@@ -2085,51 +2089,51 @@
     "street_key_agreement": 0.6393,
     "false_strong_examples": [],
     "disagreement_examples": [
+     "EPC 'chelsea manor ct' vs licence 'chelsea manor ct chelsea manor st'",
      "EPC 'beaufort mansions' vs licence 'beaufort mansions beaufort st'",
-     "EPC 'thurloe ct' vs licence 'thurloe ct fulham rd'",
-     "EPC 'kings mansions' vs licence 'kings mansions lawrence st'"
+     "EPC 'beaufort mansions' vs licence 'beaufort mansions beaufort st'"
     ]
    },
    {
     "council": "Lambeth",
-    "n": 397,
+    "n": 400,
     "false_strong": 0,
     "lookup_miss": 0,
     "rate": 0.0,
-    "street_key_agreement": 0.7632,
+    "street_key_agreement": 0.7725,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'mcconnell house' vs licence 'mcconnell house deeley rd'",
-     "EPC 'leppoc rd' vs licence 'tremadoc rd'",
-     "EPC 'suffolk house' vs licence 'suffolk house rushcroft rd'"
+     "EPC 'glenshaw mansions' vs licence 'glenshaw mansions brixton rd'",
+     "EPC 'viney ct' vs licence 'viney ct 78'",
+     "EPC 'elmhurst mansions' vs licence 'elmhurst mansions edgeley rd'"
     ]
    },
    {
     "council": "Leicester",
-    "n": 392,
+    "n": 389,
     "false_strong": 0,
     "lookup_miss": 0,
     "rate": 0.0,
-    "street_key_agreement": 0.9235,
+    "street_key_agreement": 0.9434,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'wellington st' vs licence 'flat d wellington st'",
-     "EPC 'ave house' vs licence 'ave house college ave'",
-     "EPC 'london rd' vs licence 'victoria house london rd'"
+     "EPC 'green ln rd' vs licence 'first floor flat green ln rd'",
+     "EPC 'shoe & boot factory 39-41' vs licence 'flat 14 welford rd'",
+     "EPC 'western house 1 western rd' vs licence 'ground floor western rd'"
     ]
    },
    {
     "council": "Liverpool",
-    "n": 400,
+    "n": 399,
     "false_strong": 0,
-    "lookup_miss": 2,
+    "lookup_miss": 0,
     "rate": 0.0,
-    "street_key_agreement": 0.9825,
+    "street_key_agreement": 0.9749,
     "false_strong_examples": [],
     "disagreement_examples": [
      "EPC 'dean patey ct liverpool john moores university' vs licence 'dean patey ct'",
-     "EPC 'g1 - - 7 agnes jones house 1a catharine st' vs licence 'catharine st'",
-     "EPC 'seymour ter' vs licence 'seymour ter seymour st'"
+     "EPC 'spekeland rd' vs licence 'bedsits 2 spekeland rd'",
+     "EPC 'mostyn hall' vs licence 'mostyn hall gainsborough rd'"
     ]
    },
    {
@@ -2138,68 +2142,68 @@
     "false_strong": 0,
     "lookup_miss": 0,
     "rate": 0.0,
-    "street_key_agreement": 0.9975,
+    "street_key_agreement": 0.9925,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'bridgelea rd' vs licence 'bridgelea mews'"
+     "EPC 'bridgelea rd' vs licence 'bridgelea mews'",
+     "EPC 'bridgelea rd' vs licence 'bridgelea mews'",
+     "EPC 'osbourne rd' vs licence 'osborne rd'"
     ]
    },
    {
     "council": "Nottingham",
-    "n": 395,
+    "n": 397,
     "false_strong": 0,
     "lookup_miss": 0,
     "rate": 0.0,
-    "street_key_agreement": 0.9468,
+    "street_key_agreement": 0.9421,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'castle boulevard' vs licence 'lower ground floor'",
-     "EPC 'quays' vs licence 'regatta house'",
-     "EPC 'haydn rd' vs licence 'royal ct'"
+     "EPC 'windmill ln' vs licence 'burrows ct'",
+     "EPC 'nottingham one' vs licence 'nottingham one entrance a'",
+     "EPC 'bridal house' vs licence 'short hill'"
     ]
    },
    {
     "council": "Redbridge",
     "n": 398,
     "false_strong": 0,
-    "lookup_miss": 0,
+    "lookup_miss": 2,
     "rate": 0.0,
-    "street_key_agreement": 0.8191,
+    "street_key_agreement": 0.8593,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'memorial heights' vs licence 'memorial heights monarch way'",
-     "EPC 'vw' vs licence 'vw axon pl'",
-     "EPC 'heath ct' vs licence 'heath ct hollybush hill'"
+     "EPC 'dorchester ct' vs licence 'dorchester ct buckingham rd'",
+     "EPC 'ilford hill' vs licence 'valentines house 51-69'",
+     "EPC 'caxton pl' vs licence 'apartment 12'"
     ]
    },
    {
     "council": "Sheffield",
-    "n": 400,
-    "false_strong": 1,
-    "lookup_miss": 19,
-    "rate": 0.0025,
-    "street_key_agreement": 0.93,
-    "false_strong_examples": [
-     "Fitzalan Square, S1"
-    ],
+    "n": 399,
+    "false_strong": 0,
+    "lookup_miss": 11,
+    "rate": 0.0,
+    "street_key_agreement": 0.9499,
+    "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'norfolk pk rd' vs licence 'norfolk pk student villag'",
+     "EPC 'pk village' vs licence 'norfolk pk village'",
      "EPC 'norfolk pk rd' vs licence 'norfolk pk village'",
-     "EPC 'pk village' vs licence 'norfolk pk village'"
+     "EPC 'king st' vs licence 'floor 3 1-3 king st'"
     ]
    },
    {
     "council": "Southwark",
     "n": 399,
     "false_strong": 0,
-    "lookup_miss": 0,
+    "lookup_miss": 1,
     "rate": 0.0,
-    "street_key_agreement": 0.6441,
+    "street_key_agreement": 0.6692,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'baldock house' vs licence 'baldock house crawford estate crawford rd'",
-     "EPC 'fontenelle' vs licence 'fontenelle sceaux gdns'",
-     "EPC 'brenley house' vs licence 'brenley house tabard gdns estate tennis st'"
+     "EPC 'quadrangle cl' vs licence 'quadrangle cl leroy st'",
+     "EPC 'woodville house' vs licence 'woodville house st saviours estate grange wlk'",
+     "EPC 'strood house' vs licence 'strood house manciple st'"
     ]
    },
    {
@@ -2211,9 +2215,9 @@
     "street_key_agreement": 0.9583,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'windmill ln' vs licence 'windmilll ln'",
+     "EPC 'criterion st' vs licence 'criteron st'",
      "EPC 'norwood rd' vs licence 'norwod rd'",
-     "EPC 'heathland ter' vs licence 'heathland terace'"
+     "EPC 'windmill ln' vs licence 'windmilll ln'"
     ]
    },
    {
@@ -2225,9 +2229,9 @@
     "street_key_agreement": 0.9191,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'batten house' vs licence 'dr'",
-     "EPC 'leyton pk rd' vs licence '41'",
-     "EPC 'vanguard way' vs licence '1'"
+     "EPC 'calderon rd' vs licence '108'",
+     "EPC 'webster rd' vs licence '5'",
+     "EPC 'sopwith ave' vs licence 'blackhorse ln'"
     ]
    },
    {
@@ -2236,19 +2240,19 @@
     "false_strong": 0,
     "lookup_miss": 0,
     "rate": 0.0,
-    "street_key_agreement": 0.7487,
+    "street_key_agreement": 0.7437,
     "false_strong_examples": [],
     "disagreement_examples": [
-     "EPC 'shelley house' vs licence 'shelley house churchill gdns estate'",
-     "EPC 'ruskin house' vs licence 'ruskin house erasmus st'",
-     "EPC 'de quincey house' vs licence 'de quincey house lupus st'"
+     "EPC 'de quincey house' vs licence 'de quincey house lupus st'",
+     "EPC 'littleton house' vs licence 'littleton house lupus st'",
+     "EPC 'lutyens house' vs licence 'lutyens house churchill gdns estate'"
     ]
    }
   ],
   "n": 5543,
   "false_strong_rate": 0.0004,
-  "lookup_miss_rate": 0.0041,
-  "street_key_agreement": 0.8748,
+  "lookup_miss_rate": 0.0029,
+  "street_key_agreement": 0.8829,
   "ok": true,
   "note": "Covers registers whose licences link to an EPC UPRN in the same district."
  },
@@ -3137,177 +3141,178 @@
   "adverts_per_home": 1.147
  },
  "register_loss_stress": {
-  "n_houses": 2961,
+  "n_houses": 2968,
   "by_rate": [
    {
     "drop_rate": 0.1,
-    "false_strong_given_own_missing": 0.1699,
+    "false_strong_given_own_missing": 0.1614,
     "ci95": [
-     0.1568,
-     0.1838
+     0.1486,
+     0.1751
     ],
-    "expected_false_accusations_per_licensed_house": 0.017,
+    "expected_false_accusations_per_licensed_house": 0.0161,
     "by_council": {
      "Barking and Dagenham": 0.6483,
-     "Birmingham": 0.09,
-     "Bristol, City of": 0.0653,
+     "Birmingham": 0.125,
+     "Bristol, City of": 0.075,
      "Greenwich": 0.9524,
-     "Hackney": 0.1005,
+     "Hackney": 0.0603,
      "Kensington and Chelsea": 0.7541,
-     "Lambeth": 0.1,
-     "Leicester": 0.1237,
-     "Liverpool": 0.0653,
-     "Manchester": 0.06,
+     "Lambeth": 0.095,
+     "Leicester": 0.1263,
+     "Liverpool": 0.0452,
+     "Manchester": 0.065,
      "Nottingham": 0.0,
-     "Redbridge": 0.005,
-     "Sheffield": 0.06,
-     "Southwark": 0.0859,
+     "Redbridge": 0.0151,
+     "Sheffield": 0.115,
+     "Southwark": 0.0508,
      "Stockport": 0.65,
-     "Waltham Forest": 0.2926,
-     "Westminster": 0.102
+     "Waltham Forest": 0.159,
+     "Westminster": 0.0816
     }
    },
    {
     "drop_rate": 0.25,
-    "false_strong_given_own_missing": 0.1793,
+    "false_strong_given_own_missing": 0.1718,
     "ci95": [
-     0.1659,
-     0.1936
+     0.1587,
+     0.1858
     ],
-    "expected_false_accusations_per_licensed_house": 0.0448,
+    "expected_false_accusations_per_licensed_house": 0.043,
     "by_council": {
      "Barking and Dagenham": 0.6483,
-     "Birmingham": 0.095,
-     "Bristol, City of": 0.0704,
+     "Birmingham": 0.15,
+     "Bristol, City of": 0.075,
      "Greenwich": 0.9524,
-     "Hackney": 0.1457,
+     "Hackney": 0.0754,
      "Kensington and Chelsea": 0.7541,
-     "Lambeth": 0.12,
-     "Leicester": 0.1237,
-     "Liverpool": 0.0754,
-     "Manchester": 0.065,
-     "Nottingham": 0.005,
-     "Redbridge": 0.005,
-     "Sheffield": 0.075,
-     "Southwark": 0.101,
+     "Lambeth": 0.125,
+     "Leicester": 0.1465,
+     "Liverpool": 0.0553,
+     "Manchester": 0.08,
+     "Nottingham": 0.0051,
+     "Redbridge": 0.0251,
+     "Sheffield": 0.125,
+     "Southwark": 0.0609,
      "Stockport": 0.6333,
-     "Waltham Forest": 0.3138,
-     "Westminster": 0.1071
+     "Waltham Forest": 0.1641,
+     "Westminster": 0.0918
     }
    },
    {
     "drop_rate": 0.5,
-    "false_strong_given_own_missing": 0.2172,
+    "false_strong_given_own_missing": 0.2109,
     "ci95": [
-     0.2027,
-     0.2324
+     0.1966,
+     0.226
     ],
-    "expected_false_accusations_per_licensed_house": 0.1086,
+    "expected_false_accusations_per_licensed_house": 0.1055,
     "by_council": {
      "Barking and Dagenham": 0.6759,
-     "Birmingham": 0.15,
-     "Bristol, City of": 0.1005,
+     "Birmingham": 0.175,
+     "Bristol, City of": 0.09,
      "Greenwich": 0.9683,
-     "Hackney": 0.1457,
+     "Hackney": 0.0804,
      "Kensington and Chelsea": 0.8197,
-     "Lambeth": 0.16,
-     "Leicester": 0.1649,
-     "Liverpool": 0.0854,
-     "Manchester": 0.12,
-     "Nottingham": 0.0151,
-     "Redbridge": 0.035,
-     "Sheffield": 0.15,
-     "Southwark": 0.1465,
+     "Lambeth": 0.17,
+     "Leicester": 0.1616,
+     "Liverpool": 0.0804,
+     "Manchester": 0.1,
+     "Nottingham": 0.0051,
+     "Redbridge": 0.0302,
+     "Sheffield": 0.215,
+     "Southwark": 0.1574,
      "Stockport": 0.6917,
-     "Waltham Forest": 0.367,
-     "Westminster": 0.148
+     "Waltham Forest": 0.2872,
+     "Westminster": 0.1327
     }
    }
   ]
  },
  "address_variant_robustness": {
-  "n_houses": 2322,
+  "n_houses": 2319,
   "variants": {
    "as_written": {
-    "false_strong": 3,
-    "rate": 0.0013,
-    "abstain_rate": 0.0026,
+    "false_strong": 5,
+    "rate": 0.0022,
+    "abstain_rate": 0.0043,
     "examples": [
      "Florence Buildings, B29",
-     "Provost Street, N1",
-     "Reginald Sorenson House, E11"
+     "Florence Buildings, B29",
+     "Provost Street, N1"
     ],
     "ok": true
    },
    "abbreviation": {
-    "false_strong": 3,
-    "rate": 0.0013,
-    "abstain_rate": 0.0026,
+    "false_strong": 5,
+    "rate": 0.0022,
+    "abstain_rate": 0.0043,
     "examples": [
      "Florence Buildings, B29",
-     "Provost St, N1",
-     "Reginald Sorenson House, E11"
+     "Florence Buildings, B29",
+     "Provost St, N1"
     ],
     "ok": true
    },
    "town_with_comma": {
-    "false_strong": 3,
-    "rate": 0.0013,
-    "abstain_rate": 0.0026,
+    "false_strong": 5,
+    "rate": 0.0022,
+    "abstain_rate": 0.0043,
     "examples": [
      "Florence Buildings, Birmingham, B29",
-     "Provost Street, London, N1",
-     "Reginald Sorenson House, London, E11"
+     "Florence Buildings, Birmingham, B29",
+     "Provost Street, London, N1"
     ],
     "ok": true
    },
    "town_no_comma": {
-    "false_strong": 2,
-    "rate": 0.0009,
-    "abstain_rate": 0.1305,
+    "false_strong": 4,
+    "rate": 0.0017,
+    "abstain_rate": 0.1251,
     "examples": [
+     "Florence Buildings Birmingham, B29",
      "Florence Buildings Birmingham, B29",
      "Provost Street London, N1"
     ],
     "ok": true
    },
    "upper_case": {
-    "false_strong": 3,
-    "rate": 0.0013,
-    "abstain_rate": 0.0026,
+    "false_strong": 5,
+    "rate": 0.0022,
+    "abstain_rate": 0.0043,
     "examples": [
      "FLORENCE BUILDINGS, B29",
-     "PROVOST STREET, N1",
-     "REGINALD SORENSON HOUSE, E11"
+     "FLORENCE BUILDINGS, B29",
+     "PROVOST STREET, N1"
     ],
     "ok": true
    },
    "no_apostrophes": {
-    "false_strong": 3,
-    "rate": 0.0013,
-    "abstain_rate": 0.0026,
+    "false_strong": 5,
+    "rate": 0.0022,
+    "abstain_rate": 0.0043,
     "examples": [
      "Florence Buildings, B29",
-     "Provost Street, N1",
-     "Reginald Sorenson House, E11"
+     "Florence Buildings, B29",
+     "Provost Street, N1"
     ],
     "ok": true
    },
    "leading_the": {
-    "false_strong": 3,
-    "rate": 0.0013,
-    "abstain_rate": 0.0039,
+    "false_strong": 5,
+    "rate": 0.0022,
+    "abstain_rate": 0.0043,
     "examples": [
      "The Florence Buildings, B29",
-     "The Provost Street, N1",
-     "The Reginald Sorenson House, E11"
+     "The Florence Buildings, B29",
+     "The Provost Street, N1"
     ],
     "ok": true
    },
    "one_letter_typo": {
     "false_strong": 0,
     "rate": 0.0,
-    "abstain_rate": 0.9466,
+    "abstain_rate": 0.9478,
     "examples": [],
     "ok": true
    }
@@ -3362,8 +3367,8 @@
     "homes_with_any_positive": 38,
     "homes_with_mixed_verdicts": 24,
     "disagreement_among_positive_homes": 0.6316,
-    "chance_mixed": 44.9,
-    "kappa_like": 0.466,
+    "chance_mixed": 44.6,
+    "kappa_like": 0.462,
     "examples": [
      "B15|cambridge cres|satnam s.|Birmingham|6|House",
      "B16|mead ave|abbas h.|Birmingham|6|House",
@@ -3374,8 +3379,8 @@
     "homes_with_any_positive": 31,
     "homes_with_mixed_verdicts": 17,
     "disagreement_among_positive_homes": 0.5484,
-    "chance_mixed": 30.8,
-    "kappa_like": 0.448,
+    "chance_mixed": 31.0,
+    "kappa_like": 0.452,
     "examples": [
      "B15|cambridge cres|satnam s.|Birmingham|6|House",
      "B16|mead ave|abbas h.|Birmingham|6|House",
@@ -3386,8 +3391,8 @@
     "homes_with_any_positive": 113,
     "homes_with_mixed_verdicts": 76,
     "disagreement_among_positive_homes": 0.6726,
-    "chance_mixed": 108.6,
-    "kappa_like": 0.3,
+    "chance_mixed": 108.7,
+    "kappa_like": 0.301,
     "examples": [
      "B15|cambridge cres|satnam s.|Birmingham|6|House",
      "B15|leasow dr|crossroads housing & support c.|Birmingham|5|House",
@@ -3410,7 +3415,7 @@
     ],
     "licence_strong": 0.0114,
     "street_in_epc": 0.7955,
-    "street_has_licences": 0.3379
+    "street_has_licences": 0.339
    },
    {
     "rent_quintile": 2,
@@ -3422,31 +3427,31 @@
     ],
     "licence_strong": 0.0125,
     "street_in_epc": 0.7953,
-    "street_has_licences": 0.3494
+    "street_has_licences": 0.3482
    },
    {
     "rent_quintile": 3,
     "n": 2572,
-    "flagged": 0.0159,
+    "flagged": 0.0156,
     "flagged_ci95": [
-     0.0118,
-     0.0216
+     0.0114,
+     0.0211
     ],
     "licence_strong": 0.0124,
     "street_in_epc": 0.806,
-    "street_has_licences": 0.3367
+    "street_has_licences": 0.3359
    },
    {
     "rent_quintile": 4,
     "n": 2570,
-    "flagged": 0.0167,
+    "flagged": 0.0171,
     "flagged_ci95": [
-     0.0124,
-     0.0225
+     0.0128,
+     0.0229
     ],
     "licence_strong": 0.0128,
     "street_in_epc": 0.8105,
-    "street_has_licences": 0.3599
+    "street_has_licences": 0.3603
    },
    {
     "rent_quintile": 5,
@@ -3458,21 +3463,21 @@
     ],
     "licence_strong": 0.008,
     "street_in_epc": 0.8111,
-    "street_has_licences": 0.3659
+    "street_has_licences": 0.3663
    }
   ],
   "note": "Quintile 1 = cheapest fifth of lets of that size in that council.",
   "trend_flagged": {
-   "corr_with_rent_quintile": -0.0144,
-   "p_two_sided": 0.0889
+   "corr_with_rent_quintile": -0.0139,
+   "p_two_sided": 0.0799
   },
   "trend_licence_strong": {
    "corr_with_rent_quintile": -0.0085,
-   "p_two_sided": 0.2977
+   "p_two_sided": 0.2517
   },
   "trend_street_in_epc": {
    "corr_with_rent_quintile": 0.0165,
-   "p_two_sided": 0.002
+   "p_two_sided": 0.004
   }
  },
  "failures": []

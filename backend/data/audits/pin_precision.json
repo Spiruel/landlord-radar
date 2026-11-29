@@ -1,0 +1,835 @@
+{
+ "n_adverts": 117,
+ "pi": 0.286,
+ "sigma_m": 5,
+ "pi_95": [
+  0.213,
+  0.367
+ ],
+ "loglik_gain_vs_street_only": 48.1,
+ "true_house_nearest_share": 0.231,
+ "true_house_top3_share": 0.333,
+ "chance_nearest_share": 0.026,
+ "median_dist_m": 43.9,
+ "cases": [
+  {
+   "listing_id": "openrent-1964373",
+   "door": 5,
+   "n_houses": 35,
+   "rank": 7,
+   "dist_m": 22.6
+  },
+  {
+   "listing_id": "openrent-2037720",
+   "door": 67,
+   "n_houses": 135,
+   "rank": 1,
+   "dist_m": 3.8
+  },
+  {
+   "listing_id": "openrent-2277285",
+   "door": 157,
+   "n_houses": 80,
+   "rank": 1,
+   "dist_m": 3.0
+  },
+  {
+   "listing_id": "openrent-2393830",
+   "door": 83,
+   "n_houses": 153,
+   "rank": 26,
+   "dist_m": 37.8
+  },
+  {
+   "listing_id": "openrent-2425076",
+   "door": 10,
+   "n_houses": 14,
+   "rank": 6,
+   "dist_m": 32.1
+  },
+  {
+   "listing_id": "openrent-2538672",
+   "door": 3,
+   "n_houses": 68,
+   "rank": 4,
+   "dist_m": 13.2
+  },
+  {
+   "listing_id": "openrent-2660011",
+   "door": 44,
+   "n_houses": 54,
+   "rank": 1,
+   "dist_m": 7.6
+  },
+  {
+   "listing_id": "openrent-2661059",
+   "door": 83,
+   "n_houses": 128,
+   "rank": 2,
+   "dist_m": 5.1
+  },
+  {
+   "listing_id": "openrent-2668492",
+   "door": 76,
+   "n_houses": 44,
+   "rank": 28,
+   "dist_m": 157.4
+  },
+  {
+   "listing_id": "openrent-2668518",
+   "door": 77,
+   "n_houses": 77,
+   "rank": 56,
+   "dist_m": 124.2
+  },
+  {
+   "listing_id": "openrent-2714345",
+   "door": 3,
+   "n_houses": 16,
+   "rank": 14,
+   "dist_m": 48.0
+  },
+  {
+   "listing_id": "openrent-2717359",
+   "door": 2,
+   "n_houses": 12,
+   "rank": 1,
+   "dist_m": 0.4
+  },
+  {
+   "listing_id": "openrent-2731651",
+   "door": 15,
+   "n_houses": 54,
+   "rank": 47,
+   "dist_m": 171.8
+  },
+  {
+   "listing_id": "openrent-2770899",
+   "door": 4,
+   "n_houses": 29,
+   "rank": 26,
+   "dist_m": 55.9
+  },
+  {
+   "listing_id": "openrent-2822002",
+   "door": 31,
+   "n_houses": 30,
+   "rank": 29,
+   "dist_m": 51.4
+  },
+  {
+   "listing_id": "openrent-2855188",
+   "door": 5,
+   "n_houses": 128,
+   "rank": 127,
+   "dist_m": 407.0
+  },
+  {
+   "listing_id": "openrent-2875043",
+   "door": 20,
+   "n_houses": 48,
+   "rank": 41,
+   "dist_m": 98.6
+  },
+  {
+   "listing_id": "openrent-2880469",
+   "door": 21,
+   "n_houses": 73,
+   "rank": 17,
+   "dist_m": 34.2
+  },
+  {
+   "listing_id": "openrent-2899391",
+   "door": 107,
+   "n_houses": 99,
+   "rank": 14,
+   "dist_m": 38.4
+  },
+  {
+   "listing_id": "openrent-2902787",
+   "door": 23,
+   "n_houses": 49,
+   "rank": 1,
+   "dist_m": 1.1
+  },
+  {
+   "listing_id": "openrent-2903777",
+   "door": 1,
+   "n_houses": 14,
+   "rank": 12,
+   "dist_m": 38.0
+  },
+  {
+   "listing_id": "openrent-2905517",
+   "door": 30,
+   "n_houses": 50,
+   "rank": 32,
+   "dist_m": 83.4
+  },
+  {
+   "listing_id": "openrent-2921532",
+   "door": 25,
+   "n_houses": 61,
+   "rank": 43,
+   "dist_m": 104.1
+  },
+  {
+   "listing_id": "openrent-2924304",
+   "door": 1,
+   "n_houses": 11,
+   "rank": 11,
+   "dist_m": 50.8
+  },
+  {
+   "listing_id": "openrent-2925828",
+   "door": 7,
+   "n_houses": 72,
+   "rank": 61,
+   "dist_m": 97.8
+  },
+  {
+   "listing_id": "openrent-2933491",
+   "door": 62,
+   "n_houses": 29,
+   "rank": 1,
+   "dist_m": 12.1
+  },
+  {
+   "listing_id": "openrent-2942278",
+   "door": 10,
+   "n_houses": 53,
+   "rank": 48,
+   "dist_m": 166.8
+  },
+  {
+   "listing_id": "openrent-2942452",
+   "door": 128,
+   "n_houses": 31,
+   "rank": 1,
+   "dist_m": 16.1
+  },
+  {
+   "listing_id": "openrent-2945417",
+   "door": 97,
+   "n_houses": 82,
+   "rank": 1,
+   "dist_m": 2.2
+  },
+  {
+   "listing_id": "openrent-2955342",
+   "door": 11,
+   "n_houses": 17,
+   "rank": 2,
+   "dist_m": 2.9
+  },
+  {
+   "listing_id": "openrent-2955614",
+   "door": 8,
+   "n_houses": 31,
+   "rank": 2,
+   "dist_m": 2.8
+  },
+  {
+   "listing_id": "openrent-2956230",
+   "door": 189,
+   "n_houses": 58,
+   "rank": 1,
+   "dist_m": 1.4
+  },
+  {
+   "listing_id": "openrent-2963194",
+   "door": 90,
+   "n_houses": 162,
+   "rank": 58,
+   "dist_m": 313.1
+  },
+  {
+   "listing_id": "openrent-2964801",
+   "door": 1,
+   "n_houses": 65,
+   "rank": 61,
+   "dist_m": 208.1
+  },
+  {
+   "listing_id": "openrent-2964960",
+   "door": 2,
+   "n_houses": 43,
+   "rank": 19,
+   "dist_m": 584.5
+  },
+  {
+   "listing_id": "openrent-2965821",
+   "door": 10,
+   "n_houses": 15,
+   "rank": 1,
+   "dist_m": 4.7
+  },
+  {
+   "listing_id": "openrent-2969373",
+   "door": 45,
+   "n_houses": 63,
+   "rank": 1,
+   "dist_m": 1.4
+  },
+  {
+   "listing_id": "openrent-2969551",
+   "door": 1,
+   "n_houses": 35,
+   "rank": 8,
+   "dist_m": 22.4
+  },
+  {
+   "listing_id": "openrent-2979518",
+   "door": 29,
+   "n_houses": 21,
+   "rank": 4,
+   "dist_m": 28.6
+  },
+  {
+   "listing_id": "openrent-2981487",
+   "door": 16,
+   "n_houses": 13,
+   "rank": 11,
+   "dist_m": 66.6
+  },
+  {
+   "listing_id": "openrent-2982429",
+   "door": 207,
+   "n_houses": 148,
+   "rank": 116,
+   "dist_m": 442.9
+  },
+  {
+   "listing_id": "openrent-2983641",
+   "door": 31,
+   "n_houses": 42,
+   "rank": 2,
+   "dist_m": 5.3
+  },
+  {
+   "listing_id": "openrent-2991412",
+   "door": 100,
+   "n_houses": 214,
+   "rank": 148,
+   "dist_m": 689.0
+  },
+  {
+   "listing_id": "openrent-2993466",
+   "door": 10,
+   "n_houses": 253,
+   "rank": 40,
+   "dist_m": 116.9
+  },
+  {
+   "listing_id": "openrent-2995659",
+   "door": 5,
+   "n_houses": 47,
+   "rank": 45,
+   "dist_m": 140.7
+  },
+  {
+   "listing_id": "openrent-3001343",
+   "door": 15,
+   "n_houses": 34,
+   "rank": 1,
+   "dist_m": 2.0
+  },
+  {
+   "listing_id": "openrent-3005862",
+   "door": 11,
+   "n_houses": 69,
+   "rank": 62,
+   "dist_m": 149.7
+  },
+  {
+   "listing_id": "openrent-3007323",
+   "door": 171,
+   "n_houses": 132,
+   "rank": 1,
+   "dist_m": 1.2
+  },
+  {
+   "listing_id": "openrent-3010622",
+   "door": 1,
+   "n_houses": 48,
+   "rank": 12,
+   "dist_m": 119.0
+  },
+  {
+   "listing_id": "openrent-3011766",
+   "door": 8,
+   "n_houses": 23,
+   "rank": 9,
+   "dist_m": 44.1
+  },
+  {
+   "listing_id": "openrent-3012313",
+   "door": 15,
+   "n_houses": 63,
+   "rank": 41,
+   "dist_m": 156.4
+  },
+  {
+   "listing_id": "openrent-3013562",
+   "door": 30,
+   "n_houses": 167,
+   "rank": 151,
+   "dist_m": 686.8
+  },
+  {
+   "listing_id": "openrent-3017630",
+   "door": 85,
+   "n_houses": 102,
+   "rank": 8,
+   "dist_m": 39.4
+  },
+  {
+   "listing_id": "openrent-3022492",
+   "door": 1,
+   "n_houses": 92,
+   "rank": 53,
+   "dist_m": 283.4
+  },
+  {
+   "listing_id": "openrent-3023990",
+   "door": 335,
+   "n_houses": 96,
+   "rank": 1,
+   "dist_m": 2.4
+  },
+  {
+   "listing_id": "openrent-3025492",
+   "door": 2,
+   "n_houses": 55,
+   "rank": 20,
+   "dist_m": 87.4
+  },
+  {
+   "listing_id": "openrent-3028637",
+   "door": 10,
+   "n_houses": 25,
+   "rank": 19,
+   "dist_m": 62.4
+  },
+  {
+   "listing_id": "openrent-3030339",
+   "door": 16,
+   "n_houses": 48,
+   "rank": 40,
+   "dist_m": 68.5
+  },
+  {
+   "listing_id": "openrent-3030465",
+   "door": 130,
+   "n_houses": 77,
+   "rank": 6,
+   "dist_m": 21.9
+  },
+  {
+   "listing_id": "openrent-3032656",
+   "door": 3,
+   "n_houses": 19,
+   "rank": 11,
+   "dist_m": 34.5
+  },
+  {
+   "listing_id": "openrent-3032699",
+   "door": 48,
+   "n_houses": 42,
+   "rank": 40,
+   "dist_m": 103.7
+  },
+  {
+   "listing_id": "openrent-3033010",
+   "door": 7,
+   "n_houses": 33,
+   "rank": 28,
+   "dist_m": 104.2
+  },
+  {
+   "listing_id": "openrent-3033649",
+   "door": 2,
+   "n_houses": 57,
+   "rank": 57,
+   "dist_m": 104.7
+  },
+  {
+   "listing_id": "openrent-3035200",
+   "door": 8,
+   "n_houses": 65,
+   "rank": 62,
+   "dist_m": 160.6
+  },
+  {
+   "listing_id": "openrent-3037530",
+   "door": 72,
+   "n_houses": 58,
+   "rank": 41,
+   "dist_m": 95.1
+  },
+  {
+   "listing_id": "openrent-3038305",
+   "door": 49,
+   "n_houses": 133,
+   "rank": 95,
+   "dist_m": 362.2
+  },
+  {
+   "listing_id": "openrent-3041210",
+   "door": 60,
+   "n_houses": 66,
+   "rank": 53,
+   "dist_m": 104.4
+  },
+  {
+   "listing_id": "openrent-3041275",
+   "door": 13,
+   "n_houses": 25,
+   "rank": 6,
+   "dist_m": 25.9
+  },
+  {
+   "listing_id": "openrent-3042441",
+   "door": 15,
+   "n_houses": 16,
+   "rank": 10,
+   "dist_m": 56.2
+  },
+  {
+   "listing_id": "openrent-3045012",
+   "door": 31,
+   "n_houses": 55,
+   "rank": 4,
+   "dist_m": 18.9
+  },
+  {
+   "listing_id": "openrent-3049097",
+   "door": 17,
+   "n_houses": 14,
+   "rank": 3,
+   "dist_m": 16.6
+  },
+  {
+   "listing_id": "openrent-3051566",
+   "door": 3,
+   "n_houses": 13,
+   "rank": 1,
+   "dist_m": 1.2
+  },
+  {
+   "listing_id": "openrent-3052480",
+   "door": 1,
+   "n_houses": 103,
+   "rank": 48,
+   "dist_m": 73.2
+  },
+  {
+   "listing_id": "openrent-3052567",
+   "door": 21,
+   "n_houses": 23,
+   "rank": 1,
+   "dist_m": 2.0
+  },
+  {
+   "listing_id": "openrent-3052593",
+   "door": 12,
+   "n_houses": 128,
+   "rank": 119,
+   "dist_m": 248.5
+  },
+  {
+   "listing_id": "openrent-3056596",
+   "door": 21,
+   "n_houses": 21,
+   "rank": 1,
+   "dist_m": 31.1
+  },
+  {
+   "listing_id": "openrent-3057891",
+   "door": 3,
+   "n_houses": 70,
+   "rank": 68,
+   "dist_m": 101.5
+  },
+  {
+   "listing_id": "openrent-3066495",
+   "door": 32,
+   "n_houses": 80,
+   "rank": 57,
+   "dist_m": 148.2
+  },
+  {
+   "listing_id": "openrent-3067519",
+   "door": 32,
+   "n_houses": 51,
+   "rank": 2,
+   "dist_m": 3.2
+  },
+  {
+   "listing_id": "openrent-3071451",
+   "door": 5,
+   "n_houses": 57,
+   "rank": 54,
+   "dist_m": 628.7
+  },
+  {
+   "listing_id": "openrent-3074527",
+   "door": 5,
+   "n_houses": 18,
+   "rank": 6,
+   "dist_m": 122.1
+  },
+  {
+   "listing_id": "openrent-3075385",
+   "door": 10,
+   "n_houses": 64,
+   "rank": 1,
+   "dist_m": 1.5
+  },
+  {
+   "listing_id": "openrent-3076460",
+   "door": 77,
+   "n_houses": 61,
+   "rank": 1,
+   "dist_m": 7.6
+  },
+  {
+   "listing_id": "openrent-3077707",
+   "door": 1,
+   "n_houses": 36,
+   "rank": 21,
+   "dist_m": 38.1
+  },
+  {
+   "listing_id": "openrent-3078234",
+   "door": 18,
+   "n_houses": 67,
+   "rank": 55,
+   "dist_m": 410.4
+  },
+  {
+   "listing_id": "openrent-3080149",
+   "door": 2,
+   "n_houses": 15,
+   "rank": 1,
+   "dist_m": 7.2
+  },
+  {
+   "listing_id": "openrent-3080167",
+   "door": 71,
+   "n_houses": 102,
+   "rank": 63,
+   "dist_m": 208.5
+  },
+  {
+   "listing_id": "openrent-3080181",
+   "door": 65,
+   "n_houses": 123,
+   "rank": 51,
+   "dist_m": 249.2
+  },
+  {
+   "listing_id": "openrent-3080191",
+   "door": 56,
+   "n_houses": 52,
+   "rank": 2,
+   "dist_m": 5.3
+  },
+  {
+   "listing_id": "openrent-3080833",
+   "door": 8,
+   "n_houses": 65,
+   "rank": 10,
+   "dist_m": 40.0
+  },
+  {
+   "listing_id": "openrent-3080881",
+   "door": 63,
+   "n_houses": 81,
+   "rank": 1,
+   "dist_m": 1.9
+  },
+  {
+   "listing_id": "openrent-3081705",
+   "door": 79,
+   "n_houses": 96,
+   "rank": 21,
+   "dist_m": 70.5
+  },
+  {
+   "listing_id": "openrent-3083615",
+   "door": 3,
+   "n_houses": 59,
+   "rank": 24,
+   "dist_m": 36.1
+  },
+  {
+   "listing_id": "openrent-3083637",
+   "door": 12,
+   "n_houses": 26,
+   "rank": 3,
+   "dist_m": 4.6
+  },
+  {
+   "listing_id": "openrent-3083963",
+   "door": 75,
+   "n_houses": 42,
+   "rank": 8,
+   "dist_m": 44.3
+  },
+  {
+   "listing_id": "openrent-3085448",
+   "door": 8,
+   "n_houses": 106,
+   "rank": 39,
+   "dist_m": 130.5
+  },
+  {
+   "listing_id": "openrent-3086224",
+   "door": 20,
+   "n_houses": 33,
+   "rank": 1,
+   "dist_m": 1.7
+  },
+  {
+   "listing_id": "openrent-3088405",
+   "door": 5,
+   "n_houses": 82,
+   "rank": 64,
+   "dist_m": 95.9
+  },
+  {
+   "listing_id": "openrent-3089196",
+   "door": 7,
+   "n_houses": 30,
+   "rank": 7,
+   "dist_m": 17.0
+  },
+  {
+   "listing_id": "openrent-3089380",
+   "door": 11,
+   "n_houses": 14,
+   "rank": 8,
+   "dist_m": 43.9
+  },
+  {
+   "listing_id": "openrent-3089685",
+   "door": 94,
+   "n_houses": 57,
+   "rank": 2,
+   "dist_m": 7.6
+  },
+  {
+   "listing_id": "openrent-3089692",
+   "door": 10,
+   "n_houses": 96,
+   "rank": 24,
+   "dist_m": 58.3
+  },
+  {
+   "listing_id": "openrent-3091455",
+   "door": 51,
+   "n_houses": 25,
+   "rank": 1,
+   "dist_m": 0.7
+  },
+  {
+   "listing_id": "openrent-3096162",
+   "door": 208,
+   "n_houses": 100,
+   "rank": 39,
+   "dist_m": 36.9
+  },
+  {
+   "listing_id": "openrent-3097121",
+   "door": 17,
+   "n_houses": 77,
+   "rank": 70,
+   "dist_m": 303.2
+  },
+  {
+   "listing_id": "openrent-3099932",
+   "door": 37,
+   "n_houses": 54,
+   "rank": 2,
+   "dist_m": 3.4
+  },
+  {
+   "listing_id": "openrent-3101272",
+   "door": 108,
+   "n_houses": 80,
+   "rank": 1,
+   "dist_m": 3.9
+  },
+  {
+   "listing_id": "openrent-3102667",
+   "door": 12,
+   "n_houses": 20,
+   "rank": 14,
+   "dist_m": 51.4
+  },
+  {
+   "listing_id": "openrent-3105457",
+   "door": 2,
+   "n_houses": 39,
+   "rank": 26,
+   "dist_m": 118.3
+  },
+  {
+   "listing_id": "openrent-3108809",
+   "door": 8,
+   "n_houses": 59,
+   "rank": 15,
+   "dist_m": 53.3
+  },
+  {
+   "listing_id": "openrent-3112214",
+   "door": 65,
+   "n_houses": 68,
+   "rank": 2,
+   "dist_m": 2.4
+  },
+  {
+   "listing_id": "openrent-3112871",
+   "door": 1,
+   "n_houses": 46,
+   "rank": 20,
+   "dist_m": 69.7
+  },
+  {
+   "listing_id": "openrent-3112920",
+   "door": 39,
+   "n_houses": 51,
+   "rank": 3,
+   "dist_m": 6.9
+  },
+  {
+   "listing_id": "openrent-3114954",
+   "door": 39,
+   "n_houses": 27,
+   "rank": 1,
+   "dist_m": 3.3
+  },
+  {
+   "listing_id": "openrent-3117388",
+   "door": 2,
+   "n_houses": 39,
+   "rank": 39,
+   "dist_m": 82.4
+  },
+  {
+   "listing_id": "openrent-3118404",
+   "door": 7,
+   "n_houses": 63,
+   "rank": 1,
+   "dist_m": 0.7
+  },
+  {
+   "listing_id": "openrent-3118701",
+   "door": 57,
+   "n_houses": 50,
+   "rank": 1,
+   "dist_m": 0.8
+  }
+ ]
+}
