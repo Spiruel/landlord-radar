@@ -187,14 +187,17 @@ cmd_pull() {
     cp "$db" "${db}.bak.$(date +%Y%m%dT%H%M%S)"
     echo "Backed up existing local hmo_properties.db before overwriting."
   fi
-  # --ignore-missing-args: some of these (csv/json exports, the log) may
-  # not exist yet on a fresh pi - skip them rather than erroring out.
-  rsync -avz --progress --ignore-missing-args \
-    "${PI_TARGET}:${PI_DIR}/${SCRAPER_DIR}/hmo_properties.db" \
-    "${PI_TARGET}:${PI_DIR}/${SCRAPER_DIR}/hmo_properties.csv" \
-    "${PI_TARGET}:${PI_DIR}/${SCRAPER_DIR}/hmo_properties.json" \
-    "${PI_TARGET}:${PI_DIR}/${SCRAPER_DIR}/${LOGFILE##*/}" \
-    "${REPO_ROOT}/${SCRAPER_DIR}/"
+  # Some of these (csv/json exports, the log) may not exist yet on a fresh
+  # pi. Copy the directory through include filters rather than naming each
+  # file, so a missing file just matches nothing. (--ignore-missing-args
+  # would do the same, but macOS's built-in rsync, openrsync, lacks it.)
+  rsync -avz --progress \
+    --include hmo_properties.db \
+    --include hmo_properties.csv \
+    --include hmo_properties.json \
+    --include "${LOGFILE##*/}" \
+    --exclude '*' \
+    "${PI_TARGET}:${PI_DIR}/${SCRAPER_DIR}/" "${REPO_ROOT}/${SCRAPER_DIR}/"
 }
 
 cmd_registers() {
@@ -229,11 +232,13 @@ cmd_pull_registers() {
   check_reachable
   local staging="${REPO_ROOT}/data/pi_registers"
   mkdir -p "$staging"
-  local remote=()
+  # All of these live directly in data/; include filters skip any that
+  # don't exist (macOS's openrsync has no --ignore-missing-args).
+  local filters=()
   for f in "${REG_FILES[@]}" data/registers_manifest.yaml "${REG_LOG}"; do
-    remote+=("${PI_TARGET}:${PI_DIR}/${f}")
+    filters+=(--include "${f#data/}")
   done
-  rsync -avz --ignore-missing-args "${remote[@]}" "${staging}/"
+  rsync -avz "${filters[@]}" --exclude '*' "${PI_TARGET}:${PI_DIR}/data/" "${staging}/"
   # Merge rather than overwrite: the local manifest may hold newer entries
   # (e.g. WDTK registers) than the pi's copy from the last push. Only take a
   # council's entry from the pi when its snapshot is newer, and move that
