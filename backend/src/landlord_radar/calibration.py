@@ -520,6 +520,58 @@ def vision_cluster_identity(
     return round(p_new, 4), note
 
 
+def vision_posterior_identity(
+    sv: dict[str, Any], *, p_old: float, p_in_set: float, requirement: str,
+) -> tuple[float, str] | None:
+    """Identity from Street View's photo-match probabilities over every house it viewed.
+
+    Street View often can't pick one house out of a terrace, but it does give each
+    viewed house a probability of being the one in the advert photo (the vision
+    posterior, fitted on the blind test). The finding's identity is the chance that the
+    advertised home is a house the finding holds for:
+
+        p = m * q + (1 - m) * p_old,   capped at CLUSTER_P_MAX
+
+    where m = p_in_set is the chance the home is among the houses viewed, q is the share
+    of photo probability on houses the finding holds for (no council licence, or EPC
+    band F/G), and p_old stands for the houses not viewed. It generalises the run rule
+    (vision_cluster_identity): a run of unlicensed next-door houses counts in full, a
+    run with one licensed house counts in proportion, and a photo that leans towards a
+    licensed house lowers the finding. When every viewed house fails the test, q = 1
+    however poorly vision separates look-alike terraces. Needs CLUSTER_MIN_CANDIDATES
+    houses viewed; returns None otherwise.
+    """
+    raw = sv.get("candidate_cluster")
+    if not raw:
+        return None
+    try:
+        info = json.loads(raw) if isinstance(raw, str) else dict(raw)
+    except (TypeError, ValueError):
+        return None
+    cands = [c for c in info.get("candidates") or [] if c.get("posterior") is not None]
+    if len(cands) < CLUSTER_MIN_CANDIDATES:
+        return None
+    total = sum(float(c["posterior"]) for c in cands) or 1.0
+
+    def holds(c: dict[str, Any]) -> bool:
+        if requirement == "unlicensed":
+            return c.get("licensed") is False
+        return str(c.get("epc_band") or "").upper() in ("F", "G")
+
+    q = sum(float(c["posterior"]) for c in cands if holds(c)) / total
+    m = _clamp(float(p_in_set), 0.0, 1.0)
+    p_new = min(CLUSTER_P_MAX, m * q + (1.0 - m) * _clamp(float(p_old), 0.0, 1.0))
+    run = vision_cluster_identity(sv, p_old=p_old, p_in_set=p_in_set, requirement=requirement)
+    if run is not None and p_new >= p_old:
+        note = run[1]  # "Street View narrows the advert photo to ..." (the published door run)
+    else:
+        what = "no council licence" if requirement == "unlicensed" else "an EPC of band F or G"
+        other = "hold a council licence" if requirement == "unlicensed" else "have an EPC of band E or better"
+        note = (f"Street View compared the advert photo with {len(cands)} houses on the street: {q:.0%} of the "
+                f"photo-match probability falls on houses with {what}, and {1 - q:.0%} on houses that {other}.")
+    return round(p_new, 4), note
+
+
 def _door_of(address: Any) -> tuple[str, str] | None:
     """The building's door number ("49 Gilroy Road" -> ("49", ""); "Flat 5, 6 Ullet Road" -> ("6", "")), or None."""
     canon = normalise_address(str(address or ""))
@@ -785,12 +837,11 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 p_id_eff *= 0.85
 
             if sv_status != "confirmed_match":
-                cl = vision_cluster_identity(sv, p_old=p_id_eff, p_in_set=top_p_id, requirement="unlicensed")
+                cl = vision_posterior_identity(sv, p_old=p_id_eff, p_in_set=top_p_id, requirement="unlicensed")
                 if cl is not None:
-                    # A stale register makes "none of them is licensed" provisional too.
-                    p_cl = cl[0] * (0.85 if is_prov_flag else 1.0)
-                    if p_cl > p_id_eff:
-                        p_id_eff, identity_note = p_cl, cl[1]
+                    # A stale register makes "none of them is licensed" provisional too. The
+                    # photo's probabilities can lower a finding as well as raise it.
+                    p_id_eff, identity_note = cl[0] * (0.85 if is_prov_flag else 1.0), cl[1]
 
             sol = p.get("street_over_licence")
             if sol and solid_sweep and kind.startswith("no_licence_"):
@@ -839,16 +890,15 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
         else:  # scope == "door"
             cl = None
             if kind == "mees_breach" and sv_status != "confirmed_match":
-                cl = vision_cluster_identity(
+                cl = vision_posterior_identity(
                     sv, p_old=0.05 if sv_status == "refuted_wrong_uprn" else top_p_id,
                     p_in_set=top_p_id, requirement="below_e",
                 )
             if cl is not None:
-                # Every house in the run is below band E, so the MEES finding stands even
-                # though the first suggested house may be the wrong one.
+                # Weighted by the photo's probabilities over the houses viewed, so the MEES
+                # finding can stand even though the first suggested house may be wrong, and
+                # falls when the photo leans towards houses rated E or better.
                 p_id_eff, identity_note = cl
-                if sv_status != "refuted_wrong_uprn":
-                    p_id_eff = max(p_id_eff, top_p_id)
             elif sv_status == "refuted_wrong_uprn":
                 p_id_eff = 0.05
                 sv_refuted_any = True

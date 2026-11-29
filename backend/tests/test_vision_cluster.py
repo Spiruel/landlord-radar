@@ -4,6 +4,7 @@ import json
 
 from landlord_radar.calibration import (
     CLUSTER_P_MAX,
+    vision_posterior_identity,
     prettify_property_text,
     recalibrate_property,
     vision_cluster_identity,
@@ -37,11 +38,14 @@ def test_consecutive_street_runs_step_by_one():
     assert sorted(views[i].door for i in run) == [5, 6, 7]
 
 
-def _sv(mass=0.8, n=8, licensed=False, below_e=False, status="ambiguous_terrace"):
+def _sv(mass=0.8, n=8, licensed=False, below_e=False, status="ambiguous_terrace", others_licensed=False):
     cluster = {"doors": [12, 14, 16], "addresses": ["12 Oak Road", "14 Oak Road", "16 Oak Road"], "street_key": "oak rd",
                "mass": mass, "any_licensed": licensed, "all_below_e": below_e}
+    run = [{"door": d, "posterior": mass / 3, "licensed": licensed, "epc_band": "F" if below_e else "C"} for d in (12, 14, 16)]
+    rest = [{"door": 20 + 2 * i, "posterior": (1 - mass) / max(n - 3, 1), "licensed": others_licensed, "epc_band": "C"}
+            for i in range(n - 3)]
     return {"status": status, "has_exterior_photo": True, "door_licensed": False, "evidence_summary": "",
-            "candidate_cluster": json.dumps({"n_candidates": n, "cluster": cluster, "candidates": []})}
+            "candidate_cluster": json.dumps({"n_candidates": n, "cluster": cluster, "candidates": run + rest})}
 
 
 def test_unlicensed_run_raises_identity_but_stays_below_a_single_match():
@@ -96,3 +100,42 @@ def test_street_names_are_written_out_in_public_text():
     assert p["evidence"] == ["4 room-ads on Oakfield Road (L6)"]
     assert p["epc_address"] == "12 Oakfield Road" and p["sv_verification"]["contrast_address"] == "14 Oakfield Road"
     assert p["street_key"] == "oakfield rd" and p["url"] == "https://x/oakfield rd"
+
+
+def test_photo_probabilities_weight_every_viewed_house():
+    # Run of three unlicensed houses holds 80%; the other five houses are licensed.
+    p, note = vision_posterior_identity(_sv(others_licensed=True), p_old=0.40, p_in_set=0.60, requirement="unlicensed")
+    assert abs(p - (0.6 * 0.8 + 0.4 * 0.40)) < 1e-3 and "12-16 Oak Road" in note
+    # Every viewed house unlicensed: holds whichever house it is, however vague the photo.
+    p_all, _ = vision_posterior_identity(_sv(mass=0.5), p_old=0.40, p_in_set=0.60, requirement="unlicensed")
+    assert abs(p_all - (0.6 + 0.4 * 0.40)) < 1e-3
+
+
+def test_a_run_with_a_licensed_house_still_counts_in_proportion():
+    # The run (80%) is licensed; the other houses (20%) aren't: only their share counts.
+    p, note = vision_posterior_identity(_sv(licensed=True), p_old=0.40, p_in_set=0.60, requirement="unlicensed")
+    assert abs(p - (0.6 * 0.2 + 0.4 * 0.40)) < 1e-3
+    assert "80% on houses that hold a council licence" in note
+
+
+def test_photo_leaning_to_a_licensed_house_lowers_the_finding():
+    p, _ = vision_posterior_identity(_sv(mass=0.9, licensed=True), p_old=0.80, p_in_set=0.90, requirement="unlicensed")
+    assert p < 0.80
+    assert vision_posterior_identity(_sv(n=4), p_old=0.4, p_in_set=0.6, requirement="unlicensed") is None
+
+
+def test_viewed_houses_are_rechecked_against_the_register_by_uprn():
+    from landlord_radar.store import connect
+    from landlord_radar.view_set import refresh_candidate_licences
+
+    conn = connect(":memory:")
+    # Filed under its operator's name, so no street or door match, but it carries the UPRN.
+    conn.execute("INSERT INTO licences (council, licence_id, street_key, postcode_outward, address_raw, scheme, uprn, "
+                 "snapshot_date) VALUES ('Bristol', 'L1', 'brandon trust', 'BS5', 'The Brandon Trust, 8 All Hallows Road', "
+                 "'mandatory', '86155', DATE '2026-11-01')")
+    sv = {"candidate_cluster": json.dumps({"n_candidates": 2, "cluster": {"doors": [8], "any_licensed": False},
+          "candidates": [{"door": 8, "uprn": "86155", "street_key": "all hallows rd", "posterior": 0.7, "licensed": False},
+                         {"door": 10, "uprn": "99", "street_key": "all hallows rd", "posterior": 0.3, "licensed": False}]})}
+    refresh_candidate_licences(conn, sv, "BS5")
+    info = json.loads(sv["candidate_cluster"])
+    assert [c["licensed"] for c in info["candidates"]] == [True, False] and info["cluster"]["any_licensed"] is True

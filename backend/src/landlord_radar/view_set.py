@@ -388,3 +388,36 @@ def door_licence_size(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], stree
     return {"units": int(row[1]),
             "max_persons": int(row[2]) if row[2] is not None else None,
             "licensed_rooms": int(row[3]) if row[3] is not None else None}
+
+
+def refresh_candidate_licences(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], outward: str | None) -> None:
+    """Re-check every house Street View viewed against the current register, in place.
+
+    The licence flags in candidate_cluster were written when Street View ran, by street
+    and door number only. A licence filed under another name ("The Brandon Trust, 8 All
+    Hallows Road") or found by its UPRN would be missed, and a missed licence would count
+    against the landlord in calibration.vision_posterior_identity. Looked up now by door
+    number and by UPRN (within the district).
+    """
+    raw = sv.get("candidate_cluster")
+    if not raw or not outward:
+        return
+    try:
+        info = json.loads(raw) if isinstance(raw, str) else dict(raw)
+    except (TypeError, ValueError):
+        return
+    cands = info.get("candidates") or []
+    by_street: dict[str, set[int]] = {}
+    uprns = _licensed_uprns(conn, [str(c["uprn"]) for c in cands if c.get("uprn")], outward)
+    for c in cands:
+        sk = c.get("street_key")
+        if sk and sk not in by_street:
+            by_street[sk] = _licensed(conn, sk, outward)[0]
+        door = c.get("door")
+        c["licensed"] = bool((door is not None and sk and int(door) in by_street.get(sk, set()))
+                             or (c.get("uprn") and str(c["uprn"]) in uprns))
+    cl = info.get("cluster") or {}
+    run = {d for d in cl.get("doors") or []}
+    if cl:
+        cl["any_licensed"] = any(c["licensed"] for c in cands if c.get("door") in run)
+    sv["candidate_cluster"] = json.dumps(info)

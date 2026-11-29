@@ -27,7 +27,7 @@ import pandas as pd
 
 from landlord_radar.address_checks import pin_agrees
 from landlord_radar.sv_assets import copy_published_assets, publish_evidence_assets
-from landlord_radar.view_set import door_licence_size, door_licence_status, view_set
+from landlord_radar.view_set import door_licence_size, door_licence_status, refresh_candidate_licences, view_set
 
 from fasthtml.common import (
     A,
@@ -5615,6 +5615,9 @@ def build_site_payload(
                 if sv["door_licensed"]:
                     sv["door_licence_size"] = door_licence_size(
                         conn, sv, prop.get("street_key"), prop.get("postcode_outward"))
+            # Every house Street View viewed, re-checked against the current register.
+            if sv and sv.get("candidate_cluster") and prop.get("postcode_outward"):
+                refresh_candidate_licences(conn, sv, prop.get("postcode_outward"))
             # Houses next door that a confirmed match's advert photo could also show.
             if sv and sv.get("status") == "confirmed_match":
                 vs = view_set(conn, sv, prop.get("street_key"), prop.get("postcode_outward"))
