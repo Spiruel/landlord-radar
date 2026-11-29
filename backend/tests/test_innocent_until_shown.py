@@ -102,3 +102,45 @@ def test_incomplete_register_scales_down_a_missing_mandatory_licence():
     f = _flag(res, "no_licence_mandatory")
     assert abs(f["p_breach"] - round(0.92 * 1293 / 2437, 4)) < 1e-3
     assert res["verdict_tier"] != "likely_illegal"
+
+
+def test_building_named_advert_sees_the_blocks_licences():
+    """'Key House, SE11' (advert) against '16, Key House Bowling Green Street' (register)."""
+    from landlord_radar.linkage import LicenceIndex, absence_posterior
+    from landlord_radar.normalise import normalise_address
+
+    idx = LicenceIndex()
+    idx.add("K16", normalise_address("16, Key House Bowling Green Street, London, SE11 5TT"))
+    advert = normalise_address("Key House, SE11")
+    assert idx.on_street(advert) == ["K16"]
+    ev = absence_posterior(advert, idx)
+    assert ev.licences_on_street == 1 and ev.is_street_level_only  # not "no licence on the street"
+    # A licence in another district never counts.
+    assert idx.on_street(normalise_address("Key House, SE1")) == []
+
+
+def test_no_licence_under_a_name_that_isnt_a_street_proves_nothing():
+    """'Clifton, BS8' names a district: zero licences keyed 'clifton' is not evidence."""
+    from landlord_radar.linkage import LicenceIndex, absence_posterior
+    from landlord_radar.normalise import normalise_address
+
+    idx = LicenceIndex()
+    idx.add("X", normalise_address("4 Whiteladies Road, Bristol BS8 2PH"))
+    advert = normalise_address("Clifton, BS8")
+    unknown = absence_posterior(advert, idx, street_known=False)
+    assert unknown.is_street_level_only and unknown.p_unlicensed < 0.5
+    known = absence_posterior(advert, idx, street_known=True)
+    assert known.licences_on_street == 0 and not known.is_street_level_only  # the old strong claim
+
+
+def test_street_advert_sees_licences_filed_under_a_building_or_a_postcode():
+    from landlord_radar.linkage import LicenceIndex
+    from landlord_radar.normalise import normalise_address
+
+    idx = LicenceIndex()
+    idx.add("V", normalise_address("3, Vaughan House Nelson Square, London, SE1 0QA"))
+    idx.add("C", normalise_address("12 Ixworth Place, London SW3 3QH"))
+    assert idx.on_street(normalise_address("Nelson Square, SE1")) == ["V"]
+    crompton = normalise_address("Crompton Court, SW3")
+    assert idx.on_street(crompton) == []
+    assert idx.on_street(crompton, {("SW3", "3QH")}) == ["C"]  # EPC homes in Crompton Court share SW3 3QH

@@ -630,8 +630,37 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             JOIN target_streets t ON t.street_key = e.street_key AND (t.postcode_outward = e.postcode_outward OR t.postcode_outward IS NULL)
             GROUP BY e.street_key, e.postcode_outward, door_id
         ),
+        target_pc AS (
+            -- Full postcodes of the EPC homes on each advert street: a licence sharing one
+            -- is counted on the street (a building filed under its street address, or a
+            -- spelling that differs between the register and the EPC record).
+            SELECT DISTINCT e.street_key, e.postcode_outward, e.postcode_inward
+            FROM epc_records e
+            JOIN target_streets t ON t.street_key = e.street_key AND t.postcode_outward = e.postcode_outward
+            WHERE e.postcode_inward IS NOT NULL
+        ),
+        lic_match AS (
+            -- Licences counted on each advert street (linkage.LicenceIndex.on_street): the
+            -- same key; a key that starts or ends with it in the same district (blocks of
+            -- flats and district names are keyed differently by registers and adverts);
+            -- or a full postcode shared with the street's EPC homes. Equality joins only:
+            -- an OR join here is a cross product.
+            SELECT t.street_key AS t_street, l.*
+            FROM licences l
+            JOIN target_streets t ON t.street_key = l.street_key
+             AND (t.postcode_outward = l.postcode_outward OR t.postcode_outward IS NULL)
+            UNION
+            SELECT t.street_key AS t_street, l.*
+            FROM licences l
+            JOIN target_streets t ON t.postcode_outward = l.postcode_outward
+            WHERE starts_with(l.street_key, t.street_key || ' ') OR ends_with(l.street_key, ' ' || t.street_key)
+            UNION
+            SELECT p.street_key AS t_street, l.*
+            FROM licences l
+            JOIN target_pc p ON p.postcode_outward = l.postcode_outward AND p.postcode_inward = l.postcode_inward
+        ),
         target_lic AS (
-            SELECT l.street_key, l.postcode_outward,
+            SELECT l.t_street AS street_key, l.postcode_outward,
                    coalesce(cast(l.primary_number as varchar), l.building_name, l.uprn) as door_id,
                    bool_or(l.scheme ILIKE '%mandatory%') as has_mandatory,
                    bool_or(l.scheme ILIKE '%additional%') as has_additional,
@@ -641,9 +670,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                    max(l.max_persons) as lic_max_persons,
                    max(l.licensed_rooms) as lic_rooms,
                    count(DISTINCT coalesce(l.sub_building, '')) as n_licences  -- separate units (flats); a renewal is the same unit
-            FROM licences l
-            JOIN target_streets t ON t.street_key = l.street_key AND (t.postcode_outward = l.postcode_outward OR t.postcode_outward IS NULL)
-            GROUP BY l.street_key, l.postcode_outward, door_id
+            FROM lic_match l
+            GROUP BY t_street, l.postcode_outward, door_id
         )
         SELECT coalesce(e.street_key, l.street_key) as street_key,
                coalesce(e.postcode_outward, l.postcode_outward) as postcode_outward,
@@ -657,7 +685,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                coalesce(l.max_lic_cap, 0) as max_lic_cap,
                coalesce(l.has_any_licence, false) as has_any_licence,
                l.lic_max_persons, l.lic_rooms,
-               coalesce(l.n_licences, 0) as n_licences
+               coalesce(l.n_licences, 0) as n_licences,
+               e.door_id IS NOT NULL as on_epc
         FROM target_epc e
         FULL OUTER JOIN target_lic l
           ON e.street_key = l.street_key 
@@ -685,12 +714,17 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                 lic_max_persons=int(r["lic_max_persons"]) if pd.notna(r.get("lic_max_persons")) else None,
                 lic_rooms=int(r["lic_rooms"]) if pd.notna(r.get("lic_rooms")) else None,
                 n_licences=int(r["n_licences"] or 0),
+                on_epc=bool(r["on_epc"]),
             )
             street_buildings_by_key[(sk, pco)].append(prof)
-            if (sk, "") not in street_buildings_by_key:
-                street_buildings_by_key[(sk, "")].append(prof)
-    except Exception:
+    except duckdb.CatalogException:
+        # A store without the EPC or licence tables (tests, a fresh install): no sweep.
         street_buildings_by_key = defaultdict(list)
+    except Exception as exc:
+        # Never publish with the street sweep silently switched off: without it every
+        # unnumbered advert keeps its undiscounted confidence (seen when this query ran
+        # out of memory and the export went on to publish 36 alerts instead of 17).
+        raise RuntimeError(f"street sweep query failed; refusing to build the payload: {exc}") from exc
 
     council_resolver = _CouncilResolver(conn)
     today = dt.date.today()
@@ -968,11 +1002,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
         # Combination-of-Flags Street Address Resolution
         sk_norm = str(c_info.get("street_key") or "").strip().lower()
         pco_norm = p_out.strip().upper()
-        candidates = (
-            street_buildings_by_key.get((sk_norm, pco_norm))
-            or street_buildings_by_key.get((sk_norm, ""))
-            or []
-        )
+        # The street in this advert's own district; a street of the same name in another
+        # district is a different street, so an advert with no district gets no sweep.
+        candidates = (street_buildings_by_key.get((sk_norm, pco_norm)) if pco_norm else None) or []
         is_sv_confirmed = bool(
             sv_info
             and sv_info.get("has_exterior_photo")
@@ -999,6 +1031,15 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             street_alt_note = (
                 f"Street View check has confirmed the exact building address ({door_disp}). "
                 "Exempt from street-level alternative ambiguity discounting."
+            )
+        elif addr_flags and candidates and not any(c.on_epc for c in candidates):
+            # Not a street the EPC register knows in this district (a district or building
+            # name, a misspelling): there is no street to sweep, so no claim either way.
+            street_alt_status = "neutral"
+            street_alt_label = "Street Not Found In This District"
+            street_alt_note = (
+                f"'{sk_norm}' isn't a street in the EPC register for {pco_norm or 'this area'}, so the "
+                "street-wide check can't be made."
             )
         elif addr_flags and len(candidates) > 0:
             # A building is an alternative if the let could be it and at least one flag

@@ -91,11 +91,18 @@ def _licensed(conn: duckdb.DuckDBPyConnection, street_key: str, outward: str) ->
     return {int(d) for d, _ in rows if d is not None}, {str(u) for _, u in rows if u}
 
 
-def _licensed_uprns(conn: duckdb.DuckDBPyConnection, uprns: list[str]) -> set[str]:
+def _licensed_uprns(conn: duckdb.DuckDBPyConnection, uprns: list[str], outward: str | None = None) -> set[str]:
+    """Licensed UPRNs among these. A licence's UPRN counts only inside the licence's own
+    postcode district (a wrong cross-city link would otherwise lend its licence here)."""
     if not uprns:
         return set()
     q = ",".join("?" * len(uprns))
-    return {str(u) for (u,) in conn.execute(f"SELECT DISTINCT uprn FROM licences WHERE uprn IN ({q})", uprns).fetchall()}
+    sql = f"SELECT DISTINCT uprn FROM licences WHERE uprn IN ({q})"
+    params = list(uprns)
+    if outward:
+        sql += " AND postcode_outward = ?"
+        params.append(outward)
+    return {str(u) for (u,) in conn.execute(sql, params).fetchall()}
 
 
 def _vision_shares(sv: dict[str, Any], street_key: str) -> tuple[dict[int, float], dict[str, float]]:
@@ -296,7 +303,8 @@ def view_set(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], street_key: st
             out_bldgs.append((role, nb))
 
     doors_lic, uprns_lic = _licensed(conn, street_key, outward)
-    uprns_lic |= _licensed_uprns(conn, [u for _, b in out_bldgs for u in b["uprns"]] + ([m_uprn] if m_uprn else []))
+    uprns_lic |= _licensed_uprns(conn, [u for _, b in out_bldgs for u in b["uprns"]] + ([m_uprn] if m_uprn else []),
+                                 outward)
     share_door, share_uprn = _vision_shares(sv, street_key)
 
     def share(d: int | None, uprns: list[str]) -> float | None:
@@ -349,7 +357,7 @@ def door_licence_status(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], str
     if door in doors:
         return True
     u = sv.get("ray_confirmed_uprn")
-    if u and _licensed_uprns(conn, [str(u)]):
+    if u and _licensed_uprns(conn, [str(u)], outward):
         return True
     return False
 
@@ -371,9 +379,9 @@ def door_licence_size(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], stree
         """
         SELECT count(*), count(DISTINCT coalesce(sub_building, '')), max(max_persons), max(licensed_rooms)
         FROM licences
-        WHERE (street_key = ? AND postcode_outward = ? AND primary_number = ?) OR (uprn IS NOT NULL AND uprn = ?)
+        WHERE postcode_outward = ? AND ((street_key = ? AND primary_number = ?) OR (uprn IS NOT NULL AND uprn = ?))
         """,
-        [street_key, outward, door, u or "-"],
+        [outward, street_key, door, u or "-"],
     ).fetchone()
     if not row or not row[0]:
         return None

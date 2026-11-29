@@ -88,7 +88,8 @@ def link_licences_to_uprn(
                    WHEN postcode_outward IS NOT NULL AND postcode_inward IS NOT NULL
                    THEN upper(trim(postcode_outward) || ' ' || trim(postcode_inward))
                    ELSE upper(COALESCE(postcode_outward, ''))
-               END AS postcode
+               END AS postcode,
+               postcode_outward
         FROM epc_records
         WHERE uprn IS NOT NULL
           AND trim(uprn) != ''
@@ -146,6 +147,18 @@ def link_licences_to_uprn(
     matched_df["council"] = parts[0]
     matched_df["licence_id"] = parts[1]
     matched_df["uprn"] = matched_df["resolved_canonical_id"].astype(str)
+    # The matcher sees every district's EPC addresses at once, so a licence without a
+    # full postcode can match a same-named building in another city ("Chamberlain
+    # House", Camden -> B16). A match only stands inside the licence's own district.
+    lic_ow = dict(zip(lic_df["unique_id"].astype(str), lic_df["postcode_outward"]))
+    epc_ow = dict(zip(canon_df["unique_id"].astype(str), canon_df["postcode_outward"]))
+    same = [
+        bool(lic_ow.get(u)) and lic_ow.get(u) == epc_ow.get(c)
+        for u, c in zip(matched_df["unique_id"].astype(str), matched_df["uprn"])
+    ]
+    matched_df = matched_df[same].copy()
+    if matched_df.empty:
+        return pd.DataFrame(columns=empty_cols)
 
     out = matched_df[empty_cols].reset_index(drop=True)
 
@@ -263,3 +276,39 @@ def link_exemptions_to_uprn(
     matched_df["exemption_id"] = matched_df["unique_id"].astype(str)
     matched_df["uprn"] = matched_df["resolved_canonical_id"].astype(str)
     return matched_df[empty_cols].reset_index(drop=True)
+
+
+def clear_cross_district_uprns(conn: duckdb.DuckDBPyConnection) -> int:
+    """Clear licence UPRNs that provably belong to another postcode district.
+
+    A UPRN whose EPC certificates all sit outside the licence's own district is not
+    this licence's building: some registers export a property reference in their UPRN
+    column (every Camden, Cheltenham and Bath & NE Somerset "UPRN" lands in another
+    city), and an address match can stray. Left in place, the licence (and its size)
+    would be lent to a stranger's house wherever licences are looked up by UPRN.
+    UPRNs with no EPC at all can't be checked this way and are kept.
+    """
+    n = conn.execute(
+        """
+        WITH e AS (SELECT uprn, list(DISTINCT postcode_outward) AS ows FROM epc_records
+                   WHERE uprn IS NOT NULL GROUP BY 1)
+        SELECT count(*) FROM licences l JOIN e ON e.uprn = l.uprn
+        WHERE l.postcode_outward IS NOT NULL AND NOT list_contains(e.ows, l.postcode_outward)
+        """
+    ).fetchone()[0]
+    if n:
+        conn.execute(
+            """
+            UPDATE licences SET uprn = NULL
+            WHERE uprn IN (
+                SELECT l.uprn FROM licences l
+                JOIN (SELECT uprn, list(DISTINCT postcode_outward) AS ows FROM epc_records
+                      WHERE uprn IS NOT NULL GROUP BY 1) e ON e.uprn = l.uprn
+                WHERE l.postcode_outward IS NOT NULL AND NOT list_contains(e.ows, l.postcode_outward)
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM epc_records x WHERE x.uprn = licences.uprn AND x.postcode_outward = licences.postcode_outward
+            )
+            """
+        )
+    return int(n)

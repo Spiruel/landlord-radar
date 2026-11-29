@@ -219,9 +219,12 @@ class AddressIndex:
         # room_count_inconsistency, which use this to stop asserting
         # anything about a "street" that was never a street to begin with.
         self.known_street_keys: set[str] = set()
+        self._by_postcode: dict[tuple[str, str], list[str]] = defaultdict(list)
 
     def add(self, key: str, addr: CanonAddress) -> None:
         self._addresses[key] = addr
+        if addr.postcode_outward and addr.postcode_inward:
+            self._by_postcode[(addr.postcode_outward, addr.postcode_inward)].append(key)
         for block_key in addr.blocking_keys():
             self._by_key[block_key].append((key, addr))
         if addr.street_key:
@@ -239,6 +242,26 @@ class AddressIndex:
             for k, kaddr in self._by_key.get(block_key, ()):
                 out[k] = kaddr
         return out
+
+    def street_postcodes(self, addr: CanonAddress) -> set[tuple[str, str]]:
+        """Full postcodes of this index's records on the address's street, in its district."""
+        if not addr.street_key or not addr.postcode_outward:
+            return set()
+        out = set()
+        for k in self._by_street.get((addr.postcode_outward, addr.street_key), ()):
+            a = self._addresses.get(k)
+            if a is not None and a.postcode_outward and a.postcode_inward:
+                out.add((a.postcode_outward, a.postcode_inward))
+        return out
+
+    def has_street(self, addr: CanonAddress) -> bool:
+        """Whether this street exists in this index for the address's postcode district
+        (any district when the address has none)."""
+        if not addr.street_key:
+            return False
+        if addr.postcode_outward:
+            return (addr.postcode_outward, addr.street_key) in self._by_street
+        return addr.street_key in self.known_street_keys
 
     def street_records(self, addr: CanonAddress) -> list[str]:
         """Keys on the same street, regardless of building number - used
@@ -326,16 +349,72 @@ class LicenceIndex(AddressIndex):
             return self.snapshot_by_postcode_outward[addr.postcode_outward]
         return self.snapshot_date
 
-    def on_street(self, addr: CanonAddress) -> list[str]:
+    def on_street(self, addr: CanonAddress, postcodes: set[tuple[str, str]] | None = None) -> list[str]:
         """Licence ids on the same street. Used for absence reasoning.
-        Kept as a name-compatible alias: street_records is the same thing,
-        generalised to any AddressIndex, not just this one."""
-        return self.street_records(addr)
+
+        Also counts licences in the same postcode district whose street key starts with
+        this one plus a word. Registers and adverts split blocks of flats differently:
+        "16, Key House Bowling Green Street" keys as "key house bowling green st" while
+        an advert says "Key House, SE11"; "The Sandringham Hine Hall" against "The
+        Sandringham, NG3"; and an advert naming only a district ("Clifton, BS8") sits
+        over every "clifton ..." street. The reverse too: "vaughan house nelson sq" is on
+        Nelson Square. And ``postcodes`` (the full postcodes of the EPC homes on this
+        street, epc AddressIndex.street_postcodes) brings in licences that share a
+        postcode with them, which covers a building the register files under its street
+        address ("Crompton Court" / "12 Ixworth Place") and spellings that differ between
+        sources ("Ansdell" / "Andsell"). Counting those licences can only weaken a "no
+        licence on this street" claim, never create one.
+        """
+        ids = self.street_records(addr)
+        if not addr.street_key or not addr.postcode_outward:
+            return ids
+        prefix, suffix = addr.street_key + " ", " " + addr.street_key
+        seen = set(ids)
+
+        def take(keys):
+            for k in keys:
+                if k not in seen:
+                    seen.add(k)
+                    ids.append(k)
+
+        for (ow, street), keys in self._by_street.items():
+            if ow == addr.postcode_outward and (street.startswith(prefix) or street.endswith(suffix)):
+                take(keys)
+        for pc in postcodes or ():
+            take(self._by_postcode.get(pc, ()))
+        return ids
 
 
 # ---------------------------------------------------------------------------
 # Absence reasoning
 # ---------------------------------------------------------------------------
+
+
+def licence_occupancy_test(
+    occupants: int | None, *, explicit_cap: bool, max_persons: int | None, licensed_rooms: int | None,
+) -> tuple[bool, int, int, str, float] | None:
+    """Does the advert fit within a licence's size? The one rule for every licence check.
+
+    Returns (fits, occupants, permitted, basis, p_breach if it doesn't fit), or None when
+    the advert or the register gives no size to compare. Persons are compared with
+    persons where the register has them; a bedroom count is a weak proxy for persons,
+    so it must exceed the permitted number by more than one before it counts as over.
+    An advert with fewer rooms than the licence allows fits: a licensed HMO can be let
+    below its limit.
+    """
+    if occupants is None:
+        return None
+    if max_persons is not None:
+        permitted, basis = max_persons, "permitted persons"
+        margin = 0 if explicit_cap else 1
+        p_breach = 0.85 if explicit_cap else 0.55
+    elif licensed_rooms is not None:
+        permitted, basis = licensed_rooms, "licensed rooms"
+        margin = 0
+        p_breach = 0.60 if explicit_cap else 0.70
+    else:
+        return None
+    return occupants <= permitted + margin, occupants, permitted, basis, p_breach
 
 
 @dataclass(slots=True)
@@ -369,6 +448,58 @@ class AbsenceEvidence:
     # gate than `stale` - it's not about trusting an assumption, there is no
     # register here to be stale or fresh.
     no_coverage: bool = False
+    # Street-only adverts: how many licensed buildings on the street could hold this
+    # let's licence (big enough for the advert, size unknown, or split into flats).
+    # None when the licences or the advert's size weren't given.
+    licences_fitting: int | None = None
+    # Every licence on the street is for fewer people than the advert offers: the let is
+    # unlicensed, or (if it is one of those houses) over its licence. An offence either
+    # way, at the weaker of the two breach probabilities (over_licence_p_breach).
+    over_licence_only: bool = False
+    over_licence_p_breach: float | None = None
+    largest_too_small: int | None = None
+
+
+def _street_licence_fit(
+    lic_ids: list[str], licences: dict, occupants: int | None, explicit_cap: bool,
+) -> tuple[int, int, float | None, int | None]:
+    """(buildings that could hold this let's licence, buildings licensed too small for it,
+    weakest over-licence breach probability, largest too-small limit).
+
+    Licences are grouped by building. A building counts as fitting when its licence is
+    big enough, records no size, or covers separately licensed flats, and when a licence
+    can't be placed in a building at all: the doubt goes to the landlord.
+    """
+    by_building: dict[tuple, list] = defaultdict(list)
+    fit = 0
+    for lid in lic_ids:
+        lic = licences.get(lid)
+        if lic is None:
+            fit += 1
+            continue
+        a = lic.address
+        key = (a.primary_number, a.number_suffix, (a.building_name or "").lower())
+        if key == (None, None, ""):
+            fit += 1
+            continue
+        by_building[key].append(lic)
+    small = 0
+    p_min: float | None = None
+    largest: int | None = None
+    for lics in by_building.values():
+        if len({(x.address.sub_building or "").lower() for x in lics}) > 1:
+            fit += 1
+            continue
+        mp = max((x.max_persons for x in lics if x.max_persons is not None), default=None)
+        lr = max((x.licensed_rooms for x in lics if x.licensed_rooms is not None), default=None)
+        t = licence_occupancy_test(occupants, explicit_cap=explicit_cap, max_persons=mp, licensed_rooms=lr)
+        if t is None or t[0]:
+            fit += 1
+        else:
+            small += 1
+            p_min = t[4] if p_min is None else min(p_min, t[4])
+            largest = t[2] if largest is None else max(largest, t[2])
+    return fit, small, p_min, largest
 
 
 def absence_posterior(
@@ -379,6 +510,11 @@ def absence_posterior(
     plausible_dwellings: int | None = None,
     register_completeness: float = 0.97,
     licensed_share_of_hmo_stock: float = 0.55,
+    licences: dict | None = None,
+    occupants: int | None = None,
+    explicit_cap: bool = False,
+    street_known: bool | None = None,
+    street_postcodes: set[tuple[str, str]] | None = None,
 ) -> AbsenceEvidence:
     """Posterior that the advertised property holds no licence.
 
@@ -394,8 +530,17 @@ def absence_posterior(
     cannot be pinned to a building: HMO-sized lets are far more likely to be
     licensed than a random dwelling, so treating the street as a uniform urn
     would badly overstate the breach rate.
+
+    ``street_known`` (from the EPC gazetteer for the address's district): when False,
+    a street with no licences under that name is not evidence of anything.
+
+    ``licences`` and ``occupants`` (the advert's implied occupants; ``explicit_cap``
+    when the advert states a tenant limit) let a street-only advert be checked against
+    the size of each licence on its street: a licence only counts as possibly this
+    let's when the advert fits it (licence_occupancy_test). Without them every licence
+    counts, as before.
     """
-    on_street = index.on_street(addr)
+    on_street = index.on_street(addr, street_postcodes)
     n_lic = len(on_street)
     eff_snapshot = index.snapshot_date_for(addr)
     stale = (
@@ -419,6 +564,24 @@ def absence_posterior(
             p_unlicensed=round(1 - max(s.posterior for s in exact), 4),
             reasoning="A licence matches this address with high posterior.",
             is_street_level_only=False,
+            snapshot_date=eff_snapshot,
+        )
+
+    if n_lic == 0 and street_known is False and not no_coverage:
+        # "No licence on this street" means nothing when the street itself can't be
+        # found in this district: the advert may name a district ("Clifton, BS8"), a
+        # building, a misspelling or a street with its town attached. Only the base
+        # rate is left, as for any advert we can't place.
+        return AbsenceEvidence(
+            licences_on_street=0,
+            plausible_dwellings=plausible_dwellings,
+            p_unlicensed=round(1 - licensed_share_of_hmo_stock, 4),
+            reasoning=(
+                f"'{addr.street_key}' isn't a street in the EPC register for {addr.postcode_outward or 'this area'}, "
+                "so finding no licence under that name says nothing about the home."
+            ),
+            is_street_level_only=True,
+            stale=stale,
             snapshot_date=eff_snapshot,
         )
 
@@ -470,9 +633,35 @@ def absence_posterior(
             no_coverage=no_coverage,
         )
 
-    # Street-only listing with some licences present: base rate only.
-    if plausible_dwellings and plausible_dwellings > n_lic:
-        share_licensed = n_lic / plausible_dwellings
+    fitting = small = None
+    p_over = largest = None
+    if licences is not None and occupants is not None:
+        fitting, small, p_over, largest = _street_licence_fit(on_street, licences, occupants, explicit_cap)
+        if fitting == 0:
+            return AbsenceEvidence(
+                licences_on_street=n_lic,
+                plausible_dwellings=plausible_dwellings,
+                p_unlicensed=round(register_completeness, 4),
+                reasoning=(
+                    f"Every licensed house on this street ({small}) is licensed for fewer people than "
+                    f"this advert offers (largest: {largest}). The let is unlicensed, or, if it is one "
+                    "of those houses, over its licence: an offence either way."
+                ),
+                is_street_level_only=False,
+                stale=stale,
+                snapshot_date=eff_snapshot,
+                no_coverage=no_coverage,
+                licences_fitting=0,
+                over_licence_only=True,
+                over_licence_p_breach=p_over,
+                largest_too_small=largest,
+            )
+
+    # Street-only listing with some licences present: base rate only. Only licences
+    # this let could hold count towards the share licensed.
+    n_count = fitting if fitting is not None else n_lic
+    if plausible_dwellings and plausible_dwellings > n_count:
+        share_licensed = n_count / plausible_dwellings
         # Reweight towards the HMO-specific base rate rather than the raw share.
         p = 1 - max(share_licensed, licensed_share_of_hmo_stock)
     else:
@@ -490,6 +679,7 @@ def absence_posterior(
         is_street_level_only=True,
         stale=stale,
         snapshot_date=eff_snapshot,
+        licences_fitting=fitting,
     )
 
 

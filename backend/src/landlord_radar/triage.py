@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .licensing import Designation, Requirement, required_licences
-from .linkage import AbsenceEvidence, LicenceIndex, MatchScore, absence_posterior
+from .linkage import AbsenceEvidence, LicenceIndex, MatchScore, absence_posterior, licence_occupancy_test  # noqa: F401
 from .schema import EpcRecord, Flag, FlagKind, Licence, Listing, Severity, SchemeType, Tenure
 from .text_rules import MEES_FLOOR_BANDS, run_text_rules
 
@@ -48,33 +48,6 @@ class TriageResult:
     @property
     def top_score(self) -> float:
         return max((f.p_joint for f in self.flags), default=0.0)
-
-
-def licence_occupancy_test(
-    occupants: int | None, *, explicit_cap: bool, max_persons: int | None, licensed_rooms: int | None,
-) -> tuple[bool, int, int, str, float] | None:
-    """Does the advert fit within a licence's size? The one rule for every licence check.
-
-    Returns (fits, occupants, permitted, basis, p_breach if it doesn't fit), or None when
-    the advert or the register gives no size to compare. Persons are compared with
-    persons where the register has them; a bedroom count is a weak proxy for persons,
-    so it must exceed the permitted number by more than one before it counts as over.
-    An advert with fewer rooms than the licence allows fits: a licensed HMO can be let
-    below its limit.
-    """
-    if occupants is None:
-        return None
-    if max_persons is not None:
-        permitted, basis = max_persons, "permitted persons"
-        margin = 0 if explicit_cap else 1
-        p_breach = 0.85 if explicit_cap else 0.55
-    elif licensed_rooms is not None:
-        permitted, basis = licensed_rooms, "licensed rooms"
-        margin = 0
-        p_breach = 0.60 if explicit_cap else 0.70
-    else:
-        return None
-    return occupants <= permitted + margin, occupants, permitted, basis, p_breach
 
 
 def check_over_occupancy(
@@ -783,6 +756,13 @@ def triage_listing(
         index,
         listing_seen=listing.seen,
         plausible_dwellings=plausible_dwellings,
+        licences=licences,
+        occupants=listing.implied_occupants,
+        explicit_cap=listing.max_tenants is not None,
+        street_known=(epc_index.has_street(listing.address)
+                      if epc_index is not None and len(epc_index) else None),
+        street_postcodes=(epc_index.street_postcodes(listing.address)
+                          if epc_index is not None and listing.address.is_street_only else None),
     )
 
     reqs: list[Requirement] = required_licences(listing, designations, council=council, ward=ward)
@@ -857,24 +837,33 @@ def triage_listing(
             if kind is None:
                 continue
             severity = Severity.REVIEW
-            if absence.licences_on_street == 0 and not absence.is_street_level_only:
+            if (absence.licences_on_street == 0 and not absence.is_street_level_only) or absence.over_licence_only:
                 severity = Severity.STRONG
+            p_breach = req.confidence
+            statute = req.statute + "; offence under s.72(1) Housing Act 2004"
+            if absence.over_licence_only and absence.over_licence_p_breach is not None:
+                # Unlicensed or over a licence: which offence depends on the house, so
+                # the weaker breach probability of the two is used.
+                p_breach = min(p_breach, absence.over_licence_p_breach)
+                statute += ", or s.72(2) if it is one of the smaller licensed houses"
             flags.append(
                 Flag(
                     listing_id=listing.listing_id,
                     kind=kind,
                     p_identity=round(absence.p_unlicensed, 4),
-                    p_breach=round(req.confidence, 4),
+                    p_breach=round(p_breach, 4),
                     severity=severity,
                     evidence=[
                         req.reason,
                         absence.reasoning,
                         f"Licences on this street in register: "
-                        f"{absence.licences_on_street}.",
+                        f"{absence.licences_on_street}"
+                        + (f" ({absence.licences_fitting} could hold this let's licence)."
+                           if absence.licences_fitting is not None else "."),
                         f"Best address match: {best.explain()}" if best
                         else "No candidate licence passed the blocking stage.",
                     ],
-                    statute=req.statute + "; offence under s.72(1) Housing Act 2004",
+                    statute=statute,
                     needs_human=True,
                 )
             )
@@ -1706,6 +1695,7 @@ class StreetBuildingProfile:
     lic_max_persons: int | None = None
     lic_rooms: int | None = None
     n_licences: int = 0
+    on_epc: bool = True  # False for a building known only from the licence register
 
     def advert_fits_licence(self, bedrooms: int | None) -> bool | None:
         """True if an advert of this size fits this building's licence, False if it

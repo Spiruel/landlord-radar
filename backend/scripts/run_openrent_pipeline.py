@@ -281,6 +281,12 @@ def main() -> None:
             f"Linked [green]{len(matched_uprns)}[/green] licence(s) to EPC UPRNs via uk_address_matcher"
         )
 
+    from landlord_radar.ukam_linkage import clear_cross_district_uprns
+
+    n_bad = clear_cross_district_uprns(conn)
+    if n_bad:
+        console.print(f"Cleared [yellow]{n_bad}[/yellow] licence UPRN(s) that point outside the licence's district")
+
     # --- 2. Designation coverage check -------------------------------------
     designations = load_designations(args.schemes)
     real_councils = {e.council for e in entries}

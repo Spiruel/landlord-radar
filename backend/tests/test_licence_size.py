@@ -102,3 +102,50 @@ def test_confirmed_licensed_house_with_room_to_spare_or_flats_raises_nothing():
         assert matched_licence_over_occupancy(p) is None
         res = recalibrate_property(p, "2026-11-17")
         assert not any(f["kind"] == "over_occupancy" for f in res["calibrated_flags"])
+
+
+def _street_index(sizes):
+    """A register with one licence per (door, max_persons) on Oak Road, LS6."""
+    from landlord_radar.linkage import LicenceIndex
+    from landlord_radar.normalise import normalise_address
+    from landlord_radar.schema import Licence
+
+    idx, lics = LicenceIndex(), {}
+    for door, mp in sizes:
+        lid = f"L{door}"
+        lics[lid] = Licence(licence_id=lid, council="Leeds", address=normalise_address(f"{door} Oak Road, Leeds LS6 1AA"),
+                            max_persons=mp)
+        idx.add(lid, lics[lid].address)
+    return idx, lics
+
+
+def test_first_pass_counts_only_licences_the_advert_could_hold():
+    from landlord_radar.linkage import absence_posterior
+    from landlord_radar.normalise import normalise_address
+
+    addr = normalise_address("Oak Road, Leeds LS6")
+    assert addr.is_street_only
+    idx, lics = _street_index([(4, 4), (10, 3)])
+    small = absence_posterior(addr, idx, licences=lics, occupants=8)
+    assert small.over_licence_only and small.licences_fitting == 0 and small.p_unlicensed == 0.97
+    assert small.over_licence_p_breach == 0.55 and small.largest_too_small == 4
+    # An advert with fewer rooms than a licence allows fits it: back to the street base rate.
+    fits = absence_posterior(addr, idx, licences=lics, occupants=3)
+    assert not fits.over_licence_only and fits.is_street_level_only and fits.licences_fitting == 2
+    # A licence of unknown size counts in the landlord's favour.
+    idx2, lics2 = _street_index([(4, 4), (10, None)])
+    assert absence_posterior(addr, idx2, licences=lics2, occupants=8).licences_fitting == 1
+    # Without sizes, every licence counts, as before.
+    assert absence_posterior(addr, idx, occupants=8).is_street_level_only
+
+
+def test_triage_flags_unlicensed_or_over_licence_at_the_weaker_breach():
+    from landlord_radar.normalise import normalise_address
+    from landlord_radar.triage import triage_listing
+
+    idx, lics = _street_index([(4, 4), (10, 3)])
+    listing = _listing(bedrooms=8, address=normalise_address("Oak Road, Leeds LS6"),
+                       description="Student house share, rent per room")
+    res = triage_listing(listing, idx, lics, [], council="Leeds")
+    f = next(f for f in res.flags if f.kind is FlagKind.NO_LICENCE_MANDATORY)
+    assert f.severity is Severity.STRONG and f.p_breach <= 0.55 and "s.72(2)" in f.statute
