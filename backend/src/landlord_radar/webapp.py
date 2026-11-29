@@ -1357,6 +1357,12 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
         schemes_by_council[str(c_)].append(str(sch_))
         scheme_counts_by_council[str(c_)][str(sch_)] = int(n_)
     today = dt.date.today()
+    from landlord_radar.register_quality import register_quality
+
+    try:
+        quality = register_quality(conn)
+    except Exception:
+        quality = {}
     registers_list: list[dict[str, Any]] = []
     for r in reg_df.to_dict("records"):
         snap = r.get("snapshot_date")
@@ -1370,6 +1376,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             "is_stale": bool(age_d is not None and age_d > 180),
             "schemes": sorted(schemes_by_council.get(str(r["council"]), [])),
             "scheme_counts": scheme_counts_by_council.get(str(r["council"]), {}),
+            # Measured completeness of our copy (official count and issue-date gaps) and
+            # the newest month the council was issuing at its normal rate.
+            "completeness": quality.get(str(r["council"])),
         })
 
     foi_df = load_foi_requests(conn)

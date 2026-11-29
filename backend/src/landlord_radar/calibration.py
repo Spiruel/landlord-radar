@@ -600,15 +600,41 @@ LAHS_MANDATORY_LICENSED = {
 }
 
 
-def register_completeness(council: str, registers: dict[str, dict[str, Any]] | None) -> float | None:
-    """Share of the council's reported mandatory licences that the loaded register holds (None if unknown)."""
+def register_completeness(council: str, registers: dict[str, dict[str, Any]] | None,
+                          scheme: str = "mandatory") -> float | None:
+    """Measured share of the council's licences that our copy holds (None if unknown).
+
+    Uses the register's measured completeness (register_quality: the lower of the
+    official count and the issue-date gaps for HMO licences; issue-date gaps for other
+    schemes) where present; otherwise the hand-entered official counts below.
+    """
     reg = (registers or {}).get(council)
+    measured = (reg or {}).get("completeness")
+    if isinstance(measured, dict):
+        v = measured.get("mandatory" if scheme == "mandatory" else "other")
+        if v is not None:
+            return float(v)
+        if scheme != "mandatory":
+            return None
     issued = LAHS_MANDATORY_LICENSED.get(council)
     if not reg or not issued or "scheme_counts" not in reg:
         return None
     counts = reg.get("scheme_counts") or {}
     held = int(counts.get("mandatory", 0)) + int(counts.get("unknown", 0))
     return round(min(1.0, held / issued), 4)
+
+
+def default_completeness(registers: dict[str, dict[str, Any]] | None) -> float | None:
+    """Completeness assumed for a register we can't measure: the median of the councils
+    where we can (LAHS_MANDATORY_LICENSED with a loaded register). A "no licence on this
+    street" finding is only as good as the register behind it, and an unmeasured
+    register is not assumed to be complete."""
+    councils = set(LAHS_MANDATORY_LICENSED) | set(registers or {})
+    vals = sorted(v for c in councils if (v := register_completeness(c, registers)) is not None)
+    if not vals:
+        return None
+    n = len(vals)
+    return round(vals[n // 2] if n % 2 else (vals[n // 2 - 1] + vals[n // 2]) / 2, 4)
 
 
 def _register_gap(kind: str, council: str, registers: dict[str, dict[str, Any]]) -> str | None:
@@ -857,13 +883,23 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                     "findings' confidence is used.")
             if registers is not None and kind in _SCHEMES_NEEDED:
                 paused_reason = _register_gap(kind, council, registers)
-            if kind == "no_licence_mandatory":
-                comp = register_completeness(council, registers)
+            if kind.startswith("no_licence_"):
+                scheme = "mandatory" if kind == "no_licence_mandatory" else "other"
+                comp = register_completeness(council, registers, scheme)
                 if comp is not None and comp < 1.0:
                     p_breach = round(p_breach * comp, 4)
                     identity_note = ((identity_note + " ") if identity_note else "") + (
-                        f"The register we hold for {council} lists {comp:.0%} of the mandatory licences the "
-                        "council reports, so this finding is scaled down by the same share.")
+                        f"Our copy of {council}'s register holds about {comp:.0%} of the licences it should, going "
+                        "by the council's own count and by gaps in the licences' issue dates, so this finding "
+                        "is scaled down by the same share.")
+                elif comp is None and registers is not None and council in registers:
+                    comp = default_completeness(registers)
+                    if comp is not None and comp < 1.0:
+                        p_breach = round(p_breach * comp, 4)
+                        identity_note = ((identity_note + " ") if identity_note else "") + (
+                            f"We can't measure how complete our copy of {council}'s register is, so it is assumed "
+                            f"to hold {comp:.0%} of the council's licences (the median where we can measure it), "
+                            "and this finding is scaled down by the same share.")
             if paused_reason is not None:
                 pass
             elif register_status == "missing":

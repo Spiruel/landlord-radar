@@ -144,3 +144,23 @@ def test_street_advert_sees_licences_filed_under_a_building_or_a_postcode():
     crompton = normalise_address("Crompton Court, SW3")
     assert idx.on_street(crompton) == []
     assert idx.on_street(crompton, {("SW3", "3QH")}) == ["C"]  # EPC homes in Crompton Court share SW3 3QH
+
+
+def test_unmeasured_register_is_not_assumed_complete():
+    from landlord_radar.calibration import default_completeness
+
+    regs = {
+        "Liverpool": {"council": "Liverpool", "snapshot_date": "2026-11-17", "schemes": ["mandatory"],
+                      "scheme_counts": {"mandatory": 2393}},
+        "Birmingham": {"council": "Birmingham", "snapshot_date": "2026-11-17", "schemes": ["unknown"],
+                       "scheme_counts": {"unknown": 1218}},
+        "Bristol, City of": {"council": "Bristol, City of", "snapshot_date": "2026-11-17", "schemes": ["mandatory"],
+                             "scheme_counts": {"mandatory": 900}},
+    }
+    assert default_completeness(regs) == round((1.0 + 1218 / 2437) / 2, 4)
+    prop = _base_prop(council="Bristol, City of", postcode_outward="BS5")
+    full = recalibrate_property(prop, "2026-11-17", {"Bristol, City of": regs["Bristol, City of"]})
+    scaled = recalibrate_property(_base_prop(council="Bristol, City of", postcode_outward="BS5"), "2026-11-17", regs)
+    f0 = next(f for f in full["calibrated_flags"] if f["kind"] == "no_licence_mandatory")
+    f1 = next(f for f in scaled["calibrated_flags"] if f["kind"] == "no_licence_mandatory")
+    assert f1["p_breach"] < f0["p_breach"] and "median where we can measure it" in f1["identity_note"]
