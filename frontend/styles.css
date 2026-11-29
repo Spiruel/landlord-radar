@@ -251,7 +251,7 @@ a {
 /* Tier Pill Bar */
 .tier-bar {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 5px;
   padding: 10px 12px 8px;
   border-bottom: 1px solid var(--border);
@@ -291,6 +291,24 @@ a {
 .tier-pill.tier-priority.active { border-color: var(--priority-border); background: var(--priority-bg); }
 .tier-pill.tier-review strong { color: var(--review); }
 .tier-pill.tier-review.active { border-color: var(--review-border); background: var(--review-bg); }
+
+/* Context figure beside the tiers: not a filter, so it doesn't look or act like one */
+.tier-stat {
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  padding: 5px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  color: var(--text-2);
+  font-size: 0.66rem;
+  font-weight: 600;
+  text-align: center;
+  cursor: default;
+  user-select: none;
+}
+.tier-stat strong { font-size: 0.86rem; color: var(--text-1); }
 
 /* Filters */
 .filters-box {
