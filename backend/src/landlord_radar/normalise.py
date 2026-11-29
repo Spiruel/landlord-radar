@@ -186,6 +186,45 @@ class CanonAddress:
         return keys
 
 
+_COMPASS = {"n", "s", "e", "w"}
+# Post towns (and county words) that registers run on after the street.
+_POST_TOWNS = {
+    "liverpool", "london", "greater", "nottingham", "cheltenham", "glos", "gloucestershire",
+    "bristol", "birmingham", "manchester", "sheffield", "leicester", "bath", "ilford",
+    "barking", "dagenham", "stockport", "merseyside", "middlesex",
+}
+_TYPE_WORDS = {v for v in _STREET_TYPES.values()} - _COMPASS
+
+
+def _drop_trailing_locality(canon: list[str]) -> list[str]:
+    """Cut a town run on after the street: "empress rd liverpool" -> "empress rd".
+
+    Only words after the last street-type word go, and a compass word straight
+    after it stays. A street that is only a type word ("the parade") is left alone.
+    """
+    canon = list(canon)
+    while len(canon) > 1 and canon[-1] in _POST_TOWNS:  # "ashfield liverpool", "x london greater london"
+        canon.pop()
+    idx = [i for i, t in enumerate(canon) if t in _TYPE_WORDS and i > 0]
+    if not idx:
+        return canon
+    i = idx[-1]
+    end = i + 1
+    if end < len(canon) and canon[end] in _COMPASS:
+        end += 1
+    return canon[:end]
+
+
+_ORDINAL_RE = re.compile(r"^\d{1,2}(st|nd|rd|th)$")
+
+
+def _drop_floor_phrase(tokens: list[str]) -> list[str]:
+    """"2nd floor 38 goldhurst terrace" -> "38 goldhurst terrace" (a floor named before the number)."""
+    if len(tokens) >= 3 and tokens[1] == "floor" and (_ORDINAL_RE.match(tokens[0]) or tokens[0] in _FLOOR_WORDS):
+        return tokens[2:]
+    return tokens
+
+
 def _leading_number(tokens: list[str]) -> bool:
     if not tokens:
         return False
@@ -247,7 +286,10 @@ def normalise_address(raw: str, *, postcode_hint: str | None = None) -> CanonAdd
     ``postcode_hint`` lets callers supply a postcode held in a separate column,
     which is common in council register exports.
     """
-    raw = (raw or "").strip()
+    # Excel exports escape line breaks as "_x000D_"; a line break separates address parts.
+    raw = re.sub(r"(?i)_x000d_|[\r\n]+", ", ", raw or "").strip(" ,")
+    # "Flat 2 (third Floor Flat) 184, ...": a bracketed note about the unit isn't address.
+    raw = re.sub(r"\([^)]*\)", " ", raw)
     outward, inward = parse_postcode(raw)
     if postcode_hint and not inward:
         h_out, h_in = parse_postcode(postcode_hint)
@@ -265,6 +307,7 @@ def normalise_address(raw: str, *, postcode_hint: str | None = None) -> CanonAdd
 
     tokens = _tokens(segments[0])
     sub_building, tokens, unit_hint = _parse_sub_building(tokens)
+    tokens = _drop_floor_phrase(tokens)
 
     # If the first segment is exhausted by the sub-building, move to the next.
     seg_idx = 0
@@ -292,7 +335,26 @@ def normalise_address(raw: str, *, postcode_hint: str | None = None) -> CanonAdd
         seg_idx += 1
         tokens = _tokens(segments[seg_idx])
 
-    if tokens:
+    # "Sequoia House 18, Quebec Way" / "Second Floor Flat D 63, Bedford Road": the number
+    # ends this segment and the street is the next one.
+    if (
+        tokens
+        and len(tokens) > 1
+        and seg_idx + 1 < len(segments)
+        and _NUMBER_SUFFIX_RE.match(tokens[-1])
+        and not _leading_number(tokens)
+        and not _leading_number(_tokens(segments[seg_idx + 1]))
+        and any(t.isalpha() for t in _tokens(segments[seg_idx + 1]))
+    ):
+        m_end = _NUMBER_SUFFIX_RE.match(tokens[-1])
+        primary_number = int(m_end.group("num"))
+        number_suffix = m_end.group("suffix") or None
+        if building_name is None:
+            building_name = " ".join(_STREET_TYPES.get(t, t) for t in tokens[:-1])
+        seg_idx += 1
+        tokens = _tokens(segments[seg_idx])
+
+    if tokens and primary_number is None:
         # A leading range on the street itself: "23-25 Example Road" is one
         # building holding of two plots; keep the low number and record the hint.
         rng = _RANGE_RE.match(tokens[0])
@@ -315,8 +377,30 @@ def normalise_address(raw: str, *, postcode_hint: str | None = None) -> CanonAdd
 
     # Whatever remains, plus any later segments before the locality, is street.
     street_tokens = list(tokens)
+    street_seg = seg_idx
     if not street_tokens and seg_idx + 1 < len(segments):
+        street_seg = seg_idx + 1
         street_tokens = _tokens(segments[seg_idx + 1])
+        # "23, Sequoia House 18, Quebec Way": the lone number was the flat; the building's
+        # number ends the next segment and the street follows.
+        if (
+            len(street_tokens) > 1
+            and street_seg + 1 < len(segments)
+            and _NUMBER_SUFFIX_RE.match(street_tokens[-1])
+            and not _leading_number(street_tokens)
+            and any(t.isalpha() for t in _tokens(segments[street_seg + 1]))
+            and not _leading_number(_tokens(segments[street_seg + 1]))
+            and primary_number is not None
+        ):
+            m_end = _NUMBER_SUFFIX_RE.match(street_tokens[-1])
+            if sub_building is None:
+                sub_building = f"flat {primary_number}{number_suffix or ''}"
+            if building_name is None:
+                building_name = " ".join(_STREET_TYPES.get(t, t) for t in street_tokens[:-1])
+            primary_number = int(m_end.group("num"))
+            number_suffix = m_end.group("suffix") or None
+            street_seg += 1
+            street_tokens = _tokens(segments[street_seg])
         m = _NUMBER_SUFFIX_RE.match(street_tokens[0]) if street_tokens else None
         if m:
             primary_number = primary_number or int(m.group("num"))
@@ -325,6 +409,13 @@ def normalise_address(raw: str, *, postcode_hint: str | None = None) -> CanonAdd
 
     street_tokens = [t for t in street_tokens if t not in _NOISE_TOKENS]
     canon_tokens = [_STREET_TYPES.get(t, t) for t in street_tokens]
+    # A register line with no commas ("83 Empress Road Liverpool L7 8SE") runs the
+    # town on after the street. When the street came from the last segment of a line
+    # ending in a postcode, drop what follows its type word, keeping a compass word
+    # ("Brookland Road West"). Lines without a postcode (EPC address fields) keep
+    # names such as "Avenue Road Extension" whole.
+    if street_seg == len(segments) - 1 and _POSTCODE_RE.search(raw):
+        canon_tokens = _drop_trailing_locality(canon_tokens)
 
     # If nothing numeric was found and the leading tokens look like a name
     # ("Rosebank House"), record it as a building name.
