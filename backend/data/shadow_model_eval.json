@@ -6,163 +6,156 @@
     "Leave-One-Council-Out CV"
   ],
   "n_corpus": 13975,
-  "n_labelled": 2366,
-  "n_positives": 509,
-  "n_negatives": 1857,
-  "prevalence": 0.2151,
-  "n_unique_landlord_groups": 1502,
+  "n_labelled": 2429,
+  "n_positives": 193,
+  "n_negatives": 2236,
+  "prevalence": 0.0795,
+  "n_unique_landlord_groups": 1526,
   "grouped_cv": {
     "n_splits": 5,
-    "pr_auc": 0.416,
-    "roc_auc": 0.7424,
-    "brier_score": 0.1484,
-    "ece": 0.0252,
-    "precision_at_20": 0.75,
-    "precision_at_50": 0.64,
-    "recall_at_p70": 0.0472,
-    "lr_pr_auc": 0.3941,
-    "hgb_pr_auc": 0.3877
+    "pr_auc": 0.2174,
+    "roc_auc": 0.8046,
+    "brier_score": 0.0663,
+    "ece": 0.0181,
+    "precision_at_20": 0.2,
+    "precision_at_50": 0.2,
+    "recall_at_p70": 0.0,
+    "lr_pr_auc": 0.1886,
+    "hgb_pr_auc": 0.2477
   },
   "heuristic_baseline": {
-    "pr_auc": 0.2985,
-    "roc_auc": 0.6413,
-    "brier_score": 0.1748,
-    "precision_at_20": 0.05,
-    "precision_at_50": 0.02
+    "pr_auc": 0.1291,
+    "roc_auc": 0.6557,
+    "brier_score": 0.0767,
+    "precision_at_20": 0.2,
+    "precision_at_50": 0.18
   },
   "leave_one_council_out": {
-    "pr_auc": 0.2648,
-    "roc_auc": 0.5211,
+    "pr_auc": 0.1388,
+    "roc_auc": 0.6933,
     "councils": [
       {
         "council": "Barking and Dagenham",
-        "n_pos": 88,
-        "n_total": 306,
-        "pr_auc": 0.5362,
-        "roc_auc": 0.7394
+        "n_pos": 74,
+        "n_total": 374,
+        "pr_auc": 0.4225,
+        "roc_auc": 0.7779
       },
       {
         "council": "Birmingham",
-        "n_pos": 44,
-        "n_total": 264,
-        "pr_auc": 0.4116,
-        "roc_auc": 0.7199
+        "n_pos": 38,
+        "n_total": 258,
+        "pr_auc": 0.2548,
+        "roc_auc": 0.708
       },
       {
         "council": "Bristol, City of",
-        "n_pos": 22,
-        "n_total": 177,
-        "pr_auc": 0.3545,
-        "roc_auc": 0.8258
-      },
-      {
-        "council": "Hackney",
-        "n_pos": 3,
-        "n_total": 42,
-        "pr_auc": 0.6095,
-        "roc_auc": 0.9402
+        "n_pos": 10,
+        "n_total": 169,
+        "pr_auc": 0.2068,
+        "roc_auc": 0.8138
       },
       {
         "council": "Lambeth",
-        "n_pos": 27,
-        "n_total": 226,
-        "pr_auc": 0.4149,
-        "roc_auc": 0.8805
+        "n_pos": 30,
+        "n_total": 265,
+        "pr_auc": 0.3556,
+        "roc_auc": 0.8892
       },
       {
         "council": "Leicester",
-        "n_pos": 9,
-        "n_total": 108,
-        "pr_auc": 0.3186,
-        "roc_auc": 0.8148
+        "n_pos": 2,
+        "n_total": 105,
+        "pr_auc": 0.2917,
+        "roc_auc": 0.8883
       },
       {
         "council": "Liverpool",
-        "n_pos": 261,
-        "n_total": 330,
-        "pr_auc": 0.8129,
-        "roc_auc": 0.515
+        "n_pos": 2,
+        "n_total": 363,
+        "pr_auc": 0.0911,
+        "roc_auc": 0.9598
       },
       {
         "council": "Manchester",
-        "n_pos": 10,
-        "n_total": 262,
-        "pr_auc": 0.0721,
-        "roc_auc": 0.6694
+        "n_pos": 8,
+        "n_total": 265,
+        "pr_auc": 0.107,
+        "roc_auc": 0.7296
       },
       {
         "council": "Nottingham",
-        "n_pos": 32,
-        "n_total": 193,
-        "pr_auc": 0.2839,
-        "roc_auc": 0.5336
+        "n_pos": 22,
+        "n_total": 163,
+        "pr_auc": 0.1221,
+        "roc_auc": 0.4523
       },
       {
         "council": "Redbridge",
-        "n_pos": 7,
-        "n_total": 202,
-        "pr_auc": 0.4583,
-        "roc_auc": 0.9516
+        "n_pos": 4,
+        "n_total": 184,
+        "pr_auc": 0.1015,
+        "roc_auc": 0.8625
       },
       {
         "council": "Sheffield",
-        "n_pos": 3,
-        "n_total": 104,
-        "pr_auc": 0.0976,
-        "roc_auc": 0.6106
+        "n_pos": 1,
+        "n_total": 99,
+        "pr_auc": 0.0105,
+        "roc_auc": 0.0408
       },
       {
         "council": "Waltham Forest",
-        "n_pos": 2,
-        "n_total": 134,
-        "pr_auc": 0.1136,
-        "roc_auc": 0.8636
+        "n_pos": 1,
+        "n_total": 142,
+        "pr_auc": 0.0323,
+        "roc_auc": 0.7872
       },
       {
         "council": "Westminster",
         "n_pos": 1,
-        "n_total": 18,
-        "pr_auc": 1.0,
-        "roc_auc": 1.0
+        "n_total": 20,
+        "pr_auc": 0.3333,
+        "roc_auc": 0.8947
       }
     ]
   },
-  "operating_threshold": 0.65,
-  "precision_at_operating_threshold": 0.75,
-  "n_labelled_above_threshold": 4,
-  "n_discoveries_surfaced": 20,
+  "operating_threshold": 0.75,
+  "precision_at_operating_threshold": null,
+  "n_labelled_above_threshold": 0,
+  "n_discoveries_surfaced": 0,
   "top_global_features": [
     {
-      "feature": "bathrooms",
-      "weight": 0.589
+      "feature": "epc_not_required",
+      "weight": 0.709
+    },
+    {
+      "feature": "rent_per_bed_vs_outward_median",
+      "weight": -0.639
+    },
+    {
+      "feature": "furnishing_unfurnished",
+      "weight": -0.554
+    },
+    {
+      "feature": "rent_pcm",
+      "weight": 0.504
+    },
+    {
+      "feature": "is_flat",
+      "weight": -0.447
     },
     {
       "feature": "log_rent_pcm",
-      "weight": -0.557
-    },
-    {
-      "feature": "beds_per_bathroom",
-      "weight": 0.467
+      "weight": -0.447
     },
     {
       "feature": "deposit_missing",
-      "weight": 0.459
+      "weight": 0.437
     },
     {
-      "feature": "is_house",
-      "weight": 0.394
-    },
-    {
-      "feature": "title_len",
-      "weight": -0.295
-    },
-    {
-      "feature": "has_short_let",
-      "weight": -0.291
-    },
-    {
-      "feature": "epc_declared_band_ord",
-      "weight": 0.278
+      "feature": "has_max_tenancy",
+      "weight": -0.385
     }
   ]
 }
