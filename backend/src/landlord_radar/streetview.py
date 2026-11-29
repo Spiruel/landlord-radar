@@ -2482,7 +2482,8 @@ def verify_listing_via_streetview(
         # Cross-check resolved door number directly against epc_records and licences
         sv_door_epc_bands: list[str] = []
         sv_door_has_fg_epc = False
-        sv_door_has_licence = False
+        # None until the register lookup actually runs: an unchecked door isn't "unlicensed".
+        sv_door_has_licence: bool | None = None
         sv_door_licence_holder: str | None = None
         if resolved_door is not None and stored_outward:
             try:
@@ -2519,8 +2520,8 @@ def verify_listing_via_streetview(
                         """,
                         [stored_outward, s_key, resolved_door],
                     ).fetchdf()
-                    if not lic_door_df.empty:
-                        sv_door_has_licence = True
+                    sv_door_has_licence = not lic_door_df.empty
+                    if sv_door_has_licence:
                         sv_door_licence_holder = str(lic_door_df.iloc[0].get("licence_holder") or "Licensed")
                         ev_parts.append(
                             f"Exact SV Door Licence Lookup: Licensed on council register ({sv_door_licence_holder})"

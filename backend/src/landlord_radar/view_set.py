@@ -3,17 +3,34 @@
 An advert's exterior photo often takes in next-door houses too: a pair of terraced
 front doors, or a semi and its twin. Street View can match the photo to one house
 while the let is actually its neighbour in the same frame. So a confirmed match puts
-the let among a small *view set*: the matched door and the next door on each side, on
-the same side of the street, that stands within NEIGHBOUR_MAX_M of it.
+the let among a small *view set*: the matched house and the next house on each side,
+on the same side of the street, within NEIGHBOUR_MAX_M of it.
 
-`view_set` gathers those houses from the store with what each finding needs to know
-about them: whether the door holds a council licence, and its EPC band.
-calibration.view_set_identity turns them into the finding's identity probability.
+The houses are found on the map, from OS Open UPRN points (every addressable
+building, with or without an EPC), not just from EPC certificates, so a house with no
+certificate is still placed:
 
-Which side counts as "next door" follows the same rule as the Street View sweep
-(streetview.seeded_candidate_houses): if door +-1 stands nearer the matched house
-than door +-2, the street is numbered consecutively; otherwise odd and even doors face
-each other and the neighbours are +-2.
+* the street's direction comes from the line of its EPC-addressed houses nearby (both
+  sides run parallel); with too few of them, from the camera, which faces the house;
+* points within FRONTAGE_TOL_M of the line through the matched house, along the
+  street, are on its frontage (houses across the road or behind are further off);
+* points within CLUSTER_M of each other are one building (flats share a point);
+* a building whose only addresses are on another street can't be the let and is
+  skipped; one with no address on record is kept, since the photo could show it.
+
+A building's door number and EPC band come from its EPC records. One with no record
+is named only when the numbering leaves no doubt: if the gap to the next numbered
+house on that side holds exactly as many unnumbered buildings as missing numbers
+(67 and 71 with one building between: it is 69). Otherwise it stays unnamed.
+
+Whether a house holds a council licence is checked by its UPRN (most registers carry
+one) and, where its number is known, by address. An unnamed house with no UPRN match
+can't be checked: `licensed` is None, and calibration doesn't count it for the
+finding.
+
+Lower/higher sides follow the numbered houses on the frontage. The street counts as
+numbered consecutively if a door of the other parity stands on the frontage;
+otherwise odd and even doors face each other.
 """
 
 from __future__ import annotations
@@ -27,6 +44,10 @@ import duckdb
 # Next-door UPRN points are ~5-6 m apart on terraces and ~10-15 m on semis; past
 # 20 m a house is unlikely to share the frame with the matched one.
 NEIGHBOUR_MAX_M = 20.0
+FRONTAGE_TOL_M = 4.0    # off the frontage line by more than this: across the road or behind
+CLUSTER_M = 1.5         # points this close are one building
+SEARCH_M = 45.0         # how far along the frontage to look for numbered houses
+STREET_FIT_M = 40.0     # EPC houses within this distance fix the street's direction (streets curve)
 
 
 def _haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -61,35 +82,104 @@ def _street_doors(conn: duckdb.DuckDBPyConnection, street_key: str, outward: str
     return out
 
 
-def _licensed_doors(conn: duckdb.DuckDBPyConnection, street_key: str, outward: str) -> set[int]:
-    df = conn.execute(
-        "SELECT DISTINCT primary_number FROM licences WHERE street_key = ? AND postcode_outward = ? "
-        "AND primary_number IS NOT NULL",
+def _licensed(conn: duckdb.DuckDBPyConnection, street_key: str, outward: str) -> tuple[set[int], set[str]]:
+    """Licensed doors on the street, and licensed UPRNs (from registers that carry them)."""
+    rows = conn.execute(
+        "SELECT primary_number, uprn FROM licences WHERE street_key = ? AND postcode_outward = ?",
         [street_key, outward],
-    ).fetchdf()
-    return {int(d) for d in df["primary_number"].tolist()}
+    ).fetchall()
+    return {int(d) for d, _ in rows if d is not None}, {str(u) for _, u in rows if u}
 
 
-def _vision_shares(sv: dict[str, Any], street_key: str) -> dict[int, float]:
-    """The sweep's photo-match probability per door on this street, where it was viewed."""
+def _licensed_uprns(conn: duckdb.DuckDBPyConnection, uprns: list[str]) -> set[str]:
+    if not uprns:
+        return set()
+    q = ",".join("?" * len(uprns))
+    return {str(u) for (u,) in conn.execute(f"SELECT DISTINCT uprn FROM licences WHERE uprn IN ({q})", uprns).fetchall()}
+
+
+def _vision_shares(sv: dict[str, Any], street_key: str) -> tuple[dict[int, float], dict[str, float]]:
+    """The sweep's photo-match probability per door (and per UPRN) on this street, where viewed."""
     raw = sv.get("candidate_cluster")
     if not raw:
-        return {}
+        return {}, {}
     try:
         info = json.loads(raw) if isinstance(raw, str) else dict(raw)
     except (TypeError, ValueError):
-        return {}
-    return {int(c["door"]): float(c["posterior"]) for c in info.get("candidates") or []
-            if c.get("door") is not None and c.get("posterior") is not None and c.get("street_key") == street_key}
+        return {}, {}
+    by_door, by_uprn = {}, {}
+    for c in info.get("candidates") or []:
+        if c.get("posterior") is None or c.get("street_key") != street_key:
+            continue
+        if c.get("door") is not None:
+            by_door[int(c["door"])] = float(c["posterior"])
+        if c.get("uprn"):
+            by_uprn[str(c["uprn"])] = float(c["posterior"])
+    return by_door, by_uprn
+
+
+def _points_near(conn: duckdb.DuckDBPyConnection, lat: float, lng: float, radius_m: float) -> list[dict[str, Any]]:
+    """UPRN points within radius_m, each with its EPC addresses (street, door, band)."""
+    dlat = radius_m / 110574.0
+    dlng = radius_m / (111320.0 * math.cos(math.radians(lat)))
+    df = conn.execute(
+        """
+        SELECT u.uprn, u.lat, u.lng, e.street_key, e.primary_number, e.number_suffix, e.address_raw,
+               e.current_band, e.lodgement_date
+        FROM uprn_points u LEFT JOIN epc_records e ON e.uprn = u.uprn
+        WHERE u.lat BETWEEN ? AND ? AND u.lng BETWEEN ? AND ?
+        """,
+        [lat - dlat, lat + dlat, lng - dlng, lng + dlng],
+    ).fetchdf()
+    pts: dict[str, dict[str, Any]] = {}
+    for r in df.to_dict("records"):
+        p = pts.setdefault(str(r["uprn"]), {"uprn": str(r["uprn"]), "lat": float(r["lat"]), "lng": float(r["lng"]), "epc": []})
+        if isinstance(r["street_key"], str):
+            p["epc"].append(r)
+    return list(pts.values())
+
+
+class _Plane:
+    """Local metres east/north of an origin."""
+
+    def __init__(self, lat: float, lng: float):
+        self.lat, self.lng = lat, lng
+        self.kx = 111320.0 * math.cos(math.radians(lat))
+
+    def xy(self, lat: float, lng: float) -> tuple[float, float]:
+        return (lng - self.lng) * self.kx, (lat - self.lat) * 110574.0
+
+
+def _street_axis(xy: list[tuple[float, float]]) -> tuple[float, float] | None:
+    """Unit direction of the main axis of a set of points (None if too few or no clear line)."""
+    if len(xy) < 3:
+        return None
+    mx = sum(x for x, _ in xy) / len(xy)
+    my = sum(y for _, y in xy) / len(xy)
+    sxx = sum((x - mx) ** 2 for x, _ in xy)
+    syy = sum((y - my) ** 2 for _, y in xy)
+    sxy = sum((x - mx) * (y - my) for x, y in xy)
+    tr, det = sxx + syy, sxx * syy - sxy * sxy
+    l1 = tr / 2 + math.sqrt(max(tr * tr / 4 - det, 0.0))
+    l2 = tr - l1
+    if l1 <= 0 or l2 / l1 > 0.25:  # not elongated: no clear street line
+        return None
+    if abs(sxy) > 1e-9:
+        vx, vy = l1 - syy, sxy
+    else:
+        vx, vy = (1.0, 0.0) if sxx >= syy else (0.0, 1.0)
+    n = math.hypot(vx, vy)
+    return vx / n, vy / n
 
 
 def view_set(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], street_key: str | None,
              outward: str | None) -> dict[str, Any] | None:
     """The matched house and its next-door neighbours in the photo's frame, or None.
 
-    Returns {"step", "houses": [{"door", "role" ("match" | "lower" | "higher"),
-    "address", "uprn", "licensed", "epc_band", "vision_share" (None if not viewed),
-    "dist_m"}]}. Only for confirmed matches whose door is found on the street.
+    Returns {"step", "houses": [{"door" (None if unnamed), "role" ("match" | "lower" |
+    "higher" | "next"), "address", "street_key", "uprn", "licensed" (True/False/None),
+    "epc_band", "vision_share" (None if not viewed), "dist_m", "door_inferred",
+    "on_record" (has an EPC record)}]}. Only for confirmed matches that can be placed.
     """
     door = sv.get("inferred_door_number")
     if sv.get("status") != "confirmed_match" or door is None or not outward:
@@ -105,32 +195,154 @@ def view_set(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], street_key: st
     if not street_key:
         return None
     houses = _street_doors(conn, street_key, outward)
-    match = next((h for h in houses if h["door"] == door), None)
-    if match is None:
+    by_door = {h["door"]: h for h in houses}
+    match = by_door.get(door)
+    m_uprn = match["uprn"] if match else (str(sv["ray_confirmed_uprn"]) if sv.get("ray_confirmed_uprn") else None)
+    if match is not None:
+        m_lat, m_lng = match["lat"], match["lng"]
+    elif m_uprn:
+        row = conn.execute("SELECT lat, lng FROM uprn_points WHERE uprn = ?", [m_uprn]).fetchone()
+        if row is None:
+            return None
+        m_lat, m_lng = float(row[0]), float(row[1])
+    else:
         return None
+    plane = _Plane(m_lat, m_lng)
 
-    def dist(h: dict[str, Any]) -> float:
-        return _haversine_m(match["lat"], match["lng"], h["lat"], h["lng"])
+    # Street direction: the line of this street's EPC houses nearby; else across the camera ray.
+    # Same-parity doors first: they stand on one side of the road whichever way the street is
+    # numbered, so a wide road between the two sides doesn't blur the line.
+    near = [h for h in houses if _haversine_m(m_lat, m_lng, h["lat"], h["lng"]) <= STREET_FIT_M]
+    axis = (_street_axis([plane.xy(h["lat"], h["lng"]) for h in near if (h["door"] - door) % 2 == 0] + [(0.0, 0.0)])
+            or _street_axis([plane.xy(h["lat"], h["lng"]) for h in near] + [(0.0, 0.0)]))
+    if axis is None and sv.get("openrent_sv_lat") is not None and sv.get("openrent_sv_lng") is not None:
+        cx, cy = plane.xy(float(sv["openrent_sv_lat"]), float(sv["openrent_sv_lng"]))
+        d = math.hypot(cx, cy)
+        if d > 1.0:
+            axis = (cy / d, -cx / d)
+    if axis is None:
+        return None
+    ax, ay = axis
 
-    def nearest(gap: int) -> float | None:
-        ds = [dist(h) for h in houses if abs(h["door"] - door) == gap]
-        return min(ds) if ds else None
+    # Buildings on the matched house's frontage.
+    pts = _points_near(conn, m_lat, m_lng, SEARCH_M)
+    for p in pts:
+        x, y = plane.xy(p["lat"], p["lng"])
+        p["s"], p["t"] = x * ax + y * ay, -x * ay + y * ax
+    front = [p for p in pts if abs(p["t"]) <= FRONTAGE_TOL_M and abs(p["s"]) <= SEARCH_M]
+    front.sort(key=lambda p: p["s"])
+    clusters: list[list[dict[str, Any]]] = []
+    for p in front:
+        if clusters and any(math.hypot(p["s"] - q["s"], p["t"] - q["t"]) <= CLUSTER_M for q in clusters[-1]):
+            clusters[-1].append(p)
+        else:
+            clusters.append([p])
 
-    d1, d2 = nearest(1), nearest(2)
-    step = 1 if d1 is not None and (d2 is None or d1 < d2) else 2
-    same_side = [h for h in houses if h["door"] != door and (step == 1 or (h["door"] - door) % 2 == 0)]
-    lower = max((h for h in same_side if h["door"] < door), key=lambda h: h["door"], default=None)
-    higher = min((h for h in same_side if h["door"] > door), key=lambda h: h["door"], default=None)
-    licensed = _licensed_doors(conn, street_key, outward)
-    shares = _vision_shares(sv, street_key)
-    out = []
-    for role, h in (("lower", lower), ("match", match), ("higher", higher)):
-        if h is None:
+    # Consecutive numbering if a door of the other parity stands on this frontage; otherwise
+    # odd and even doors face each other (the usual UK layout, and the safe reading when the
+    # doors on this side have no EPC records to tell).
+    def on_front(h: dict[str, Any]) -> bool:
+        x, y = plane.xy(h["lat"], h["lng"])
+        return abs(-x * ay + y * ax) <= FRONTAGE_TOL_M and abs(x * ax + y * ay) <= SEARCH_M
+    step = 1 if any((h["door"] - door) % 2 and on_front(h) for h in houses) else 2
+
+    bldgs = []
+    for c in clusters:
+        uprns = [p["uprn"] for p in c]
+        if m_uprn in uprns:
             continue
-        d = dist(h)
-        if role != "match" and d > NEIGHBOUR_MAX_M:
+        recs = [r for p in c for r in p["epc"]]
+        on_street = [r for r in recs if r["street_key"] == street_key and r["primary_number"] is not None]
+        if recs and not on_street:
+            continue  # addressed on another street: not the let
+        doors = {int(r["primary_number"]) for r in on_street}
+        if len(doors) > 1:
+            continue  # several numbers at one point (a block): not a house next door
+        bdoor = next(iter(doors), None)
+        if bdoor == door or (bdoor is not None and step == 2 and (bdoor - door) % 2):
             continue
-        out.append({"door": h["door"], "role": role, "address": h["address"], "street_key": street_key, "uprn": h["uprn"],
-                    "licensed": h["door"] in licensed, "epc_band": h["epc_band"],
-                    "vision_share": shares.get(h["door"]), "dist_m": round(d, 1)})
+        plain = [r for r in on_street if not r["number_suffix"]] or on_street  # "10" over "10a"
+        latest = max(plain, key=lambda r: str(r["lodgement_date"] or ""), default=None)
+        band = latest["current_band"] if latest is not None else None
+        s = sum(p["s"] for p in c) / len(c)
+        bldgs.append({"s": s, "uprns": uprns, "door": bdoor, "door_inferred": False,
+                      "address": latest["address_raw"] if latest is not None else None,
+                      "epc_band": str(band).upper() if isinstance(band, str) and band else None,
+                      "on_record": bool(on_street)})
+
+    # Which side is lower-numbered, from the numbered buildings on the frontage.
+    votes = sum((1 if (b["door"] < door) == (b["s"] < 0) else -1) for b in bldgs if b["door"] is not None)
+    lower_sign = -1 if votes > 0 else 1 if votes < 0 else 0
+
+    def side(sign: int) -> list[dict[str, Any]]:
+        return sorted((b for b in bldgs if (b["s"] < 0) == (sign < 0)), key=lambda b: abs(b["s"]))
+
+    out_bldgs: list[tuple[str, dict[str, Any]]] = []
+    for sign in (-1, 1):
+        run = side(sign)
+        if not run:
+            continue
+        nb = run[0]
+        role = "next" if lower_sign == 0 else ("lower" if sign == lower_sign else "higher")
+        if nb["door"] is None and role != "next":
+            # Name an unnumbered building only when the gap to the next numbered one leaves no doubt.
+            k = next((i for i, b in enumerate(run) if b["door"] is not None), None)
+            if k is not None:
+                gap = abs(run[k]["door"] - door) // step - 1
+                if gap == k and all(b["door"] is None for b in run[:k]):
+                    nb["door"] = door - step if role == "lower" else door + step
+                    nb["door_inferred"] = True
+        if abs(nb["s"]) <= NEIGHBOUR_MAX_M:
+            out_bldgs.append((role, nb))
+
+    doors_lic, uprns_lic = _licensed(conn, street_key, outward)
+    uprns_lic |= _licensed_uprns(conn, [u for _, b in out_bldgs for u in b["uprns"]] + ([m_uprn] if m_uprn else []))
+    share_door, share_uprn = _vision_shares(sv, street_key)
+
+    def share(d: int | None, uprns: list[str]) -> float | None:
+        for u in uprns:
+            if u in share_uprn:
+                return share_uprn[u]
+        return share_door.get(d) if d is not None else None
+
+    m_uprns = [m_uprn] if m_uprn else []
+    out = [{"door": door, "role": "match", "address": match["address"] if match else sv.get("sv_reverse_address"),
+            "street_key": street_key, "uprn": m_uprn,
+            "licensed": door in doors_lic or bool(set(m_uprns) & uprns_lic),
+            "epc_band": match["epc_band"] if match else None, "vision_share": share(door, m_uprns),
+            "dist_m": 0.0, "door_inferred": False, "on_record": match is not None, "_s": 0.0}]
+    for role, b in out_bldgs:
+        by_uprn = bool(set(b["uprns"]) & uprns_lic)
+        lic = True if by_uprn or (b["door"] is not None and b["door"] in doors_lic) else (False if b["door"] is not None else None)
+        out.append({"door": b["door"], "role": role, "address": b["address"], "street_key": street_key,
+                    "uprn": b["uprns"][0], "licensed": lic, "epc_band": b["epc_band"],
+                    "vision_share": share(b["door"], b["uprns"]), "dist_m": round(abs(b["s"]), 1),
+                    "door_inferred": b["door_inferred"], "on_record": b["on_record"], "_s": b["s"]})
+    # Along the street, lower-numbered side first.
+    out.sort(key=lambda h: -h["_s"] * lower_sign if lower_sign else h["_s"])
+    for h in out:
+        h.pop("_s")
     return {"step": step, "houses": out}
+
+
+def door_licence_status(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], street_key: str | None,
+                        outward: str | None) -> bool | None:
+    """Whether the door Street View points at holds a council licence (None if it can't be checked)."""
+    from landlord_radar.normalise import normalise_address
+
+    door = sv.get("inferred_door_number")
+    if door is None or not outward:
+        return None
+    door = int(door)
+    matched = normalise_address(str(sv.get("sv_reverse_address") or ""))
+    if matched.street_key and matched.primary_number == door:
+        street_key = matched.street_key
+    if not street_key:
+        return None
+    doors, uprns = _licensed(conn, street_key, outward)
+    if door in doors:
+        return True
+    u = sv.get("ray_confirmed_uprn")
+    if u and _licensed_uprns(conn, [str(u)]):
+        return True
+    return False
