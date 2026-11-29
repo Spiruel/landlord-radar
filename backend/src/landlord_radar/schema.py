@@ -106,6 +106,11 @@ class Listing(BaseModel):
     # why nothing here guesses at a schema for a dataset not yet obtained.
     lat: float | None = None
     lng: float | None = None
+    # address_checks: distance from the map pin to the nearest home on the advert's street
+    # (None when either is unknown), and the advert's own street key when it was a
+    # misspelling repaired to a real street near the pin.
+    street_pin_m: float | None = None
+    street_repaired_from: str | None = None
 
     @property
     def implied_occupants(self) -> int | None:

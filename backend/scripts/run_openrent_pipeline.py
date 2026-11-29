@@ -319,6 +319,16 @@ def main() -> None:
         console.print(f"[red]{e}[/red]")
         sys.exit(1)
     console.print(f"Loaded {len(listings)} listing(s) from {args.openrent_db.name}")
+    # Double-check each advert's street against its map pin (address_checks): repair a
+    # misspelt street to the real one near the pin, and record how far the pin is from
+    # the named street so a street-wide claim needs the two to agree.
+    from landlord_radar.address_checks import check_listings
+
+    listings, addr_stats = check_listings(conn, listings)
+    console.print(
+        f"Address checks: {addr_stats['checked']} streets checked against the pin, "
+        f"{addr_stats['repaired']} misspellings repaired, {addr_stats['pin_far_from_street']} pins far from their street"
+    )
     upsert_listings(conn, listings)
 
     if not listings:

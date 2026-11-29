@@ -25,8 +25,10 @@ from typing import Any
 import duckdb
 import pandas as pd
 
+from landlord_radar.address_checks import pin_agrees
 from landlord_radar.sv_assets import copy_published_assets, publish_evidence_assets
 from landlord_radar.view_set import door_licence_size, door_licence_status, view_set
+
 from fasthtml.common import (
     A,
     Aside,
@@ -90,6 +92,15 @@ from .triage import (
     evaluate_street_combinations,
     licence_occupancy_test,
 )
+
+
+def _num(v: Any) -> float | None:
+    """A float from a DataFrame cell, or None for missing values."""
+    try:
+        return None if v is None or pd.isna(v) else float(v)
+    except (TypeError, ValueError):
+        return None
+
 
 # ---------------------------------------------------------------------------
 # Statutory & Methodological Glossary
@@ -467,6 +478,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                max_by(property_type, seen) AS property_type,
                max_by(tenure, seen) AS tenure,
                max_by(description, seen) AS description,
+               max_by(street_pin_m, seen) AS street_pin_m,
                max(seen) AS advert_last_seen
         FROM listings
         GROUP BY listing_id
@@ -1031,6 +1043,15 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             street_alt_note = (
                 f"Street View check has confirmed the exact building address ({door_disp}). "
                 "Exempt from street-level alternative ambiguity discounting."
+            )
+        elif addr_flags and pin_agrees(_num(c_info.get("street_pin_m"))) is False:
+            # The map pin is far from the street the advert names (address_checks): the
+            # street name may be wrong, so the street-wide check can't speak for this home.
+            street_alt_status = "neutral"
+            street_alt_label = "Map Pin Disagrees With The Street"
+            street_alt_note = (
+                f"The advert's map pin is {float(c_info['street_pin_m']):.0f} m from the nearest home on "
+                f"'{sk_norm}', so the street-wide check can't be relied on for this advert."
             )
         elif addr_flags and candidates and not any(c.on_epc for c in candidates):
             # Not a street the EPC register knows in this district (a district or building

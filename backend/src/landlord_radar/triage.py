@@ -14,6 +14,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .address_checks import pin_agrees
 from .licensing import Designation, Requirement, required_licences
 from .linkage import AbsenceEvidence, LicenceIndex, MatchScore, absence_posterior, licence_occupancy_test  # noqa: F401
 from .schema import EpcRecord, Flag, FlagKind, Licence, Listing, Severity, SchemeType, Tenure
@@ -759,8 +760,13 @@ def triage_listing(
         licences=licences,
         occupants=listing.implied_occupants,
         explicit_cap=listing.max_tenants is not None,
-        street_known=(epc_index.has_street(listing.address)
-                      if epc_index is not None and len(epc_index) else None),
+        # The street must exist in this district, and the map pin must agree with it
+        # (address_checks): a wrong street name otherwise reads as "no licences here".
+        street_known=(
+            (epc_index.has_street(listing.address) and pin_agrees(listing.street_pin_m) is not False)
+            if epc_index is not None and len(epc_index) else
+            (False if pin_agrees(listing.street_pin_m) is False else None)
+        ),
         street_postcodes=(epc_index.street_postcodes(listing.address)
                           if epc_index is not None and listing.address.is_street_only else None),
     )
