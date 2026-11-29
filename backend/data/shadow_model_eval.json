@@ -6,61 +6,61 @@
     "Leave-One-Council-Out CV"
   ],
   "n_corpus": 13975,
-  "n_labelled": 2347,
-  "n_positives": 146,
+  "n_labelled": 2348,
+  "n_positives": 147,
   "n_negatives": 2201,
-  "prevalence": 0.0622,
-  "n_unique_landlord_groups": 1475,
+  "prevalence": 0.0626,
+  "n_unique_landlord_groups": 1479,
   "grouped_cv": {
     "n_splits": 5,
-    "pr_auc": 0.2137,
-    "roc_auc": 0.8397,
-    "brier_score": 0.0522,
-    "ece": 0.0096,
-    "precision_at_20": 0.2,
+    "pr_auc": 0.2278,
+    "roc_auc": 0.8616,
+    "brier_score": 0.0519,
+    "ece": 0.0107,
+    "precision_at_20": 0.3,
     "precision_at_50": 0.18,
     "recall_at_p70": 0.0,
-    "lr_pr_auc": 0.2,
-    "hgb_pr_auc": 0.2037
+    "lr_pr_auc": 0.207,
+    "hgb_pr_auc": 0.2335
   },
   "heuristic_baseline": {
-    "pr_auc": 0.1102,
-    "roc_auc": 0.6766,
-    "brier_score": 0.0632,
-    "precision_at_20": 0.1,
-    "precision_at_50": 0.16
+    "pr_auc": 0.1104,
+    "roc_auc": 0.6764,
+    "brier_score": 0.0636,
+    "precision_at_20": 0.05,
+    "precision_at_50": 0.14
   },
   "leave_one_council_out": {
-    "pr_auc": 0.1355,
-    "roc_auc": 0.7614,
+    "pr_auc": 0.1406,
+    "roc_auc": 0.7639,
     "councils": [
       {
         "council": "Barking and Dagenham",
-        "n_pos": 68,
-        "n_total": 354,
-        "pr_auc": 0.4333,
-        "roc_auc": 0.8265
+        "n_pos": 69,
+        "n_total": 361,
+        "pr_auc": 0.4324,
+        "roc_auc": 0.8207
       },
       {
         "council": "Birmingham",
-        "n_pos": 39,
-        "n_total": 264,
-        "pr_auc": 0.3018,
-        "roc_auc": 0.7756
+        "n_pos": 38,
+        "n_total": 263,
+        "pr_auc": 0.3265,
+        "roc_auc": 0.789
       },
       {
         "council": "Bristol, City of",
         "n_pos": 10,
         "n_total": 160,
-        "pr_auc": 0.2161,
-        "roc_auc": 0.814
+        "pr_auc": 0.2216,
+        "roc_auc": 0.812
       },
       {
         "council": "Lambeth",
-        "n_pos": 15,
-        "n_total": 250,
-        "pr_auc": 0.2052,
-        "roc_auc": 0.8709
+        "n_pos": 16,
+        "n_total": 252,
+        "pr_auc": 0.2751,
+        "roc_auc": 0.9065
       },
       {
         "council": "Leicester",
@@ -72,37 +72,37 @@
       {
         "council": "Liverpool",
         "n_pos": 1,
-        "n_total": 336,
-        "pr_auc": 0.1667,
-        "roc_auc": 0.9851
+        "n_total": 337,
+        "pr_auc": 0.2,
+        "roc_auc": 0.9881
       },
       {
         "council": "Manchester",
         "n_pos": 6,
         "n_total": 248,
-        "pr_auc": 0.1135,
-        "roc_auc": 0.8127
+        "pr_auc": 0.1048,
+        "roc_auc": 0.803
       },
       {
         "council": "Nottingham",
         "n_pos": 3,
         "n_total": 151,
-        "pr_auc": 0.0358,
-        "roc_auc": 0.5788
+        "pr_auc": 0.0364,
+        "roc_auc": 0.5586
       },
       {
         "council": "Redbridge",
         "n_pos": 1,
-        "n_total": 206,
-        "pr_auc": 0.3333,
-        "roc_auc": 0.9902
+        "n_total": 202,
+        "pr_auc": 0.2,
+        "roc_auc": 0.9801
       },
       {
         "council": "Waltham Forest",
         "n_pos": 2,
-        "n_total": 128,
-        "pr_auc": 0.09,
-        "roc_auc": 0.8611
+        "n_total": 124,
+        "pr_auc": 0.0711,
+        "roc_auc": 0.8238
       }
     ]
   },
@@ -113,35 +113,35 @@
   "top_global_features": [
     {
       "feature": "rent_per_bed_vs_outward_median",
-      "weight": -1.902
-    },
-    {
-      "feature": "epc_not_required",
-      "weight": 1.024
+      "weight": -1.96
     },
     {
       "feature": "is_flat",
-      "weight": -0.938
+      "weight": -0.963
+    },
+    {
+      "feature": "epc_not_required",
+      "weight": 0.959
     },
     {
       "feature": "furnishing_furnished",
-      "weight": -0.731
+      "weight": -0.606
     },
     {
       "feature": "furnishing_unfurnished",
-      "weight": -0.628
+      "weight": -0.584
     },
     {
       "feature": "agent_outward_count",
-      "weight": 0.569
-    },
-    {
-      "feature": "min_tenancy_months",
-      "weight": -0.485
+      "weight": 0.568
     },
     {
       "feature": "rent_pcm",
-      "weight": 0.411
+      "weight": 0.451
+    },
+    {
+      "feature": "min_tenancy_months",
+      "weight": -0.44
     }
   ]
 }
