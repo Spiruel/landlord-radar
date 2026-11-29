@@ -17,7 +17,17 @@ locally. Nothing is published.
 uv sync
 uv run pytest                    # must stay green
 uv run python scripts/demo.py    # end-to-end on synthetic fixtures
+uv run python scripts/run_audits.py --strict   # after every pipeline run, before publishing
 ```
+
+`run_audits.py` (landlord_radar/audits.py) writes data/audits/audit-<date>.json. With
+--strict it fails on: a negative control firing (a mandatory finding on a 1-2 bed let,
+a "no licence" finding on a licence-matched home), a register whose streets mostly
+aren't in the EPC gazetteer or whose UPRN links leave its district, licensed houses
+written advert-style failing to find their licence (>2%), a council with >60% of large
+lets strongly flagged, or a published share above the national unlicensed share. The
+landlord placebo (flags shuffled within council / district x size / street x size) is
+reported, not gated: read it before claiming anything about repeat landlords.
 
 ## Invariants
 

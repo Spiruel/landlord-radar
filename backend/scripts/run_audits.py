@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Statistical audit of the current database (landlord_radar.audits).
+
+    uv run python scripts/run_audits.py [--store data/landlord_radar.duckdb] [--perms 1000] [--strict]
+
+Writes data/audits/audit-<date>.json and prints a summary. With --strict, exits 1 when
+any check with a limit fails (negative controls, register parsing, the licensed-address
+placebo, council and published rates), so it can gate a release.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import sys
+from pathlib import Path
+
+import duckdb
+import pandas as pd
+
+from landlord_radar import audits as A
+
+ROOT = Path(__file__).resolve().parent.parent
+
+STRATA = {
+    "none": [],
+    "council": ["council"],
+    "district_x_size": ["postcode_outward", "bed_band"],
+    "street_x_size": ["postcode_outward", "street_key", "bed_band"],
+}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--store", default=str(ROOT / "data" / "landlord_radar.duckdb"))
+    ap.add_argument("--published", default=str(ROOT.parent / "frontend" / "data.json"))
+    ap.add_argument("--perms", type=int, default=1000)
+    ap.add_argument("--strict", action="store_true")
+    args = ap.parse_args()
+
+    conn = duckdb.connect(args.store, read_only=True)
+    df = A.attach_council(conn, A.load_listing_frame(conn))
+    report: dict = {"generated": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+                    "run_id": df.attrs.get("run_id"), "n_adverts": int(len(df))}
+
+    published = None
+    if Path(args.published).exists():
+        published = pd.DataFrame(json.loads(Path(args.published).read_text()).get("properties") or [])
+
+    # Landlord placebo, for three ways of telling advertisers apart.
+    report["landlord_placebo"] = {}
+    for how in ("name_council", "name_district", "name"):
+        props = A.dedupe_properties(df, A.landlord_key(df, how))
+        res = {}
+        for sname, cols in STRATA.items():
+            for outcome in ("flagged", "licence_strong"):
+                res[f"{outcome}|{sname}"] = A.landlord_placebo(props, cols, outcome=outcome, n_perm=args.perms)
+        report["landlord_placebo"][how] = res
+    props = A.dedupe_properties(df, A.landlord_key(df))
+
+    report["negative_controls"] = A.negative_controls(df)
+    # A published licence finding needs its own council's register: triage can't tell councils
+    # apart (South Gloucestershire homes in BS16 meet Bristol's register there), so the
+    # publication gate must catch every one.
+    own = {c for (c,) in conn.execute("SELECT DISTINCT council FROM licences").fetchall()}
+    if published is not None and len(published):
+        lic = published["calibrated_flags"].apply(
+            lambda fs: any(f.get("scope") == "licence" and f.get("status") == "active" for f in (fs or [])))
+        bad = published[lic & ~published["council"].isin(own)]["listing_id"].tolist()
+        report["negative_controls"]["published_licence_finding_without_own_register"] = {
+            "n": int(len(published)), "hits": len(bad), "rate": round(len(bad) / len(published), 4),
+            "examples": bad[:5], "ok": not bad}
+    report["register_parse_quality"] = A.register_parse_quality(conn)
+    report["licence_uprn_validity"] = A.licence_uprn_validity(conn)
+    report["licensed_address_placebo"] = A.licensed_address_placebo(conn)
+    report["expected_rates"] = A.expected_rates(df, published)
+    report["confounders"] = A.confounders(df, props)
+    conn.close()
+
+    fails = []
+    for k, v in report["negative_controls"].items():
+        if not v["ok"]:
+            fails.append(f"negative control {k}: {v['hits']}/{v['n']}")
+    fails += [f"register {r['council']}: only {r['reachable']:.0%} of licences reachable from an advert's street"
+              for r in report["register_parse_quality"] if not r["ok"]]
+    fails += [f"register {r['council']}: {1 - r['in_own_district']:.0%} of UPRN links point outside its district"
+              for r in report["licence_uprn_validity"] if not r["ok"]]
+    if not report["licensed_address_placebo"]["ok"]:
+        fails.append(f"licensed-address placebo: {report['licensed_address_placebo']['false_strong_rate']:.1%} false strong")
+    fails += [f"council {r['council']}: {r['rate']:.0%} of large lets strongly flagged"
+              for r in report["expected_rates"]["by_council"] if not r["ok"]]
+    pub = report["expected_rates"].get("published")
+    if pub and not pub["ok"]:
+        fails.append(f"published share {pub['rate']:.1%} above national unlicensed share")
+    report["failures"] = fails
+
+    out = ROOT / "data" / "audits" / f"audit-{dt.date.today().isoformat()}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, indent=1, default=str))
+
+    lp = report["landlord_placebo"]["name_council"]
+    print(f"adverts {report['n_adverts']}, homes {lp['flagged|none']['n_homes']}, "
+          f"landlords with 2+ homes {lp['flagged|none']['n_landlords_2plus']}")
+    for key, r in lp.items():
+        s = r["stats"]
+        print(f"  {key:28s} pairs {s['flagged_pairs']['observed']:.0f} vs {s['flagged_pairs']['placebo_mean']:.0f} "
+              f"(z {s['flagged_pairs']['z']}, p {s['flagged_pairs']['p_upper']}) | clean 3+ "
+              f"{s['clean_landlords_3plus']['observed']:.0f} vs {s['clean_landlords_3plus']['placebo_mean']:.0f} "
+              f"(p {s['clean_landlords_3plus']['p_upper']})")
+    print("failures:", fails or "none")
+    print(f"-> {out}")
+    return 1 if (args.strict and fails) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
