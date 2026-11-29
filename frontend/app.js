@@ -335,6 +335,98 @@
     `;
   }
 
+  // The whole process as a decision tree, for the "How This Was Worked Out" panel.
+  // Outcomes: clear (landlord's favour), pause (can't be checked), next (carry on),
+  // flag (a finding), hp (High Priority), lead (for a person to check, never published alone).
+  function buildDecisionTreeHtml() {
+    const O = (type, text) => ({ out: [type, text] });
+    const B = (when, rest) => Object.assign({ when }, rest);
+    const stages = [
+      { title: "Collect the advert", note: "Each advert gives a street, postcode district, map pin, bedroom count, wording and photos. It almost never gives a house number." },
+      { title: "Which council is it in?", node: { q: "Taken from the home's own location, never from whichever register covers the area:", b: [
+        B("A full postcode is given", O("next", "Council from the EPC certificates for that postcode")),
+        B("The map pin is within 150 m of an EPC address", O("next", "That address's council")),
+        B("One council holds at least 97% of the postcode district", O("next", "That council")),
+        B("None of these", O("pause", "Licence findings paused: council unknown")),
+      ] } },
+      { title: "Does the let need a licence?", node: { q: "From the advert's wording and the council's licensing areas:", b: [
+        B("Purpose-built student block or social landlord (Housing Act 2004, Sch. 14)", O("clear", "No licence finding")),
+        B("Let to one family, with no sharers", O("clear", "No HMO licence finding")),
+        B("5+ people in 2+ households: sharers, rent per room, students (a whole-house let needs 3 kinds of evidence; “bills included” and “no students” don't count)", O("next", "Needs a mandatory HMO licence")),
+        B("3–4 sharers in an additional-licensing area", O("next", "Needs an additional licence")),
+        B("Any rental in a selective-licensing area", O("next", "Needs a selective licence")),
+        B("No licence needed", O("next", "Only the other checks (step 7)")),
+      ] } },
+      { title: "Do we hold the right register?", node: { q: "The home's own council's register, checked for the scheme it needs:", b: [
+        B("Not that council's register, or it doesn't list this kind of licence (e.g. it holds HMO licences only)", O("pause", "Paused")),
+        B("The snapshot is over 180 days old", O("pause", "Paused (younger snapshots lose confidence with age)")),
+        B("It lists fewer licences than the council says it has issued", O("next", "Confidence scaled down by the same share")),
+        B("Current and complete", O("next", "Carry on")),
+      ] } },
+      { title: "Which house is it?", node: { q: "Do we know the house number?", b: [
+        B("<strong>Yes</strong>: in the advert, read from its photos, from the EPC address at the pin, or from a Street View match (step 6)", { sub: { q: "Is that house on the register (by address or UPRN)?", b: [
+          B("Yes, and the advert fits the licence: no more rooms than it allows, fewer, or no size recorded", O("clear", "Licensed: cleared")),
+          B("Yes, but the advert offers more bedrooms than the licence allows people (by 2 or more), or more than its licensed rooms", O("hp", "Over its licence, s.72(2): a lead, at most High Priority")),
+          B("Yes, but the licence has expired with no renewal", O("flag", "Expired licence")),
+          B("No", O("flag", "No licence, s.72(1). Houses next door in the same photo that hold a licence take their share off")),
+        ] } }),
+        B("<strong>No</strong>: street only", { sub: { q: "How many licences are on this street, in this postcode district?", b: [
+          B("None", O("flag", "Unlicensed whichever house it is; the only doubt left is the register's completeness")),
+          B("Some", { sub: { q: "Could any licensed house be this let?", b: [
+            B("Yes: one is licensed for at least the advert's size, or its size isn't recorded, or it's split into licensed flats", O("clear", "It could be that house: confidence cut hard, rarely published")),
+            B("No: every licensed house is licensed for fewer people than the advert offers", O("hp", "Unlicensed, or over its licence: an offence either way. The weaker of the two confidences is used")),
+          ] } }),
+          B("Also: more likely-HMO adverts on the street than licences", O("lead", "At least the difference must be unlicensed, shared among those adverts")),
+        ] } }),
+      ] } },
+      { title: "Street View check", node: { q: "Where the pin points at candidate houses, the advert's outside photo is compared with Street View:", b: [
+        B("The photo matches one house clearly better than its neighbours", O("next", "House known: back to step 5, with the houses next door in the same photo keeping their share")),
+        B("The photo matches a house that holds a licence, or passes the check", O("clear", "Cleared")),
+        B("The photo shows a different house from the one suggested", O("clear", "Findings from the suggested house's records dropped")),
+        B("Look-alike terrace: narrowed to a short run of houses", O("next", "Stands only if every house in the run fails the same test")),
+        B("No outside photo", O("next", "No change")),
+      ] } },
+      { title: "Other checks (no licence involved)", node: { q: "From the EPC register and the advert itself:", b: [
+        B("EPC band F or G, and the exemptions register checked", O("flag", "Cold home (MEES); the house is in doubt if the advert's own band disagrees")),
+        B("EPC band F or G, exemptions register not checked", O("pause", "Paused")),
+        B("More bedrooms than the EPC's habitable rooms, or rooms below the legal minimum size", O("lead", "Room count or size (supporting evidence)")),
+        B("“No DSS” style wording", O("hp", "Discrimination: about the advert, so at most High Priority")),
+        B("Shadow-HMO model score", O("lead", "Never published on its own")),
+      ] } },
+      { title: "Score and publish", formula: "certainty = chance it's the right house × chance the breach is real × how current the register is", node: { q: "Each step above gives the doubt to the landlord. Then:", b: [
+        B("At least 75%, a licence or house finding (not advert wording), and Street View confirmed the house or every building on the street fails", O("flag", "Likely Illegal: published")),
+        B("At least 50%, or two supporting findings of 60%+ with the house 85%+ certain", O("hp", "High Priority: published")),
+        B("At least 20%", O("lead", "Needs Verification: not published")),
+        B("Below 20%, cleared or paused", O("clear", "Not published")),
+      ] } },
+    ];
+    const LABEL = { clear: "cleared", pause: "paused", next: "next", flag: "finding", hp: "high priority", lead: "lead only" };
+    const node = (n) => `
+      <div class="dt-q">${n.q}</div>
+      <ul class="dt-branches">${n.b.map((br) => `
+        <li>
+          <div class="dt-row"><span class="dt-when">${br.when}</span>${br.out ? `<span class="dt-out dt-${br.out[0]}"><span class="dt-tag">${LABEL[br.out[0]]}</span>${br.out[1]}</span>` : ""}</div>
+          ${br.sub ? node(br.sub) : ""}
+        </li>`).join("")}
+      </ul>`;
+    const legend = Object.entries(LABEL).map(([k, v]) => `<span class="dt-out dt-${k} dt-legend-chip"><span class="dt-tag">${v}</span></span>`).join("");
+    return `
+      <div class="dt-card">
+        <h3>The whole process as a decision tree</h3>
+        <p class="dt-intro">How an advert becomes a published alert, or doesn't. At every fork where the evidence leaves room for an innocent explanation, the advert takes the innocent branch.</p>
+        <div class="dt-legend">${legend}</div>
+        <ol class="dt-flow">
+          ${stages.map((st, i) => `
+            <li class="dt-stage">
+              <div class="dt-stage-head"><span class="dt-num">${i + 1}</span>${st.title}</div>
+              ${st.note ? `<p class="dt-note">${st.note}</p>` : ""}
+              ${st.formula ? `<p class="method-formula">${st.formula}</p>` : ""}
+              ${st.node ? node(st.node) : ""}
+            </li>`).join("")}
+        </ol>
+      </div>`;
+  }
+
   // Native theme-matched SVG explainer cards for the "How This Was Worked Out" modal
   function buildMethodDiagramsHtml() {
     const svgStreet = `
@@ -368,7 +460,7 @@
         <text x="121" y="44" text-anchor="middle" font-size="13" font-weight="800" fill="var(--text-1)">×</text>
         <rect x="132" y="18" width="102" height="44" rx="5" fill="var(--priority-bg)" stroke="var(--priority-border)"/>
         <text x="183" y="37" text-anchor="middle" font-size="10" font-weight="700" fill="var(--priority)">Breach &amp; Portfolio</text>
-        <text x="183" y="51" text-anchor="middle" font-size="9" fill="var(--text-1)">p_breach × Bayes prior</text>
+        <text x="183" y="51" text-anchor="middle" font-size="9" fill="var(--text-1)">p_breach (prior can only lower)</text>
         <text x="245" y="44" text-anchor="middle" font-size="13" font-weight="800" fill="var(--text-1)">×</text>
         <rect x="256" y="18" width="88" height="44" rx="5" fill="var(--ok-bg)" stroke="var(--ok-border)"/>
         <text x="300" y="37" text-anchor="middle" font-size="10" font-weight="700" fill="var(--ok)">Freshness</text>
@@ -424,12 +516,13 @@
         <h4>1. Street-Wide Check (No False Door Guesses)</h4>
         ${svgStreet}
         <p>When adverts hide the door number, we check every building on the street. If none could make the listing legal, the finding holds whichever door it is. If some could, confidence is reduced until the address is confirmed, rather than guessing which door it is.</p>
+        <p>A licensed house counts as a legal option only if the advert fits its licence. A house licensed for four people can't explain an advert for seven bedrooms: if the advert is that house, it is over its licence instead. An advert with fewer rooms than a licence allows still fits it.</p>
       </div>
       <div class="explainer-diagram-card">
         <h4>2. Three-Factor Certainty &amp; Landlord Prior</h4>
         ${svgProb}
         <p>Overall certainty multiplies house identity by rule strength and register freshness.</p>
-        <p>When the same landlord has other flagged homes on other streets, we apply an empirical-Bayes landlord prior. It is calculated leave-one-out (the home being scored is excluded from its own prior) and expressed as a Bayes factor that raises the rule-breach certainty only; how sure we are about which house it is stays unchanged.</p>
+        <p>A landlord's other homes can only lower a finding, never raise it: a landlord with clean homes elsewhere gets a small benefit of the doubt (a Bayes factor between 0.85 and 1), calculated leave-one-out so the home being scored is excluded from its own prior. Other flagged homes add nothing; each home has to stand on its own evidence.</p>
       </div>
       <div class="explainer-diagram-card">
         <h4>How we know the address</h4>
@@ -1669,6 +1762,7 @@
     const counts = { likely_illegal: 0, high_priority: 0 };
     props.forEach((p) => { counts[p.verdict_tier] = (counts[p.verdict_tier] || 0) + 1; });
 
+    document.getElementById("method-tree").innerHTML = buildDecisionTreeHtml();
     document.getElementById("method-diagrams").innerHTML = buildMethodDiagramsHtml();
 
     const gcv = shadow.grouped_cv || {};
