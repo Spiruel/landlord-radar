@@ -34,6 +34,7 @@
     rule: "ALL",
     sortBy: "illegal_first",
     svOnly: false,
+    svCheckedOnly: false,
     savedOnly: false,
     selectedId: null,
     selectedAgent: null,
@@ -841,6 +842,7 @@
       if (state.council !== "ALL" && p.council !== state.council) return false;
       if (state.rule !== "ALL" && !(p.flag_kinds || []).includes(state.rule)) return false;
       if (state.svOnly && !isSvMatched(p)) return false;
+      if (state.svCheckedOnly && !svWasCompared(p)) return false;
       if (state.savedOnly && !state.savedSet.has(p.listing_id)) return false;
       if (q) {
         const svAddr = p.sv_refutation_fixed ? "" : ((p.sv_verification && p.sv_verification.sv_reverse_address) || "");
@@ -885,9 +887,11 @@
     const props = (state.data && state.data.properties) || [];
     const counts = { likely_illegal: 0, high_priority: 0 };
     let svCompareCount = 0;
+    let svCheckedCount = 0;
     props.forEach((p) => {
       counts[p.verdict_tier] = (counts[p.verdict_tier] || 0) + 1;
       if (isSvMatched(p)) svCompareCount += 1;
+      if (svWasCompared(p)) svCheckedCount += 1;
     });
     document.getElementById("cnt-all").textContent = props.length;
     const scanned = ((state.data && state.data.stats) || {}).total_listings_audited;
@@ -896,6 +900,8 @@
     document.getElementById("cnt-priority").textContent = counts.high_priority || 0;
     const svLbl = document.getElementById("lbl-sv-only");
     if (svLbl) svLbl.textContent = `Confirmed house (${svCompareCount})`;
+    const svChkLbl = document.getElementById("lbl-sv-checked");
+    if (svChkLbl) svChkLbl.textContent = `Street View checked (${svCheckedCount})`;
   }
 
   function renderFreshnessPill() {
@@ -2217,6 +2223,7 @@
   document.getElementById("select-rule").addEventListener("change", (e) => { state.rule = e.target.value; renderPropertiesView(); });
   document.getElementById("select-sort").addEventListener("change", (e) => { state.sortBy = e.target.value; renderPropertiesView(); });
   document.getElementById("chk-sv-only").addEventListener("change", (e) => { state.svOnly = e.target.checked; renderPropertiesView(); });
+  document.getElementById("chk-sv-checked").addEventListener("change", (e) => { state.svCheckedOnly = e.target.checked; renderPropertiesView(); });
   document.getElementById("chk-saved-only").addEventListener("change", (e) => { state.savedOnly = e.target.checked; renderPropertiesView(); });
 
   document.getElementById("btn-reset-filters").addEventListener("click", () => {
@@ -2226,12 +2233,14 @@
     state.rule = "ALL";
     state.sortBy = "illegal_first";
     state.svOnly = false;
+    state.svCheckedOnly = false;
     state.savedOnly = false;
     document.getElementById("input-search").value = "";
     document.getElementById("select-council").value = "ALL";
     document.getElementById("select-rule").value = "ALL";
     document.getElementById("select-sort").value = "illegal_first";
     document.getElementById("chk-sv-only").checked = false;
+    document.getElementById("chk-sv-checked").checked = false;
     document.getElementById("chk-saved-only").checked = false;
     document.querySelectorAll(".tier-pill").forEach((b) => b.classList.toggle("active", b.dataset.tier === "ALL"));
     renderPropertiesView();
