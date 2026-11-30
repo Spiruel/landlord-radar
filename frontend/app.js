@@ -1807,19 +1807,29 @@
     let staleHmos = 0;
     const activeSegments = [];
     const staleSegments = [];
+    const segByCouncil = {};
 
     const regHtml = regs.map((r) => {
       const ageToday = daysBetween(r.snapshot_date);
       const stale = ageToday != null && ageToday > 180;
       const expectedHmos = Number(r.expected_hmos || 0);
+      const segInfo = {
+        council: r.council,
+        hmos: expectedHmos,
+        licences: Number(r.n_licences || 0),
+        snapshotDate: r.snapshot_date,
+        ageToday,
+        stale,
+      };
+      segByCouncil[r.council] = segInfo;
       if (stale) {
         staleToday += 1;
         staleHmos += expectedHmos;
-        staleSegments.push({ council: r.council, hmos: expectedHmos, stale: true });
+        staleSegments.push(segInfo);
       } else {
         activeToday += 1;
         activeHmos += expectedHmos;
-        activeSegments.push({ council: r.council, hmos: expectedHmos, stale: false });
+        activeSegments.push(segInfo);
       }
       totalLicences += Number(r.n_licences || 0);
       const shareStr = totalEwHmos > 0 && expectedHmos > 0
@@ -1892,7 +1902,7 @@
       </div>
       <div class="card-sub">
         ${hmoWeighted
-          ? `Proportional to official expected HMOs per council (${esc(hmoSource)}). Hover over the green or amber bar to inspect the per-authority breakdown. Green: ${activeToday} active registers (${activeHmos.toLocaleString("en-GB")} HMOs, ${activeHmoPct}%) · Amber: ${staleToday} stale &gt;180d (${staleHmos.toLocaleString("en-GB")} HMOs, ${staleHmoPct}%) · Remainder: ${totalEw - regs.length} authorities (~${remainderHmos.toLocaleString("en-GB")} HMOs).`
+          ? `Proportional to official expected HMOs per council (${esc(hmoSource)}). Hover over any segment of the green or amber bar to inspect that authority. Green: ${activeToday} active registers (${activeHmos.toLocaleString("en-GB")} HMOs, ${activeHmoPct}%) · Amber: ${staleToday} stale &gt;180d (${staleHmos.toLocaleString("en-GB")} HMOs, ${staleHmoPct}%) · Remainder: ${totalEw - regs.length} authorities (~${remainderHmos.toLocaleString("en-GB")} HMOs).`
           : `Green: ${activeToday} active registers within 180 days · Amber: ${staleToday} stale registers paused today (&gt;180 days) · Remainder (${totalEw - regs.length} authorities): not yet indexed.`}
       </div>
     `;
@@ -1900,40 +1910,54 @@
     const wrap = document.getElementById("coverage-bar-wrap");
     const pop = document.getElementById("coverage-popover");
     if (wrap && pop) {
-      const showBreakdown = (groupName, hoveredCouncil) => {
-        const list = groupName === "stale" ? staleSegments : activeSegments;
-        const groupHmos = groupName === "stale" ? staleHmos : activeHmos;
-        const groupPct = hmoWeighted ? ((groupHmos / totalEwHmos) * 100).toFixed(1) : (groupName === "stale" ? staleBarPct : activeBarPct);
-        const label = groupName === "stale" ? "Stale Registers (&gt;180d today)" : "Active Registers (&le;180d today)";
-        const rowsHtml = list.map((seg) => {
-          const share = totalEwHmos > 0 && seg.hmos > 0 ? ((seg.hmos / totalEwHmos) * 100).toFixed(1) + "%" : "—";
-          const hmoLabel = seg.hmos > 0 ? `${seg.hmos.toLocaleString("en-GB")} HMOs` : "—";
-          const isCur = hoveredCouncil && seg.council === hoveredCouncil;
-          return `<div class="coverage-pop-row${isCur ? " is-active" : ""}">
-            <span>${esc(seg.council)}</span>
-            <span>${hmoLabel} · ${share}</span>
-          </div>`;
-        }).join("");
+      const hidePop = () => pop.classList.add("hidden");
+      const showAuthority = (segEl) => {
+        const seg = segEl && segByCouncil[segEl.dataset.council];
+        if (!seg) {
+          hidePop();
+          return;
+        }
+        const share = totalEwHmos > 0 && seg.hmos > 0
+          ? `${((seg.hmos / totalEwHmos) * 100).toFixed(1)}% of E&amp;W HMOs`
+          : "";
+        const hmoLabel = seg.hmos > 0
+          ? `~${seg.hmos.toLocaleString("en-GB")} expected HMOs`
+          : "Expected HMOs unavailable";
         pop.innerHTML = `
           <div class="coverage-pop-head">
-            <strong>${label}</strong>
-            <span>${list.length} councils${hmoWeighted ? ` · ${groupHmos.toLocaleString("en-GB")} HMOs (${groupPct}% of E&amp;W)` : ""}</span>
+            <strong>${esc(seg.council)}</strong>
+            <span class="chip ${seg.stale ? "stale" : "fresh"}">${seg.stale ? "Stale (&gt;180d)" : "Active"}</span>
           </div>
-          <div class="coverage-pop-list">${rowsHtml}</div>
+          <div class="coverage-pop-meta">
+            <span>${hmoLabel}${share ? ` · ${share}` : ""}</span>
+            <span>${seg.licences.toLocaleString("en-GB")} licences indexed · Exported ${fmtDate(seg.snapshotDate)} (${seg.ageToday}d old)</span>
+          </div>
         `;
         pop.classList.remove("hidden");
+        const wrapRect = wrap.getBoundingClientRect();
+        const segRect = segEl.getBoundingClientRect();
+        const left = Math.max(
+          0,
+          Math.min(
+            segRect.left - wrapRect.left + segRect.width / 2 - pop.offsetWidth / 2,
+            Math.max(0, wrapRect.width - pop.offsetWidth),
+          ),
+        );
+        pop.style.left = `${left.toFixed(1)}px`;
       };
       const onHover = (e) => {
         const segEl = e.target.closest && e.target.closest(".coverage-bar-seg");
-        const grpEl = e.target.closest && e.target.closest(".coverage-bar-group");
-        if (!grpEl) return;
-        showBreakdown(grpEl.dataset.group, segEl ? segEl.dataset.council : null);
+        if (!segEl) {
+          hidePop();
+          return;
+        }
+        showAuthority(segEl);
       };
       wrap.addEventListener("mousemove", onHover);
       wrap.addEventListener("focusin", onHover);
-      wrap.addEventListener("mouseleave", () => pop.classList.add("hidden"));
+      wrap.addEventListener("mouseleave", hidePop);
       wrap.addEventListener("focusout", (e) => {
-        if (!wrap.contains(e.relatedTarget)) pop.classList.add("hidden");
+        if (!wrap.contains(e.relatedTarget)) hidePop();
       });
     }
 
