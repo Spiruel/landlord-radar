@@ -711,8 +711,8 @@
             ],
           }
         : {
-            title: "4. Council Coverage & Safeguards",
-            lead: "Inspect live council register freshness, national coverage weighted by expected HMOs, and the safeguards behind every alert.",
+            title: "4. Council Coverage & About",
+            lead: "Check council register freshness, national HMO coverage, and how findings are verified.",
             graphic: `
               <div class="tut-schematic-row">
                 <span class="chip fresh">318 E&amp;W Authorities</span>
@@ -721,7 +721,7 @@
               </div>`,
             items: [
               ["Council Registers tab", "See every indexed council HMO register, its live snapshot age, and national coverage weighted by expected HMOs across 318 authorities."],
-              ["Safeguards tab", "Inspect the screening funnel, data sources, and built-in checks that prevent false accusations."],
+              ["About tab", "See the scale and cost of unlicensed HMOs, guidance for councils, and the screening checks behind every alert."],
               ["Draft a council email", "Inside any property view, generate a ready-to-send housing enforcement email in one click."],
             ],
           },
@@ -1787,8 +1787,8 @@
     return `<div class="card-sub">Holds about <strong>${Math.round(c.mandatory * 100)}%</strong> of its HMO licences${parts.length ? ` (${parts.join("; ")})` : ""}</div>`;
   }
 
-  // Safeguards tab: from every advert scanned to the few that are published.
-  function renderSafeguardsFunnel() {
+  // About tab: screening funnel from scanned adverts to published alerts.
+  function renderAboutFunnel() {
     const st = (state.data && state.data.stats) || {};
     const updEl = document.getElementById("sg-updated");
     if (updEl && state.data && state.data.generated_at) {
@@ -1814,10 +1814,10 @@
     if (!el) return;
     const published = Number(st.flagged_properties || 0);
     const steps = [
-      ["Adverts scanned", Number(st.total_listings_audited || 0), "every advert checked", "accent"],
-      ["Flagged by a check", published + Number(st.excluded_low_or_refuted || 0), "requires secondary verification, not an accusation", "priority"],
+      ["Adverts scanned", Number(st.total_listings_audited || 0), "checked in latest run", "accent"],
+      ["Flagged by a check", published + Number(st.excluded_low_or_refuted || 0), "before confidence & register filters", "priority"],
       ["Published", published, "High Priority or Likely Illegal", "illegal"],
-      ["Likely Illegal", Number(st.likely_illegal || 0), "supported by active public records", "illegal"],
+      ["Likely Illegal", Number(st.likely_illegal || 0), "75%+ confidence on an active register", "illegal"],
     ];
     const max = Math.log10(Math.max(10, steps[0][1]));
     el.innerHTML = steps.map(([label, n, sub, tone], i) => {
@@ -2113,14 +2113,15 @@
   }
 
   function switchView(viewName) {
+    if (viewName === "safeguards") viewName = "about";
     if (viewName === "landlords" && !isRepeatLandlordsEnabled()) viewName = "properties";
     state.view = viewName;
     document.querySelectorAll(".nav-tab").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === viewName));
     document.getElementById("view-properties").classList.toggle("hidden", viewName !== "properties");
     document.getElementById("view-landlords").classList.toggle("hidden", viewName !== "landlords");
     document.getElementById("view-councils").classList.toggle("hidden", viewName !== "councils");
-    document.getElementById("view-safeguards").classList.toggle("hidden", viewName !== "safeguards");
-    if (viewName === "safeguards") renderSafeguardsFunnel();
+    document.getElementById("view-about").classList.toggle("hidden", viewName !== "about");
+    if (viewName === "about") renderAboutFunnel();
     document.getElementById("mobile-nav").classList.toggle("hidden", viewName !== "properties");
     if (viewName === "properties") {
       setTimeout(() => map.invalidateSize(), 60);
@@ -2321,7 +2322,7 @@
       applyFeatureFlags();
       renderLandlordsView();
       renderCouncilsView();
-      renderSafeguardsFunnel();
+      renderAboutFunnel();
 
       const params = new URLSearchParams(window.location.search);
       const qListing = params.get("listing");

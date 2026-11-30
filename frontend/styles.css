@@ -1775,12 +1775,18 @@ a {
 .sv-tech-log div { margin-top: 4px; line-height: 1.5; word-break: break-word; }
 .sv-no-match-note { margin-top: 6px; font-size: 0.78rem; color: var(--text-2); }
 
-/* Safeguards & Scale view */
+/* About tab: layout, stats, funnel, and verification tiles */
 .sg-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 @media (max-width: 860px) { .sg-grid { grid-template-columns: 1fr; } }
 .sg-wide { grid-column: 1 / -1; }
 .sg-card p { font-size: 0.84rem; line-height: 1.55; color: var(--text-1); margin: 0 0 8px; }
 .sg-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 7px; font-size: 0.83rem; line-height: 1.5; color: var(--text-1); }
+.sg-stat-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 0.83rem; line-height: 1.48; color: var(--text-1); }
+.sg-stat-list li { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.sg-stat-list li:last-child { padding-bottom: 0; border-bottom: 0; }
+.sg-src { display: block; margin-top: 2px; font-size: 0.74rem; color: var(--text-2); }
+.sg-src a { color: var(--accent); text-decoration: none; }
+.sg-src a:hover { text-decoration: underline; }
 .sg-note { font-size: 0.78rem !important; color: var(--text-2) !important; }
 .sg-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
 .sg-table th, .sg-table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
@@ -1875,7 +1881,7 @@ a {
   .dt-out { flex-basis: 100%; }
 }
 
-/* Safeguards tab: funnel, test tiles and small inline charts */
+/* About tab: funnel, test tiles and small inline charts */
 .sg-funnel { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 8px; }
 .sg-step { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: center; }
 .sg-step-bar { border-radius: 5px; padding: 5px 8px; min-width: 52px; color: var(--text-0); font-size: 0.86rem; border: 1px solid; }

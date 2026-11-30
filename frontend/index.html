@@ -22,7 +22,7 @@
         <button type="button" class="nav-tab active" data-view="properties">Properties</button>
         <button type="button" class="nav-tab hidden" data-view="landlords">Repeat Landlords</button>
         <button type="button" class="nav-tab" data-view="councils">Council Registers</button>
-        <button type="button" class="nav-tab" data-view="safeguards">Safeguards</button>
+        <button type="button" class="nav-tab" data-view="about">About</button>
       </nav>
 
       <div class="nav-actions">
@@ -133,7 +133,7 @@
       <div class="subview-header">
         <div>
           <h2>Repeat Landlords &amp; Multi-Property Operators</h2>
-          <p class="subview-sub">Operators linked across multiple High Priority or Likely Illegal adverts, ranked by Likely Illegal count. Public aliases replace real names on this view. A placebo test found that repeat flagging mostly reflects the streets a landlord works in, not the landlord (see Safeguards), so this list says where to look, not who is worse.</p>
+          <p class="subview-sub">Operators linked across multiple High Priority or Likely Illegal adverts, ranked by Likely Illegal count. Public aliases replace real names on this view. A placebo test found that repeat flagging mostly reflects the streets a landlord works in, not the landlord (see About), so this list says where to look, not who is worse.</p>
         </div>
         <div class="subview-kpis" id="landlord-kpis"></div>
       </div>
@@ -165,139 +165,111 @@
       </div>
     </section>
 
-    <!-- VIEW 4: SAFEGUARDS -->
-    <section id="view-safeguards" class="subview hidden">
+    <!-- VIEW 4: ABOUT -->
+    <section id="view-about" class="subview hidden">
       <div class="subview-header">
         <div>
-          <h2>Safeguards &amp; Verification</h2>
-          <p class="subview-sub">How Landlord Radar avoids false accusations and checks every finding against official records. <span id="sg-updated"></span></p>
+          <h2>About Landlord Radar</h2>
+          <p class="subview-sub">Unlicensed HMOs in England and Wales, what councils can do, and how findings are checked. <span id="sg-updated"></span></p>
         </div>
       </div>
 
       <div class="sg-grid">
+        <article class="card-block sg-card">
+          <h3>Scale of the problem</h3>
+          <ul class="sg-stat-list">
+            <li><strong>~477,300 HMOs</strong> in England (458,855) and Wales (18,490). <span class="sg-src"><a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG LAHS 2024–25</a> · <a href="https://statswales.gov.wales/" target="_blank" rel="noopener">StatsWales 2024–25</a></span></li>
+            <li><strong>~38,500 (29%)</strong> of mandatory-licensable HMOs in England have no licence (~132,200 licensable vs 95,217 licensed). <span class="sg-src"><a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG LAHS 2024–25</a></span></li>
+            <li><strong>22% (~1.1m)</strong> of private rented homes fail the Decent Homes Standard; 10% have a Category 1 hazard. <span class="sg-src"><a href="https://www.gov.uk/government/statistics/chapters-for-english-housing-survey-2024-to-2025-headline-findings-on-housing-quality-and-energy-efficiency/chapter-1-housing-quality" target="_blank" rel="noopener">English Housing Survey 2024–25</a></span></li>
+            <li><strong>~190,500 (4.7%)</strong> of private rented homes are EPC F or G with no registered exemption. <span class="sg-src"><a href="https://assets.publishing.service.gov.uk/media/696b6c69749cbde8ccd36563/prs-mees-evaluation-final-report.pdf" target="_blank" rel="noopener">DESNZ MEES evaluation, 2026</a></span></li>
+            <li><strong>115 of 252 councils</strong> brought zero landlord prosecutions in 2019–24; only <strong>51</strong> active entries sit on the national Rogue Landlord Database. <span class="sg-src"><a href="https://www.localgov.co.uk/Over-100-councils-report-not-prosecuting-rogue-landlords-/61524" target="_blank" rel="noopener">LocalGov FOI</a> · <a href="https://www.property118.com/landlord-compliance-high-as-rogue-database-shows-few-entries/" target="_blank" rel="noopener">HL15220</a></span></li>
+          </ul>
+        </article>
+
+        <article class="card-block sg-card">
+          <h3>What it costs</h3>
+          <ul class="sg-stat-list">
+            <li><strong>£1.3bn–£1.6bn/year</strong> in rent paid into unlicensed mandatory HMOs in England; tenants can claim up to 24 months' rent back via Rent Repayment Orders. <span class="sg-src"><a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG LAHS 2024–25</a> · <a href="https://www.legislation.gov.uk/ukpga/2025/26/pdfs/ukpgaen_20250026_en.pdf" target="_blank" rel="noopener">Renters' Rights Act 2025</a></span></li>
+            <li><strong>£7m–£15m/year</strong> in uncollected council HMO licence fees (~38,500 HMOs × £870–£1,900 per 5-year licence). <span class="sg-src"><a href="https://www.barnet.gov.uk/housing/private-housing/property-licensing/hmo-licence-application/apply-hmo-licence/houses" target="_blank" rel="noopener">Barnet</a> · <a href="https://www.gloucester.gov.uk/housing/housing-and-multiple-occupancy-hmo/hmo-licensing-application-and-fees/" target="_blank" rel="noopener">Gloucester</a> · <a href="https://www.scambs.gov.uk/housing/houses-of-multiple-occupation-hmo/houses-in-multiple-occupation-hmo-guidance/license-fees" target="_blank" rel="noopener">South Cambs</a></span></li>
+            <li><strong>~£11m/year</strong> in issued civil penalties left uncollected (24.9% of £29.7m collected in 2023–25); statutory maximum is now £40,000. <span class="sg-src"><a href="https://www.nrla.org.uk/news/councils-letting-rogue-landlords-off-the-hook" target="_blank" rel="noopener">NRLA FOI, 2026</a> · <a href="https://www.gov.uk/government/publications/civil-penalties-under-the-renters-rights-act-2025-and-other-housing-legislation/civil-penalties-under-the-renters-rights-act-2025-and-other-housing-legislation" target="_blank" rel="noopener">GOV.UK guidance</a></span></li>
+            <li><strong>£1.6bn–£3bn/year</strong> in housing benefit paid to non-decent private rentals, plus <strong>~£290m/year</strong> in first-year NHS costs from Category 1 hazards. <span class="sg-src"><a href="https://www.london.gov.uk/mayor-london-calls-national-action-new-analysis-reveals-private-landlords-receiving-billions-pounds" target="_blank" rel="noopener">GLA</a> · <a href="https://www.gov.uk/government/publications/a-fairer-private-rented-sector/a-fairer-private-rented-sector" target="_blank" rel="noopener">DLUHC</a> · <a href="https://bregroup.com/documents/d/bre-group/bre_cost-of-poor-housing-tenure-analysis-2023-pdf" target="_blank" rel="noopener">BRE 2023</a></span></li>
+            <li><strong>£104m</strong> recovered by HMRC in 2024–25 from undeclared rental income. <span class="sg-src"><a href="https://propertyindustryeye.com/hmrc-nets-100m-in-landlord-tax-crackdown/" target="_blank" rel="noopener">Price Bailey FOI</a></span></li>
+          </ul>
+        </article>
+
         <article class="card-block sg-card sg-wide">
-          <h3>From advert to alert</h3>
+          <h3>For local authorities</h3>
+          <ul class="sg-list">
+            <li>Each flagged listing bundles its EPC record, council register check, and Street View comparison so housing officers do not have to trace addresses from scratch.</li>
+            <li>Councils keep civil penalty receipts (up to £40,000 per offence) to fund private-sector housing enforcement; tenants can apply for Rent Repayment Orders of up to 24 months' rent.</li>
+            <li>Under Renters' Rights Act investigatory powers (in force 27 December 2025), councils can require letting platforms to disclose exact landlord and address details using each advert's reference ID.</li>
+            <li>Publishing current HMO registers with UPRNs, scheme types, issue/expiry dates, exemptions, and pending applications prevents false flags and shows where licensing gaps remain.</li>
+          </ul>
+        </article>
+
+        <article class="card-block sg-card sg-wide">
+          <h3>Screening funnel</h3>
           <div id="sg-funnel" class="sg-funnel"></div>
-          <p class="sg-note">Every stage filters out adverts where official records leave room for a lawful explanation.</p>
           <div id="sg-sources" class="sg-note" style="margin-top:8px;"></div>
         </article>
 
         <article class="card-block sg-card">
-          <h3>Presumption of compliance</h3>
-          <p>A property is listed only when public records show no reasonable lawful explanation. Every uncertainty lowers confidence rather than assuming non-compliance.</p>
-          <p class="method-formula">certainty = right property × licensing requirement × current register</p>
+          <h3>How alerts are graded</h3>
+          <p class="method-formula">certainty = right property × licence needed × current register</p>
           <ul class="sg-list">
-            <li><strong>Likely Illegal:</strong> 75%+ calibrated certainty against an active council register (within 180 days), with either Street View frontage confirmation or every property on the street meeting the same licensing shortfall.</li>
-            <li><strong>High Priority:</strong> 50%+ calibrated certainty indicating an apparent statutory breach warranting local authority review.</li>
-            <li>Lower-confidence items and cleared/refuted records are excluded from public view.</li>
+            <li><code>Likely Illegal</code> — 75%+ certainty on a register under 180 days old, with a Street View house match or every house on the street unlicensed for that size.</li>
+            <li><code>High Priority</code> — 50%+ certainty of a likely statutory breach worth officer review.</li>
+            <li>Listings below 50%, cleared, or refuted are excluded from public view.</li>
+            <li>Missing data lowers the score; listings are treated as compliant unless public records show otherwise.</li>
           </ul>
         </article>
 
         <article class="card-block sg-card">
-          <h3>Built-in safeguards</h3>
+          <h3>Checks before publishing</h3>
           <ul class="sg-list sg-list-short">
-            <li><strong>Council-specific registers:</strong> Each property is checked strictly against its own local housing authority register and relevant licensing scheme.</li>
-            <li><strong>Measured register completeness:</strong> Each register is benchmarked against MHCLG statutory returns (f10a) and issue-date continuity, scaling down missing-licence confidence where a register is incomplete.</li>
-            <li><strong>180-day freshness limit:</strong> Missing-licence alerts automatically pause if the council register snapshot is more than 180 days older than the advert.</li>
-            <li><strong>Street View house verification:</strong> Map pins only orient frontage checks and never assign a house number on their own.</li>
-            <li><strong>Statutory exemptions &amp; pending applications:</strong> Registered EPC exemptions and duly made licence applications act as statutory defences.</li>
-            <li><strong>Privacy &amp; neutral attribution:</strong> Landlord names are replaced with consistent anonymous aliases on public views.</li>
+            <li>Checked strictly against the property's own council register and local licensing scheme.</li>
+            <li>Register completeness is measured against MHCLG statutory returns (f10a) and monthly issue-date continuity; incomplete registers scale down confidence.</li>
+            <li>Missing-licence alerts pause automatically once a register snapshot is over 180 days old.</li>
+            <li>Map pins only guide Street View lookups and never assign a house number on their own.</li>
+            <li>Registered EPC exemptions and duly made licence applications clear affected flags.</li>
+            <li>Landlord names are replaced with anonymous aliases on public views.</li>
           </ul>
         </article>
 
         <article class="card-block sg-card sg-wide">
-          <h3>Accuracy &amp; verification</h3>
-          <p>Automated checks run against verified ground-truth datasets before every publication.</p>
+          <h3>Verification checks</h3>
           <div class="sg-tests">
           <div class="sg-test">
-            <div class="sg-test-head"><h4>Licensed-home matching</h4><span class="chip fresh">99.96% recall</span></div>
-            <div class="sg-test-fig"><div class="sg-big"><strong>0.04%</strong><span>of 5,541 known licensed properties misclassified as unlicensed</span></div></div>
-            <p class="sg-test-result">Addresses from active council HMO registers formatted in advert style (“Upney Lane, IG11”) matched back to their valid licence 99.96% of the time.</p>
-            <p class="sg-test-how">Covers street-level, building-name, and company-filed licence records.</p>
+            <div class="sg-test-head"><h4>Licensed-home matching</h4><span class="chip fresh">99.96%</span></div>
+            <div class="sg-test-fig"><div class="sg-big"><strong>0.04%</strong><span>of 5,541 known licensed homes missed</span></div></div>
+            <p class="sg-test-result">Addresses from active registers formatted like adverts ("Upney Lane, IG11") matched back to their licence 99.96% of the time (including street, building-name, and company records).</p>
           </div>
           <div class="sg-test">
-            <div class="sg-test-head"><h4>Automated safety gates</h4><span class="chip fresh">0 violations</span></div>
-            <div class="sg-test-fig"><ul class="sg-ticks"><li>Mandatory HMO flag on a 1–2 bedroom let</li><li>Additional HMO flag on a 1-bedroom let</li><li>“Unlicensed” flag on a property matched to a valid licence</li><li>Street claim on an unrecognised street name</li><li>Street claim where map pin diverges >150 m from street</li><li>Published licence alert without a loaded council register</li></ul></div>
-            <p class="sg-test-result">Six strict negative-control invariants block publication if any impossible finding occurs.</p>
+            <div class="sg-test-head"><h4>Hard blocks</h4><span class="chip fresh">0 failed</span></div>
+            <div class="sg-test-fig"><ul class="sg-ticks"><li>Mandatory HMO flag on a 1–2 bedroom let</li><li>Additional HMO flag on a 1-bedroom let</li><li>"Unlicensed" flag on a property matched to a valid licence</li><li>Street claim on an unrecognised street name</li><li>Street claim where map pin diverges &gt;150 m from street</li><li>Published licence alert without a loaded council register</li></ul></div>
+            <p class="sg-test-result">Publication stops if any of these 6 impossible flags occur.</p>
           </div>
           <div class="sg-test">
-            <div class="sg-test-head"><h4>Rent-level fairness</h4><span class="chip fresh">No bias</span></div>
+            <div class="sg-test-head"><h4>Flag rate by rent</h4><span class="chip fresh">Even</span></div>
             <div class="sg-test-fig"><svg viewBox="0 0 300 98" class="sg-svg" role="img"><text x="0" y="15" class="sg-svg-lab">Cheapest fifth</text><rect x="96" y="6" width="141.2" height="11" rx="2" fill="var(--accent)"/><text x="242.2" y="15" class="sg-svg-val">3.0%</text><text x="0" y="33" class="sg-svg-lab">2nd</text><rect x="96" y="24" width="141.2" height="11" rx="2" fill="var(--accent)"/><text x="242.2" y="33" class="sg-svg-val">3.0%</text><text x="0" y="51" class="sg-svg-lab">3rd</text><rect x="96" y="42" width="122.4" height="11" rx="2" fill="var(--accent)"/><text x="223.4" y="51" class="sg-svg-val">2.6%</text><text x="0" y="69" class="sg-svg-lab">4th</text><rect x="96" y="60" width="136.5" height="11" rx="2" fill="var(--accent)"/><text x="237.5" y="69" class="sg-svg-val">2.9%</text><text x="0" y="87" class="sg-svg-lab">Dearest fifth</text><rect x="96" y="78" width="103.5" height="11" rx="2" fill="var(--accent)"/><text x="204.5" y="87" class="sg-svg-val">2.2%</text></svg></div>
-            <p class="sg-test-result">Flag rates across rent quintiles within each council and property size show no upward bias against lower-rent lets (79–81% EPC street coverage across all fifths).</p>
+            <p class="sg-test-result">Flag rates stay flat across rent fifths (2.2%–3.0%), with 79–81% EPC street coverage in each.</p>
           </div>
           <div class="sg-test">
-            <div class="sg-test-head"><h4>Address &amp; wording stability</h4><span class="chip fresh">Verified</span></div>
-            <div class="sg-test-fig"><div class="sg-big"><strong>≤0.1%</strong><span>variation across 2,330 address rewrites and 600 advert rewordings</span></div></div>
-            <p class="sg-test-result">Formatting differences (Road/Rd, punctuation, capitalisation, sentence order) produce consistent licensing outcomes.</p>
+            <div class="sg-test-head"><h4>Wording &amp; address stability</h4><span class="chip fresh">≤0.1%</span></div>
+            <div class="sg-test-fig"><div class="sg-big"><strong>≤0.1%</strong><span>changed outcomes across 2,330 address edits and 600 advert rewrites</span></div></div>
+            <p class="sg-test-result">Road/Rd abbreviations, punctuation, capitalisation, and sentence order leave results unchanged.</p>
           </div>
           <div class="sg-test">
-            <div class="sg-test-head"><h4>Conservative alert threshold</h4><span class="chip fresh">Precise</span></div>
+            <div class="sg-test-head"><h4>Alert rate vs national gap</h4><span class="chip fresh">0.3%</span></div>
             <div class="sg-test-fig"><svg viewBox="0 0 300 62" class="sg-svg" role="img"><text x="0" y="15" class="sg-svg-lab">Unlicensed (England)</text><rect x="118" y="6" width="125.1" height="11" rx="2" fill="var(--muted-border)"/><text x="248.1" y="15" class="sg-svg-val">≈29%</text><text x="0" y="33" class="sg-svg-lab">Strong internal signal</text><rect x="118" y="24" width="9.1" height="11" rx="2" fill="var(--priority)"/><text x="132.1" y="33" class="sg-svg-val">2.1%</text><text x="0" y="51" class="sg-svg-lab">Published alerts</text><rect x="118" y="42" width="2.0" height="11" rx="2" fill="var(--illegal)"/><text x="125.0" y="51" class="sg-svg-val">0.3%</text></svg></div>
-            <p class="sg-test-result">Published alerts represent 0.3% of 5+ bedroom lets, well below the ≈29% mandatory-licensable HMOs estimated unlicensed nationally (<a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG LAHS 2024–25</a>).</p>
+            <p class="sg-test-result">0.3% of 5+ bed lets are published as alerts vs ≈29% estimated unlicensed in England (<a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG LAHS 2024–25</a>).</p>
           </div>
           <div class="sg-test">
-            <div class="sg-test-head"><h4>Map pin verification</h4><span class="chip aging">Pin-guarded</span></div>
+            <div class="sg-test-head"><h4>Map pin accuracy</h4><span class="chip aging">29% exact</span></div>
             <div class="sg-test-fig"><svg viewBox="0 0 300 44" class="sg-svg" role="img"><text x="0" y="15" class="sg-svg-lab">On exact house</text><rect x="96" y="6" width="61.9" height="11" rx="2" fill="var(--ok)"/><text x="162.9" y="15" class="sg-svg-val">29%</text><text x="0" y="33" class="sg-svg-lab">Offset (44m med.)</text><rect x="96" y="24" width="151.5" height="11" rx="2" fill="var(--muted-border)"/><text x="252.5" y="33" class="sg-svg-val">71%</text></svg></div>
-            <p class="sg-test-result">Against visible door numbers in listing photos, map pins fall on the target house only 29% of the time (median offset 44 m), so pins never establish property identity.</p>
+            <p class="sg-test-result">Against door numbers visible in photos, pins land on the right house 29% of the time (44 m median offset), so pins never identify a house.</p>
           </div>
           </div>
-        </article>
-
-        <article class="card-block sg-card sg-wide sg-more">
-          <details>
-            <summary>The scale of the problem in England &amp; Wales</summary>
-            
-          <table class="sg-table">
-            <thead><tr><th>Figure</th><th>What it measures</th><th>Source</th></tr></thead>
-            <tbody>
-              <tr><td><strong>≈477,300 HMOs</strong></td><td>Combined official estimates of HMOs across England (458,855) and Wales (18,490), 31 March 2025</td><td><a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG LAHS 2024–25</a> · <a href="https://statswales.gov.wales/" target="_blank" rel="noopener">StatsWales 2024–25</a></td></tr>
-              <tr><td><strong>≈132,200 / 95,217</strong></td><td>HMOs needing a mandatory licence (estimated) / mandatory licences issued in England</td><td><a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG LAHS 2024–25</a></td></tr>
-              <tr><td><strong>≈38,500 (29%)</strong></td><td>Mandatory-licensable HMOs without a licence across the 283 English councils reporting both figures</td><td>Same source</td></tr>
-              <tr><td><strong>Birmingham 4,000 / 2,437 · Waltham Forest 1,000 / 413 · Camden 600 / 316 · Liverpool 2,882 / 2,393</strong></td><td>Estimated mandatory-licensable HMOs / licensed, selected councils</td><td>Same source</td></tr>
-              <tr><td><strong>22% (≈1.1m homes)</strong></td><td>Private rented homes failing the Decent Homes Standard; 10% have a Category 1 hazard</td><td><a href="https://www.gov.uk/government/statistics/chapters-for-english-housing-survey-2024-to-2025-headline-findings-on-housing-quality-and-energy-efficiency/chapter-1-housing-quality" target="_blank" rel="noopener">English Housing Survey 2024-25</a></td></tr>
-              <tr><td><strong>≈190,500 (4.7%)</strong></td><td>Private rented homes rated EPC F or G with no registered exemption (indicative, August 2023)</td><td><a href="https://assets.publishing.service.gov.uk/media/696b6c69749cbde8ccd36563/prs-mees-evaluation-final-report.pdf" target="_blank" rel="noopener">ICF for DESNZ, MEES evaluation, 2026</a></td></tr>
-              <tr><td><strong>3,695 penalties, £29.7m; 24.9% collected</strong></td><td>Civil penalties issued by councils, 2023/24–2024/25, and the share collected</td><td><a href="https://www.nrla.org.uk/news/councils-letting-rogue-landlords-off-the-hook" target="_blank" rel="noopener">NRLA FOI to 285 councils, March 2026</a></td></tr>
-              <tr><td><strong>115 of 252 councils</strong></td><td>Brought no landlord prosecutions, April 2019–March 2024</td><td><a href="https://www.localgov.co.uk/Over-100-councils-report-not-prosecuting-rogue-landlords-/61524" target="_blank" rel="noopener">LocalGov, reporting an FOI by Public Interest Lawyers</a></td></tr>
-              <tr><td><strong>270–740 a year</strong></td><td>Housing Act 2004 prosecutions, 2011–2022, over 70% for licensing offences; average licensing fine ≈£2,957</td><td><a href="https://eprints.whiterose.ac.uk/id/eprint/235616/1/2025-12_Enforcement_-_full_report.pdf" target="_blank" rel="noopener">University of York / Safer Renting, December 2025</a></td></tr>
-              <tr><td><strong>51</strong></td><td>Active entries on the national Database of Rogue Landlords (March 2026)</td><td><a href="https://www.property118.com/landlord-compliance-high-as-rogue-database-shows-few-entries/" target="_blank" rel="noopener">Parliamentary answer HL15220, reported by Property118</a></td></tr>
-              <tr><td><strong>7,234 investigations → 112 penalties, 46 prosecutions</strong></td><td>Proactive licensing enforcement in one London borough, Newham, January 2023–March 2026</td><td><a href="https://www.newham.gov.uk/downloads/file/11118/psh-licensing-scheme-2023-28-year3-performance-summary" target="_blank" rel="noopener">Newham Council, year 3 summary</a></td></tr>
-            </tbody>
-          </table>
-          <p class="sg-note">Council figures reflect local authorities' own returns, and the 29% unlicensed share covers mandatory HMO licensing only. Policy roadmap dates reflect the <a href="https://www.gov.uk/government/publications/renters-rights-act-2025-implementation-roadmap/implementing-the-renters-rights-act-2025-our-roadmap-for-reforming-the-private-rented-sector" target="_blank" rel="noopener">Renters' Rights Act implementation roadmap</a> and <a href="https://www.gov.uk/guidance/register-your-rental-property-service-guidance-for-landlords" target="_blank" rel="noopener">rental property database guidance</a>.</p>
-        
-          </details>
-          <details>
-            <summary>What unlicensed HMOs cost</summary>
-            
-          <p>Published figures quantify three components: rent collected in unlicensed HMOs, foregone council licensing fee revenue, and wider public-sector costs associated with non-decent private renting.</p>
-          <table class="sg-table">
-            <thead><tr><th>Figure</th><th>What it measures, and how</th><th>Source</th></tr></thead>
-            <tbody>
-              <tr><td><strong>£1.3bn–£1.6bn a year</strong></td><td>Rent paid into licensable HMOs without a licence (England): ≈38,500 unlicensed HMOs × 5+ rooms × £550–£700/room/month × 12. Tenants can apply for a Rent Repayment Order covering up to 24 months' rent.</td><td>HMO gap: <a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG LAHS 2024–25</a>. Rents: OpenRent room sample (median £700; lower range used). RRO cap: <a href="https://www.legislation.gov.uk/ukpga/2025/26/pdfs/ukpgaen_20250026_en.pdf" target="_blank" rel="noopener">Renters' Rights Act 2025 explanatory notes</a></td></tr>
-              <tr><td><strong>£7m–£15m a year</strong></td><td>Uncollected licence fees across ≈38,500 HMOs at £870–£1,900 per five-year licence (annualised over five years).</td><td>Published council fee schedules (<a href="https://www.barnet.gov.uk/housing/private-housing/property-licensing/hmo-licence-application/apply-hmo-licence/houses" target="_blank" rel="noopener">Barnet</a>, <a href="https://www.gloucester.gov.uk/housing/housing-and-multiple-occupancy-hmo/hmo-licensing-application-and-fees/" target="_blank" rel="noopener">Gloucester</a>, <a href="https://www.scambs.gov.uk/housing/houses-of-multiple-occupation-hmo/houses-in-multiple-occupation-hmo-guidance/license-fees" target="_blank" rel="noopener">South Cambridgeshire</a>)</td></tr>
-              <tr><td><strong>≈£11m a year</strong></td><td>Issued civil penalties uncollected: £29.7m issued over 2023/24–2024/25 with £7.4m collected across all housing offences.</td><td><a href="https://www.nrla.org.uk/news/councils-letting-rogue-landlords-off-the-hook" target="_blank" rel="noopener">NRLA FOI to 285 councils, March 2026</a></td></tr>
-              <tr><td><strong>up to ≈£310m</strong></td><td>Illustrative one-off penalty potential if ≈38,500 unlicensed HMOs received the average £8,000 penalty (statutory maximum now £40,000).</td><td>Same NRLA data; <a href="https://www.gov.uk/government/publications/civil-penalties-under-the-renters-rights-act-2025-and-other-housing-legislation/civil-penalties-under-the-renters-rights-act-2025-and-other-housing-legislation" target="_blank" rel="noopener">GOV.UK civil penalties guidance</a></td></tr>
-              <tr><td><strong>£1.6bn–£3bn a year</strong></td><td>Housing benefit paid towards private rented homes failing the Decent Homes Standard (all non-decent PRS properties).</td><td><a href="https://www.london.gov.uk/mayor-london-calls-national-action-new-analysis-reveals-private-landlords-receiving-billions-pounds" target="_blank" rel="noopener">GLA analysis</a> (£1.6bn); <a href="https://www.gov.uk/government/publications/a-fairer-private-rented-sector/a-fairer-private-rented-sector" target="_blank" rel="noopener">DLUHC Fairer Private Rented Sector, 2022</a> (≈£3bn)</td></tr>
-              <tr><td><strong>≈£290m a year</strong></td><td>First-year NHS treatment costs linked to Category 1 hazards in private rented homes.</td><td><a href="https://bregroup.com/documents/d/bre-group/bre_cost-of-poor-housing-tenure-analysis-2023-pdf" target="_blank" rel="noopener">BRE cost of poor housing analysis, 2023</a></td></tr>
-              <tr><td><strong>£104m (2024-25)</strong></td><td>Tax recovered by HMRC from undeclared landlord rental income.</td><td><a href="https://propertyindustryeye.com/hmrc-nets-100m-in-landlord-tax-crackdown/" target="_blank" rel="noopener">Price Bailey FOI via Property Industry Eye</a></td></tr>
-            </tbody>
-          </table>
-          <p class="sg-note">Figures relate to England unless stated otherwise. Estimates are presented as ranges based on official returns and published FOI datasets.</p>
-        
-          </details>
-          <details>
-            <summary>For local authorities</summary>
-            
-          <ul class="sg-list">
-            <li><strong>Targets scarce officer capacity:</strong> Most housing teams operate with small inspection teams; ranked property dossiers with EPC, Street View, and register cross-references cut address-tracing time.</li>
-            <li><strong>Supports self-funding enforcement:</strong> Councils retain civil penalty receipts for private-sector housing enforcement (statutory maximum £40,000; RRO exposure up to 24 months' rent).</li>
-            <li><strong>Ready-made platform information requests:</strong> Under Renters' Rights Act investigatory powers (in force 27 December 2025), councils can require exact property details from letting platforms using each advert's reference ID.</li>
-            <li><strong>Tracks the local licensing gap:</strong> Measured register completeness and freshness highlight both apparent non-compliance and gaps in public register data.</li>
-            <li><strong>Protects compliant landlords:</strong> Enforcing against unlicensed operators levels the playing field for landlords paying licence fees and meeting room-size and safety conditions.</li>
-            <li><strong>Data quality &amp; corrections:</strong> Publishing up-to-date registers with UPRNs, scheme types, and valid-from/expiry dates — plus temporary exemptions and duly made applications — eliminates false positives.</li>
-          </ul>
-        
-          </details>
         </article>
       </div>
     </section>
