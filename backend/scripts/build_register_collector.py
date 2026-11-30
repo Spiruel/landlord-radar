@@ -31,7 +31,7 @@ from landlord_radar.register_quality import _key, expected_hmos_for_council, loa
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT.parent / "frontend" / "tools" / "register-collector"
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 
 
 def district_sort_key(d: str) -> tuple:

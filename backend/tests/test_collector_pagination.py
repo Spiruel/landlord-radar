@@ -1016,6 +1016,65 @@ async function testSouthwarkCappedSectorRecursiveSplit() {
   env.cleanup();
 }
 
+// 7. SE14 cap banner inside <form> (>90 chars) and async cap banner injection
+async function testSouthwarkCapInsideFormAndAsyncBanner() {
+  const capBanner = "There are 1287 results. Only the first 750 are shown. Enter a more specific or full postcode to narrow your search.";
+  const se14Store = () => ({
+    "msc:southwark.metastreet.co.uk": {
+      format: "register-collector/1",
+      kind: "metastreet",
+      host: "southwark.metastreet.co.uk",
+      council: "Southwark",
+      districts: { SE14: { status: "todo" } },
+      types: [],
+      records: {},
+      samples: [],
+    },
+  });
+
+  // Case A: Banner rendered INSIDE <form name="search"> as a single >90-char paragraph
+  let env = makeEnv("https://southwark.metastreet.co.uk/public-register?search%5Bquery%5D=SE14", se14Store());
+  env.doc.body.innerHTML = `
+    <main id="main-content">
+      <form name="search">
+        <input id="search_query" name="search[query]" value="SE14" />
+        <button type="submit">Search</button>
+        <p class="cap-warning">${capBanner}</p>
+      </form>
+      <table><thead><tr><th>Address</th><th>Licence</th></tr></thead>
+      <tbody><tr><td>10 New Cross Rd, SE14 5AA</td><td>SW14</td></tr></tbody></table>
+      <div data-js-pagination><a class="button" rel="next" href="/public-register?search%5Bquery%5D=SE14&page=2">Next</a></div>
+    </main>`;
+  env.run();
+  await waitUntil(() => env.storageData["msc:southwark.metastreet.co.uk"]?.districts?.["SE14"]?.status === "capped");
+  let st = env.storageData["msc:southwark.metastreet.co.uk"];
+  assert.strictEqual(st.districts["SE14"].total, 1287);
+  assert.strictEqual(st.districts["SE14 0"].status, "todo");
+  assert.strictEqual(st.districts["SE14 9"].status, "todo");
+  assert.strictEqual(env.doc.getElementById("search_query").value, "SE14 0");
+  env.cleanup();
+
+  // Case B: Initial results render without cap banner, then async update inserts cap banner
+  env = makeEnv("https://southwark.metastreet.co.uk/public-register?search%5Bquery%5D=SE14", se14Store());
+  env.doc.body.innerHTML = metaHtml(
+    "SE14",
+    [["10 New Cross Rd, SE14 5AA", "SW14"]],
+    `<div data-js-pagination><a class="button" rel="next" href="/public-register?search%5Bquery%5D=SE14&page=2">Next</a></div>`,
+    { summary: "" }
+  );
+  env.run();
+  await waitUntil(() => env.storageData["msc:southwark.metastreet.co.uk"]?.districts?.["SE14"]?.status === "partial");
+  const p = env.doc.createElement("p");
+  p.textContent = capBanner;
+  env.doc.querySelector("form[name='search']").appendChild(p);
+  await waitUntil(() => env.storageData["msc:southwark.metastreet.co.uk"]?.districts?.["SE14"]?.status === "capped");
+  st = env.storageData["msc:southwark.metastreet.co.uk"];
+  assert.strictEqual(st.districts["SE14"].total, 1287);
+  assert.strictEqual(st.districts["SE14 0"].status, "todo");
+  assert.strictEqual(env.doc.getElementById("search_query").value, "SE14 0");
+  env.cleanup();
+}
+
 (async () => {
   await testMetastreetFullReload();
   await testMetastreetAjaxComSpa();
@@ -1023,6 +1082,7 @@ async function testSouthwarkCappedSectorRecursiveSplit() {
   await testMetastreetVariationsAndDuplicates();
   await testTascomiPagination();
   await testSouthwarkCappedSectorRecursiveSplit();
+  await testSouthwarkCapInsideFormAndAsyncBanner();
   console.log("ALL_PAGINATION_TESTS_OK");
 })().catch((e) => {
   console.error(e);

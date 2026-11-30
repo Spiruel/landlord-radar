@@ -27,7 +27,7 @@
       try { cleanups.pop()(); } catch (e) {}
     }
   };
-  var VERSION = "1.3.1";
+  var VERSION = "1.3.2";
   var REGS = typeof MSC_REGISTERS !== "undefined" ? MSC_REGISTERS : (window.MSC_REGISTERS || {});
   var host = location.hostname.toLowerCase();
   var reg = REGS[host] || null;
@@ -244,6 +244,26 @@
     Array.from(r.children).forEach(function (c) { if (!excluded(c)) out += "\n" + textOf(c); });
     return out;
   }
+  function noticeText() {
+    var out = [], seen = new Set();
+    function collect(rootEl) {
+      if (!rootEl) return;
+      var w = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+      var n;
+      while ((n = w.nextNode())) {
+        var p = n.parentElement;
+        if (!p || (p.closest && p.closest("#msc-panel-host,header,footer,nav,script,style,noscript,.cookie,.cookies,#cookie-banner"))) continue;
+        var block = p.closest ? (p.closest("p,div,li,td,th,span,h1,h2,h3,h4,h5,h6,section,article,aside") || p) : p;
+        if (seen.has(block)) continue;
+        seen.add(block);
+        var txt = textOf(p);
+        if (txt) out.push(txt);
+      }
+    }
+    collect(getRoot());
+    if (!out.length && document.body && document.body !== getRoot()) collect(document.body);
+    return out.join("\n");
+  }
   var NONE_RE = /no (?:matching )?(?:results|records|properties|licen[cs]es)|nothing (?:was )?found|did not (?:return|match)|\b0 results/i;
 
   // ------------------------------------------------------------------ pagination
@@ -445,7 +465,7 @@
     var changed = false;
     Object.keys(st.districts).forEach(function (k) {
       var d = st.districts[k];
-      if (d && d.status === "capped" && d.extra !== true && directChildren(st.districts, k).length === 0) {
+      if (d && d.status === "capped" && directChildren(st.districts, k).length === 0) {
         if (addSubPrefixes(st, k)) changed = true;
       }
     });
@@ -483,7 +503,7 @@
       '.l.o{display:block}.l span{display:inline-block;margin:1px 3px 1px 0;padding:1px 5px;border-radius:4px;background:#e2e8f0}' +
       '.l .done{background:#bbf7d0}.l .partial,.l .capped{background:#fde68a}.l .unparsed,.l .skipped{background:#fecaca}.x{border:0;background:none;font-size:15px;padding:0 2px}' +
       '</style>' +
-      '<div class="p"><div class="h"><span>Register collector</span><button class="x" title="Hide">×</button></div>' +
+      '<div class="p"><div class="h"><span>Register collector v' + VERSION + '</span><button class="x" title="Hide">×</button></div>' +
       '<div class="s st"></div><div class="s exp"></div><div class="m msg"></div><div class="d dk"></div>' +
       '<div class="b"><button class="pr dl">Download file</button><button class="nx" style="display:none">Next council →</button>' +
       '<button class="ls">Districts</button><button class="sk">Skip</button><button class="rs">Start again</button></div><div class="l"></div></div>';
@@ -620,7 +640,9 @@
     var page = pt.page, totalPages = pt.totalPages;
     var next = findNextControl(r, page);
     var body = bodyText();
-    var none = NONE_RE.test(body);
+    var notice = noticeText();
+    var scanText = notice ? body + "\n" + notice : body;
+    var none = NONE_RE.test(scanText);
     var pagLoading = isPaginationLoading();
     var ex = none ? { recs: [], container: null } : extract();
     if (!q) {
@@ -632,25 +654,28 @@
         else if (activeQuery) q = activeQuery;
       }
     }
-    var total = null, NOUN = "(?:results?|records?|matches|propert(?:y|ies)|licen[cs]es?)";
+    var total = null, shownCap = null, NOUN = "(?:results?|records?|matches|propert(?:y|ies)|licen[cs]es?)";
     var countRes = [
-      new RegExp("^(?:showing|displaying)\\b.*?\\bof\\s+(\\d[\\d,]*)(?:\\s+" + NOUN + ")?\\.?$", "i"),
-      new RegExp("^(?:there (?:are|were)\\s+|we found\\s+|found\\s+|showing\\s+(?:all\\s+)?)?(\\d[\\d,]*)\\s+" + NOUN + "(?:\\s+(?:found|returned|matched?|match your search)\\w*)?\\.?$", "i"),
-      new RegExp("^your search (?:returned|found|matched)\\s+(\\d[\\d,]*)\\s+" + NOUN + "\\.?$", "i"),
+      new RegExp("(?:showing|displaying)\\b[^\\n.]{0,60}\\bof\\s+(\\d[\\d,]*)(?:\\s+" + NOUN + ")?\\b", "i"),
+      new RegExp("(?:there (?:are|were)\\s+|we found\\s+|found\\s+|showing\\s+(?:all\\s+)?)?(\\d[\\d,]*)\\s+" + NOUN + "(?:\\s+(?:found|returned|matched?|match your search)\\w*)?\\b", "i"),
+      new RegExp("your search (?:returned|found|matched)\\s+(\\d[\\d,]*)\\s+" + NOUN + "\\b", "i"),
     ];
-    body.split("\n").some(function (line) {
+    scanText.split("\n").some(function (line) {
       line = line.trim();
-      if (line.length > 90) return false;
+      if (!line || line.length > 300) return false;
       for (var i = 0; i < countRes.length; i++) {
         var mm = line.match(countRes[i]);
         if (mm) { total = parseInt(mm[1].replace(/,/g, ""), 10); return true; }
       }
       return false;
     });
+    var capMatch = scanText.match(/only the first\s+(\d[\d,]*)\b|\bfirst\s+(\d[\d,]*)\s+results?\b/i);
+    if (capMatch) shownCap = parseInt((capMatch[1] || capMatch[2]).replace(/,/g, ""), 10);
     var v2 = document.querySelector("[data-js-recaptcha-v2-container]");
     return {
       q: q, page: page, totalPages: totalPages, next: next, total: total, none: none, pagLoading: pagLoading, ex: ex,
-      capped: /too many|refine your search|more specific|narrow (?:your|the) search|limited to|maximum of \d+|only the first \d+|first \d+ results/i.test(body),
+      capped: /too many|refine your search|enter a more specific|narrow (?:your|the) search|limited to|maximum of \d+|only the first \d+|first \d+ results/i.test(scanText) ||
+        (total != null && shownCap != null && total > shownCap),
       challenge: !!(v2 && visible(v2)),
     };
   }
@@ -717,7 +742,8 @@
         var nextId = info.next ? cleanUrl(info.next.getAttribute("href") || controlLabel(info.next)) : "";
         var curSig = [
           cleanUrl(location.href), info.page, info.q || "", ex.recs.length, firstH, lastH,
-          info.next ? 1 : 0, nextId, info.challenge ? 1 : 0, info.none ? 1 : 0, info.pagLoading ? 1 : 0
+          info.next ? 1 : 0, nextId, info.challenge ? 1 : 0, info.none ? 1 : 0, info.pagLoading ? 1 : 0,
+          info.capped ? 1 : 0, info.total == null ? "" : info.total
         ].join("|");
         if (curSig === lastSig) return;
         lastSig = curSig;
@@ -735,7 +761,16 @@
           d.pages[info.page] = ex.recs.length;
           d.last_url = cleanUrl(location.href);
           if (info.total != null) d.total = info.total;
-          if (!ex.recs.length && !info.none) {
+          var canSplit = childPrefixes(splitKey(key)[0]).length > 0;
+          if (info.capped && canSplit) {
+            d.status = "capped";
+            setActiveQ("");
+            addSubPrefixes(st, key);
+            justCapped = true;
+            note = key + " has too many results" + (info.total ? " (" + info.total.toLocaleString("en-GB") + " total; site caps what's shown)" : "") + ", so narrower prefixes were added. ";
+            kind = "w";
+            note = "Saved " + added + " new from " + key + (info.page > 1 ? " page " + info.page : "") + ". " + note;
+          } else if (!ex.recs.length && !info.none) {
             d.status = "unparsed";
             if (st.samples.length < 6) {
               var rEl = getRoot();
@@ -747,15 +782,7 @@
             if (ex.container && st.samples.length < 3) st.samples.push({ q: key, url: d.last_url, html: ex.container.outerHTML.slice(0, 40000) });
             var seenRows = Object.keys(d.pages || {}).reduce(function (acc, p) { return acc + (d.pages[p] || 0); }, 0);
             var short = d.total != null && !info.next && seenRows < d.total && d.found < d.total;
-            var canSplit = d.extra !== true && childPrefixes(splitKey(key)[0]).length > 0;
-            if (info.capped && canSplit) {
-              d.status = "capped";
-              setActiveQ("");
-              addSubPrefixes(st, key);
-              justCapped = true;
-              note = key + " has too many results" + (info.total ? " (" + info.total.toLocaleString("en-GB") + " total; site caps what's shown)" : "") + ", so narrower prefixes were added. ";
-              kind = "w";
-            } else if (info.pagLoading && !info.next) {
+            if (info.pagLoading && !info.next) {
               if (d.status !== "done") d.status = "partial";
               setActiveQ(key);
             } else if (info.next || (info.totalPages && info.page < info.totalPages)) {
