@@ -1,0 +1,438 @@
+"""Offline unit tests for the RPi OpenRent HMO scraper and target sync script."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+from pathlib import Path
+import sys
+import types
+
+import duckdb
+import pytest
+import requests
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+SCRAPER_DIR = BACKEND_DIR / "openrent_hmo_scraper"
+SCRIPTS_DIR = BACKEND_DIR / "scripts"
+for path_str in (str(SCRAPER_DIR), str(SCRIPTS_DIR)):
+    if path_str not in sys.path:
+        sys.path.insert(0, path_str)
+
+import config as scraper_config  # noqa: E402
+import main as scraper_main  # noqa: E402
+import parser as scraper_parser  # noqa: E402
+import scraper as scraper_mod  # noqa: E402
+import storage as scraper_storage  # noqa: E402
+import sync_scraper_targets  # noqa: E402
+from landlord_radar.openrent import load_openrent_listings  # noqa: E402
+
+
+class _FakeResponse:
+    def __init__(self, status_code: int = 200, text: str = "", headers: dict | None = None, url: str = ""):
+        self.status_code = status_code
+        self.text = text
+        self.headers = headers or {}
+        self.url = url
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise requests.exceptions.HTTPError(f"HTTP {self.status_code}", response=self)
+
+
+class _FakeSession:
+    def __init__(self, handler):
+        self.handler = handler
+        self.headers: dict[str, str] = {}
+        self.calls: list[tuple[str, dict]] = []
+
+    def get(self, url: str, **kwargs):
+        self.calls.append((url, kwargs))
+        return self.handler(url, kwargs)
+
+    def close(self) -> None:
+        pass
+
+
+def _sample_row(url: str, title: str = "5 Bed Terraced House, Smithdown Road, L15", last_seen=None) -> dict:
+    row = {
+        "url": url,
+        "title": title,
+        "price": "£2,500 per month",
+        "location": title,
+        "bedrooms": 5,
+        "bathrooms": 2,
+        "property_type": "House",
+        "description": "Licensed HMO student property",
+        "features": ["Furnished", "EPC Rating: C"],
+        "date_available": None,
+        "is_hmo": True,
+        "landlord_id": "3020676",
+        "landlord_name": "Alex P.",
+        "lat": 53.395,
+        "lng": -2.92,
+        "epc_rating": "C",
+    }
+    if last_seen is not None:
+        row["last_seen"] = last_seen
+    return row
+
+
+def test_property_store_batching_touch_and_openrent_loader_compat(tmp_path):
+    db_path = tmp_path / "hmo_properties.db"
+    u1 = "https://www.openrent.co.uk/property-to-rent/liverpool/5-bed-house-l15/100001"
+    u2 = "https://www.openrent.co.uk/property-to-rent/liverpool/room-in-shared-house-l7/100002"
+    u3 = "https://www.openrent.co.uk/property-to-rent/liverpool/4-bed-house-l18/100003"
+
+    with scraper_storage.PropertyStore(db_path, batch_size=2) as store:
+        assert store.queue_upsert(_sample_row(u1)) == 0
+        # Batch of 2 triggers automatic flush
+        assert store.queue_upsert(_sample_row(u2, "Room in a Shared House, Holt Road, L7")) == 2
+        assert store.queue_upsert(_sample_row(u3)) == 0
+        assert store.flush() == 1
+
+        known = store.load_known_urls()
+        assert set(known) == {u1, u2, u3}
+
+        bumped = dt.datetime(2026, 12, 1, 9, 30, 0)
+        assert store.touch_seen([u1], now=bumped) == 1
+        assert store.load_known_urls()[u1] == bumped
+
+        store.record_crawl_state(
+            "Liverpool",
+            "active_indexed",
+            full_crawl=False,
+            pages_scanned=3,
+            listings_found=40,
+            new_or_updated=2,
+            last_status="ok",
+            crawled_at=bumped,
+        )
+        state = store.get_crawl_state()
+        assert state["Liverpool"]["pages_scanned"] == 3
+        assert state["Liverpool"]["last_full_crawled_at"] is None
+
+    # Verify downstream landlord_radar.openrent.load_openrent_listings reads cleanly
+    listings = load_openrent_listings(db_path)
+    assert len(listings) == 3
+    by_id = {l.listing_id: l for l in listings}
+    assert by_id["openrent-100001"].seen == dt.date(2026, 12, 1)
+    assert by_id["openrent-100002"].address.postcode_outward == "L7"
+    assert by_id["openrent-100002"].address.street_key == "holt rd"
+
+
+def test_delta_parquet_export_and_merge_keeps_newest(tmp_path):
+    pi_db = tmp_path / "pi.db"
+    local_db = tmp_path / "local.db"
+    u1 = "https://www.openrent.co.uk/property-to-rent/liverpool/5-bed-l15/200001"
+    u2 = "https://www.openrent.co.uk/property-to-rent/liverpool/room-l7/200002"
+
+    t_old = dt.datetime(2026, 11, 1, 10, 0, 0)
+    t_since = dt.datetime(2026, 11, 10, 0, 0, 0)
+    t_new = dt.datetime(2026, 11, 20, 12, 0, 0)
+
+    # Local already has newer u1 and does not have u2
+    with scraper_storage.PropertyStore(local_db) as lstore:
+        lstore.queue_upsert(_sample_row(u1, "Newer Local Title, Smithdown Road, L15", last_seen=t_new))
+        lstore.flush()
+
+    delta_file = tmp_path / "delta_run.parquet"
+    with scraper_storage.PropertyStore(pi_db) as pstore:
+        pstore.queue_upsert(_sample_row(u1, "Older Pi Title, Smithdown Road, L15", last_seen=dt.datetime(2026, 11, 15, 0, 0, 0)))
+        pstore.queue_upsert(_sample_row(u2, "Room in a Shared House, Edge Lane, L7", last_seen=t_new))
+        pstore.flush()
+        count = pstore.export_delta_parquet(t_since, delta_file)
+        assert count == 2
+
+    # Also test merging an older delta file does not clobber newer local u1, while inserting u2
+    merged = scraper_storage.merge_delta_parquets(local_db, [delta_file])
+    assert merged == 2
+    rows = {r["url"]: r for r in scraper_storage.load_all_properties(local_db)}
+    assert rows[u1]["title"] == "Newer Local Title, Smithdown Road, L15"
+    assert rows[u2]["title"] == "Room in a Shared House, Edge Lane, L7"
+    assert t_old < t_since
+
+
+def test_scraper_early_stop_on_known_pages_and_timeout():
+    pages_html = {
+        1: '<a href="/property-to-rent/liverpool/5-bed-l15/1">1</a>',
+        2: '<a href="/property-to-rent/liverpool/5-bed-l15/2">2</a>',
+        3: '<a href="/property-to-rent/liverpool/5-bed-l15/3">3</a>',
+        4: '<a href="/property-to-rent/liverpool/5-bed-l15/4">4</a>',
+    }
+    requested_pages: list[tuple[int, int | None]] = []
+
+    def handler(url: str, kwargs: dict):
+        if "skip=20" in url:
+            page = 2
+        elif "skip=40" in url:
+            page = 3
+        elif "skip=60" in url:
+            page = 4
+        else:
+            page = 1
+        requested_pages.append((page, kwargs.get("timeout")))
+        return _FakeResponse(200, pages_html.get(page, ""))
+
+    session = _FakeSession(handler)
+    pacer = scraper_mod.AdaptivePacer(base_delay=0.0, min_delay=0.0)
+    s = scraper_mod.OpenRentScraper(params={"term": "Liverpool", "sort": "newest"}, session=session, pacer=pacer, timeout=25)
+
+    # Page 1 is new, pages 2 and 3 are all known -> stops cleanly on page 3 (never requests page 4)
+    known = {
+        "https://www.openrent.co.uk/property-to-rent/liverpool/5-bed-l15/2": dt.datetime.now(),
+        "https://www.openrent.co.uk/property-to-rent/liverpool/5-bed-l15/3": dt.datetime.now(),
+    }
+    links = s.scrape_all(known_urls=known, stop_after_known_pages=2)
+    assert [p for p, _ in requested_pages] == [1, 2, 3]
+    assert all(t == 25 for _, t in requested_pages)
+    assert s.last_pages_scanned == 3
+    assert len(links) == 3
+
+
+def test_parser_no_retry_on_404_and_backoff_on_429():
+    sleep_calls: list[float] = []
+    calls: list[str] = []
+
+    def handler_404(url: str, kwargs: dict):
+        calls.append(url)
+        assert kwargs.get("timeout") == 20
+        return _FakeResponse(404, "Not found", url=url)
+
+    pacer = scraper_mod.AdaptivePacer(base_delay=0.0, min_delay=0.0, sleep_fn=sleep_calls.append)
+    parser = scraper_parser.PropertyParser("https://www.openrent.co.uk", session=_FakeSession(handler_404), pacer=pacer)
+
+    with pytest.raises(scraper_mod.ListingGoneError):
+        parser.fetch_property_page("https://www.openrent.co.uk/property-to-rent/foo/999")
+    # 404 fails immediately without retry
+    assert len(calls) == 1
+
+    attempts = {"n": 0}
+
+    def handler_429_then_ok(url: str, kwargs: dict):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            return _FakeResponse(429, "Slow down", headers={"Retry-After": "12"}, url=url)
+        return _FakeResponse(200, "<html><h1>5 Bed House, L15</h1></html>", url=url)
+
+    pacer2 = scraper_mod.AdaptivePacer(base_delay=2.0, min_delay=1.0, max_delay=60.0, sleep_fn=sleep_calls.append)
+    parser2 = scraper_parser.PropertyParser("https://www.openrent.co.uk", session=_FakeSession(handler_429_then_ok), pacer=pacer2)
+    html = parser2.fetch_property_page("https://www.openrent.co.uk/property-to-rent/foo/123")
+    assert "5 Bed House" in html
+    assert attempts["n"] == 2
+    assert pacer2.current_delay >= 12.0
+    assert 12.0 in sleep_calls
+
+
+def test_is_likely_hmo_excludes_studio_and_small_flats():
+    assert scraper_main.is_likely_hmo("https://www.openrent.co.uk/property-to-rent/london/studio-flat-camden/1") is False
+    assert scraper_main.is_likely_hmo("https://www.openrent.co.uk/property-to-rent/liverpool/1-bed-flat/2") is False
+    assert scraper_main.is_likely_hmo("https://www.openrent.co.uk/property-to-rent/liverpool/2-bed-house/3") is False
+    assert scraper_main.is_likely_hmo("https://www.openrent.co.uk/property-to-rent/london/room-in-a-shared-house-e8/4") is True
+    assert scraper_main.is_likely_hmo("https://www.openrent.co.uk/property-to-rent/london/studio-room-in-shared-hmo/5") is True
+    assert scraper_main.is_likely_hmo("https://www.openrent.co.uk/property-to-rent/liverpool/4-bed-terraced-house-l15/6") is True
+
+
+def test_priority_score_three_tiers():
+    assert scraper_main._priority_score("https://www.openrent.co.uk/property-to-rent/liverpool/room-in-shared-house/1") == 0
+    assert scraper_main._priority_score("https://www.openrent.co.uk/property-to-rent/liverpool/5-bed-terraced-house/2") == 1
+    assert scraper_main._priority_score("https://www.openrent.co.uk/property-to-rent/liverpool/10-bed-house/3") == 1
+    assert scraper_main._priority_score("https://www.openrent.co.uk/property-to-rent/liverpool/3-bed-semi-detached/4") == 2
+    assert scraper_main._priority_score("https://www.openrent.co.uk/property-to-rent/liverpool/4-bed-house/5") == 2
+
+
+def test_select_ordered_locations_tier_and_stalest_first():
+    targets = [
+        {"location": "Liverpool", "tier": "high_confidence", "priority_score": 8.7},
+        {"location": "L15", "tier": "high_confidence", "priority_score": 8.7},
+        {"location": "Sheffield", "tier": "high_confidence", "priority_score": 7.9},
+        {"location": "Camden", "tier": "high_confidence", "priority_score": 9.1},
+        {"location": "Redbridge", "tier": "partial_indexed", "priority_score": 0.6},
+        {"location": "Stockport", "tier": "stale_indexed", "priority_score": 0.0},
+        {"location": "Leeds", "tier": "secondary", "priority_score": 0.0},
+    ]
+    crawl_state = {
+        "Liverpool": {"last_crawled_at": dt.datetime(2026, 11, 29, 12, 0, 0)},
+        "L15": {"last_crawled_at": dt.datetime(2026, 11, 20, 12, 0, 0)},
+        # Sheffield & Camden uncrawled -> Camden outranks Sheffield due to higher priority_score
+        "Stockport": {"last_crawled_at": dt.datetime(2026, 11, 1, 0, 0, 0)},
+    }
+    ordered_all = scraper_main.select_ordered_locations(targets, crawl_state, tier_filter="all")
+    assert [t["location"] for t in ordered_all] == [
+        "Camden",
+        "Sheffield",
+        "L15",
+        "Liverpool",
+        "Redbridge",
+        "Stockport",
+        "Leeds",
+    ]
+
+    hc_default = scraper_main.select_ordered_locations(targets, crawl_state)
+    assert [t["location"] for t in hc_default] == ["Camden", "Sheffield", "L15", "Liverpool"]
+
+    active_two = scraper_main.select_ordered_locations(targets, crawl_state, tier_filter="active", max_locations=2)
+    assert [t["location"] for t in active_two] == ["Camden", "Sheffield"]
+
+    active_all = scraper_main.select_ordered_locations(targets, crawl_state, tier_filter="active")
+    assert [t["location"] for t in active_all] == ["Camden", "Sheffield", "L15", "Liverpool", "Redbridge"]
+
+    priority_all = scraper_main.select_ordered_locations(targets, crawl_state, tier_filter="priority")
+    assert [t["location"] for t in priority_all] == [
+        "Camden",
+        "Sheffield",
+        "L15",
+        "Liverpool",
+        "Redbridge",
+        "Stockport",
+    ]
+
+
+def test_scrape_location_dedup_fresh_ttl_skip_and_gone(tmp_path):
+    db_path = tmp_path / "run.db"
+    u_fresh = "https://www.openrent.co.uk/property-to-rent/liverpool/5-bed-l15/300001"
+    u_stale = "https://www.openrent.co.uk/property-to-rent/liverpool/4-bed-l15/300002"
+    u_gone = "https://www.openrent.co.uk/property-to-rent/liverpool/room-l15/300003"
+    u_studio = "https://www.openrent.co.uk/property-to-rent/liverpool/studio-flat-l15/300004"
+
+    now = dt.datetime.now()
+    with scraper_storage.PropertyStore(db_path) as store:
+        store.queue_upsert(_sample_row(u_fresh, last_seen=now - dt.timedelta(days=1)))
+        store.queue_upsert(_sample_row(u_stale, last_seen=now - dt.timedelta(days=20)))
+        store.flush()
+
+        class _FakeScraper:
+            last_pages_scanned = 1
+
+            def __init__(self, **kwargs):
+                pass
+
+            def scrape_all(self, **kwargs):
+                return [u_fresh, u_stale, u_gone, u_studio]
+
+        fetched_urls: list[str] = []
+
+        def fake_fetch(self, url):
+            fetched_urls.append(url)
+            if url == u_gone:
+                raise scraper_mod.ListingGoneError(url, 404)
+            return "<html><title>£2,000 per month</title><h1>4 Bed House, Smithdown Road, L15</h1></html>"
+
+        fake_parser = types.SimpleNamespace(
+            session=None,
+            pacer=None,
+            fetch_property_page=types.MethodType(fake_fetch, object()),
+            parse_property=lambda url, html: _sample_row(url),
+        )
+        counters = {"saved": 0, "skipped": 0, "skipped_fresh": 0, "deduped": 0, "gone": 0, "errors": 0}
+        known = store.load_known_urls()
+        run_seen: set[str] = set()
+
+        scraper_main.scrape_location(
+            {"location": "L15", "tier": "high_confidence"},
+            fake_parser,
+            store,
+            counters,
+            known_urls=known,
+            seen_this_run=run_seen,
+            mode="incremental",
+            refresh_days=7,
+            scraper_cls=_FakeScraper,
+        )
+        # Second location sees u_fresh and u_stale again -> cross-location deduped
+        scraper_main.scrape_location(
+            {"location": "Liverpool", "tier": "high_confidence"},
+            fake_parser,
+            store,
+            counters,
+            known_urls=known,
+            seen_this_run=run_seen,
+            mode="incremental",
+            refresh_days=7,
+            scraper_cls=_FakeScraper,
+        )
+
+        assert fetched_urls == [u_gone, u_stale]  # priority puts room u_gone before 4-bed u_stale; u_fresh & studio skipped
+        assert counters["saved"] == 1
+        assert counters["skipped_fresh"] == 1
+        assert counters["skipped"] == 1
+        assert counters["gone"] == 1
+        assert counters["deduped"] == 4
+
+
+def test_sync_scraper_targets_generates_completeness_tiers(tmp_path):
+    manifest = tmp_path / "registers_manifest.yaml"
+    manifest.write_text(
+        """
+registers:
+- path: camden.csv
+  council: Camden
+  snapshot_date: '2026-11-21'
+- path: redbridge.xlsx
+  council: Redbridge
+  snapshot_date: '2026-11-20'
+- path: birmingham.xlsx
+  council: Birmingham
+  snapshot_date: '2026-11-20'
+""",
+        encoding="utf-8",
+    )
+    reg_js = tmp_path / "registers.js"
+    reg_js.write_text(
+        'var MSC_REGISTERS = {"redbridge":{"council":"Redbridge","districts":["IG99"],"expected_hmos":2000},"ealing":{"council":"Ealing","districts":["W5"],"expected_hmos":8360}};',
+        encoding="utf-8",
+    )
+    db_path = tmp_path / "quality.duckdb"
+    with duckdb.connect(str(db_path)) as conn:
+        conn.execute(
+            "CREATE TABLE licences (council VARCHAR, postcode_outward VARCHAR, scheme VARCHAR, issued DATE, snapshot_date DATE)"
+        )
+        # Camden: issued every month for the last 59 months -> ~1.0 completeness, fresh currency_date -> high_confidence
+        # Redbridge: only sparse months in recent year (holes) -> partial_indexed
+        # Birmingham: recent snapshot_date in manifest, but issued dates stopped in 2025-03-31 (>180 days) -> stale_indexed
+        rows = []
+        y, m = 2026, 10
+        for i in range(59):
+            d = dt.date(y, m, 15)
+            # Camden: 20 licences every month so official count & dates completeness are high
+            for j in range(10):
+                rows.append(("Camden", "NW1" if j % 2 == 0 else "NW5", "mandatory", d, dt.date(2026, 11, 21)))
+            # Redbridge: missing most months (only 1 every 6 months, none in last 4) -> low date completeness (<0.75)
+            if i >= 4 and i % 6 == 0:
+                for _ in range(3):
+                    rows.append(("Redbridge", "IG1", "mandatory", d, dt.date(2026, 11, 20)))
+            # Birmingham: 2025-03-31 or older (>180d before 2026-11-30) -> stale by currency_date
+            if d <= dt.date(2025, 3, 31):
+                for _ in range(5):
+                    rows.append(("Birmingham", "B15", "mandatory", d, dt.date(2026, 11, 20)))
+            m -= 1
+            if m == 0:
+                y -= 1
+                m = 12
+        conn.executemany("INSERT INTO licences VALUES (?, ?, ?, ?, ?)", rows)
+
+    payload = sync_scraper_targets.build_targets(
+        manifest_path=manifest,
+        db_path=db_path,
+        registers_js=reg_js,
+        today=dt.date(2026, 11, 30),
+    )
+    by_loc = {t["location"]: t for t in payload["targets"]}
+    assert by_loc["Camden"]["tier"] == "high_confidence"
+    assert by_loc["Redbridge"]["tier"] == "partial_indexed"
+    assert by_loc["Birmingham"]["tier"] == "stale_indexed"
+    assert by_loc["Ealing"]["tier"] == "secondary"
+
+    # Observed DuckDB districts only when DuckDB has data for the indexed council (IG99 peripheral excluded)
+    assert "IG1" in by_loc
+    assert "IG99" not in by_loc
+
+    locs = [t["location"] for t in payload["targets"]]
+    assert locs.index("Camden") < locs.index("Redbridge") < locs.index("Birmingham") < locs.index("Ealing")
+
+    out = tmp_path / "targets.json"
+    out.write_text(json.dumps(payload), encoding="utf-8")
+    loaded = scraper_config.load_target_locations(out, include_secondary=False)
+    assert all(e["tier"] != "secondary" for e in loaded)
+    assert loaded[0]["register_completeness"] is not None
+    assert loaded[0]["priority_score"] > 0

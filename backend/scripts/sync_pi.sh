@@ -9,8 +9,9 @@
 #   scripts/sync_pi.sh run               # start the scraper on the pi, backgrounded, survives SSH disconnect
 #   scripts/sync_pi.sh status            # is it still running? tails the log
 #   scripts/sync_pi.sh stop              # stop it
-#   scripts/sync_pi.sh pull              # copy scraper results back to this machine
-#   scripts/sync_pi.sh cron              # set up a weekly cron job on the pi to run it automatically
+#   scripts/sync_pi.sh pull              # copy full scraper DB back to this machine
+#   scripts/sync_pi.sh pull-deltas       # copy only new delta Parquets and merge into local DB
+#   scripts/sync_pi.sh cron              # set up 6-hourly incremental + weekly full cron jobs on the pi
 #   scripts/sync_pi.sh registers         # refresh self-published council registers on the pi now (backgrounded)
 #   scripts/sync_pi.sh registers-cron    # refresh them automatically on the 2nd of every month
 #   scripts/sync_pi.sh pull-registers    # copy refreshed registers back and merge the manifest
@@ -20,6 +21,7 @@
 #   PI_HOST   - default raspberrypi.local
 #   PI_USER   - default pi
 #   PI_DIR    - remote path for the repo, default ~/landlord-radar
+#   SCRAPER_ARGS - args passed to main.py by `run`, default "--mode incremental --tier high_confidence --max-runtime-min 180"
 #   REGISTER_COUNCILS - councils for `registers`, default
 #                       "nottingham camden leicester sheffield bathnes"
 #                       (choices: see scripts/acquire_council_registers.py).
@@ -44,6 +46,7 @@ SSH_OPTS=(-o ConnectTimeout=10)
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRAPER_DIR="openrent_hmo_scraper"
+SCRAPER_ARGS="${SCRAPER_ARGS:---mode incremental --tier high_confidence --max-runtime-min 180}"
 PIDFILE="${SCRAPER_DIR}/scraper.pid"
 LOGFILE="${SCRAPER_DIR}/scraper.log"
 
@@ -88,6 +91,9 @@ EXCLUDES=(
   --exclude data/epc
   --exclude data/osopenuprn_202608_csv
   --exclude 'data/landlord_radar.duckdb*'
+  --exclude 'openrent_hmo_scraper/deltas'
+  --exclude 'openrent_hmo_scraper/hmo_properties.db*'
+  --exclude 'openrent_hmo_scraper/heartbeat.json'
 )
 
 usage() {
@@ -122,7 +128,7 @@ cmd_setup() {
 }
 
 cmd_run() {
-  echo "Starting the scraper on the pi (backgrounded, survives SSH disconnect)"
+  echo "Starting the scraper on the pi (${SCRAPER_ARGS}) (backgrounded, survives SSH disconnect)"
   check_reachable
   ssh "${SSH_OPTS[@]}" "$PI_TARGET" "bash -lc '
     cd ${PI_DIR}/${SCRAPER_DIR}
@@ -130,7 +136,7 @@ cmd_run() {
       echo \"Already running (PID \$(cat ${PIDFILE##*/})). Use stop first if you want to restart.\"
       exit 1
     fi
-    nohup env PYTHONUNBUFFERED=1 uv run main.py > ${LOGFILE##*/} 2>&1 < /dev/null &
+    nohup env PYTHONUNBUFFERED=1 uv run main.py ${SCRAPER_ARGS} > ${LOGFILE##*/} 2>&1 < /dev/null &
     disown
     echo \$! > ${PIDFILE##*/}
     echo \"Started, PID \$(cat ${PIDFILE##*/})\"
@@ -145,6 +151,10 @@ cmd_status() {
       echo \"Running, PID \$(cat ${PIDFILE##*/})\"
     else
       echo \"Not running.\"
+    fi
+    if [ -f heartbeat.json ]; then
+      echo \"--- heartbeat.json ---\"
+      cat heartbeat.json
     fi
     echo \"--- last 20 log lines ---\"
     tail -n 20 ${LOGFILE##*/} 2>/dev/null || echo \"(no log yet)\"
@@ -164,12 +174,13 @@ cmd_stop() {
 }
 
 cmd_cron() {
-  echo "Setting up weekly cron job on the Pi (runs every Monday at 2 AM)..."
+  echo "Setting up 6-hourly high-confidence incremental + weekly active full cron jobs on the Pi..."
   check_reachable
   ssh "${SSH_OPTS[@]}" "$PI_TARGET" "bash -lc '
-    CRON_CMD=\"0 2 * * 1 bash -lc \\\"cd ${PI_DIR}/${SCRAPER_DIR} && env PYTHONUNBUFFERED=1 uv run main.py > ${LOGFILE##*/} 2>&1\\\"\"
-    (crontab -l 2>/dev/null | grep -v \"uv run main.py\"; echo \"\$CRON_CMD\") | crontab -
-    echo \"Cron job installed. The scraper will now run automatically every Monday at 2:00 AM.\"
+    CRON_INC=\"0 */6 * * * bash -lc \\\"cd ${PI_DIR}/${SCRAPER_DIR} && env PYTHONUNBUFFERED=1 uv run main.py --mode incremental --tier high_confidence --max-runtime-min 180 > ${LOGFILE##*/} 2>&1\\\"\"
+    CRON_FULL=\"0 2 * * 0 bash -lc \\\"cd ${PI_DIR}/${SCRAPER_DIR} && env PYTHONUNBUFFERED=1 uv run main.py --mode full --tier active > ${LOGFILE##*/} 2>&1\\\"\"
+    (crontab -l 2>/dev/null | grep -v \"uv run main.py\"; echo \"\$CRON_INC\"; echo \"\$CRON_FULL\") | crontab -
+    echo \"Cron jobs installed (6-hourly high_confidence incremental + Sunday 02:00 active full).\"
     echo \"Current crontab:\"
     crontab -l
   '"
@@ -195,9 +206,33 @@ cmd_pull() {
     --include hmo_properties.db \
     --include hmo_properties.csv \
     --include hmo_properties.json \
+    --include heartbeat.json \
     --include "${LOGFILE##*/}" \
     --exclude '*' \
     "${PI_TARGET}:${PI_DIR}/${SCRAPER_DIR}/" "${REPO_ROOT}/${SCRAPER_DIR}/"
+}
+
+cmd_pull_deltas() {
+  echo "Pulling delta Parquet files from ${PI_TARGET}:${PI_DIR}/${SCRAPER_DIR}/deltas/"
+  check_reachable
+  mkdir -p "${REPO_ROOT}/${SCRAPER_DIR}/deltas"
+  rsync -avz --progress \
+    --include 'delta_*.parquet' \
+    --exclude '*' \
+    "${PI_TARGET}:${PI_DIR}/${SCRAPER_DIR}/deltas/" "${REPO_ROOT}/${SCRAPER_DIR}/deltas/" || true
+  rsync -avz --include 'heartbeat.json' --exclude '*' \
+    "${PI_TARGET}:${PI_DIR}/${SCRAPER_DIR}/" "${REPO_ROOT}/${SCRAPER_DIR}/" || true
+  shopt -s nullglob
+  local deltas=("${REPO_ROOT}/${SCRAPER_DIR}/deltas"/delta_*.parquet)
+  shopt -u nullglob
+  if [ "${#deltas[@]}" -eq 0 ]; then
+    echo "No delta Parquet files found to merge."
+    return 0
+  fi
+  (
+    cd "${REPO_ROOT}/${SCRAPER_DIR}"
+    uv run main.py --merge-deltas "${deltas[@]}"
+  )
 }
 
 cmd_registers() {
@@ -283,6 +318,7 @@ for step in "$@"; do
     status) cmd_status ;;
     stop)   cmd_stop ;;
     pull)   cmd_pull ;;
+    pull-deltas) cmd_pull_deltas ;;
     cron)   cmd_cron ;;
     registers)      cmd_registers ;;
     registers-cron) cmd_registers_cron ;;

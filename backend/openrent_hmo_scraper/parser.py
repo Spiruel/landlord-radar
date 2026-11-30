@@ -1,34 +1,70 @@
 # parser.py
-from bs4 import BeautifulSoup
-from urllib.parse import urljoin
-import requests
 import re
-from config import USER_AGENT
-import time
+from urllib.parse import urljoin
+
+from bs4 import BeautifulSoup
+import requests
+
+from config import REQUEST_DELAY, USER_AGENT
+from scraper import (
+    AdaptivePacer,
+    ListingGoneError,
+    bs_parser_name,
+    is_retryable_request_error,
+    retry,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_exponential,
+)
+
 
 class PropertyParser:
-    def __init__(self, base_url):
+    def __init__(
+        self,
+        base_url,
+        session=None,
+        pacer: AdaptivePacer | None = None,
+        timeout: int = 20,
+    ):
         self.base_url = base_url
-        self.session = requests.Session()
-        self.session.headers.update({"User-Agent": USER_AGENT})
-
-    from tenacity import retry, wait_exponential, stop_after_attempt, retry_if_exception_type
+        self.session = session or requests.Session()
+        if "User-Agent" not in self.session.headers:
+            self.session.headers.update({"User-Agent": USER_AGENT})
+        self.pacer = pacer or AdaptivePacer(base_delay=REQUEST_DELAY)
+        self.timeout = timeout
 
     @retry(
         wait=wait_exponential(multiplier=2, min=4, max=60),
-        stop=stop_after_attempt(7),
-        retry=retry_if_exception_type(requests.exceptions.RequestException),
-        before_sleep=lambda retry_state: print(f"Retrying property fetch after error (attempt {retry_state.attempt_number})...")
+        stop=stop_after_attempt(5),
+        retry=retry_if_exception(is_retryable_request_error),
+        reraise=True,
+        before_sleep=lambda retry_state: print(
+            f"Retrying property fetch after error (attempt {retry_state.attempt_number}): "
+            f"{retry_state.outcome.exception()}"
+        ),
     )
     def fetch_property_page(self, url):
         """Fetch and return the HTML of a property page."""
-        response = self.session.get(url)
+        self.pacer.wait()
+        response = self.session.get(url, timeout=self.timeout)
+        if response.status_code in (404, 410):
+            raise ListingGoneError(url, response.status_code)
+        if response.status_code == 429:
+            retry_after_raw = response.headers.get("Retry-After")
+            retry_after = float(retry_after_raw) if retry_after_raw and retry_after_raw.isdigit() else 60.0
+            print(f"Rate-limited (429) on {url}. Retry-After: {retry_after}s")
+            self.pacer.on_rate_limit(retry_after=retry_after)
+            response.raise_for_status()
+        if response.status_code >= 500:
+            self.pacer.on_server_error()
+            response.raise_for_status()
         response.raise_for_status()
+        self.pacer.on_success()
         return response.text
 
     def parse_property(self, url, html):
         """Extract property details from the HTML."""
-        soup = BeautifulSoup(html, "html.parser")
+        soup = BeautifulSoup(html, bs_parser_name())
         lat, lng = self._get_lat_lng(soup)
 
         data = {
