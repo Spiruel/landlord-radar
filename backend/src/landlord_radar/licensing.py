@@ -244,12 +244,19 @@ def is_self_contained(listing: Listing) -> bool:
     return any(t in pt for t in SELF_CONTAINED_TYPES)
 
 
+_FAMILY_MARKERS = (
+    "family home", "ideal for a family", "single family", "no sharers",
+    "not suitable for sharers", "family only",
+)
+
+
 def required_licences(
     listing: Listing,
     designations: list[Designation],
     *,
     council: str | None = None,
     ward: str | None = None,
+    sibling_sharing: tuple[str, float] | None = None,
 ) -> list[Requirement]:
     """All licence types this listing plausibly required on the date seen.
 
@@ -259,10 +266,28 @@ def required_licences(
     triage_listing's own docstring on why council filtering is off by
     default) and it is simply ignored by every postcode_outward-based or
     borough-wide designation.
+
+    When ``sibling_sharing`` is provided as ``(sibling_listing_id, confidence)``,
+    another advert for the same home positively establishes multi-household sharing;
+    that evidence transfers to this listing unless it is self-contained or
+    explicitly advertised as family-only / no sharers.
     """
     out: list[Requirement] = []
     occupants = listing.implied_occupants
     households, hh_conf = infer_households(listing)
+    sibling_note = ""
+    if (
+        sibling_sharing is not None
+        and listing.tenure is not Tenure.STUDIO
+        and not any(m in listing.description.lower() for m in _FAMILY_MARKERS)
+        and (households is None or hh_conf < sibling_sharing[1])
+    ):
+        households = occupants or 2
+        hh_conf = sibling_sharing[1]
+        sibling_note = (
+            f" Sibling advert {sibling_sharing[0]} for the same home "
+            "advertises shared/room-only letting."
+        )
     point = (listing.lng, listing.lat) if listing.lat is not None and listing.lng is not None else None
 
     # --- Selective licensing: applies to the let regardless of sharing -----
@@ -307,6 +332,7 @@ def required_licences(
                     f"Advertised for {occupants} occupants in an apparent "
                     f"{households}-household share, meeting the England-wide "
                     "mandatory threshold of 5+ occupants in 2+ households."
+                    + sibling_note
                 ),
                 statute=(
                     "Housing Act 2004 s.61; Licensing of HMOs (Prescribed "
@@ -343,7 +369,7 @@ def required_licences(
                     reason=(
                         f"{d.council} additional licensing designation "
                         f"({min_occ}+ occupants, {min_hh}+ households) in force "
-                        f"on {listing.seen.isoformat()}."
+                        f"on {listing.seen.isoformat()}." + sibling_note
                     ),
                     statute="Housing Act 2004 s.56",
                     designation=d,

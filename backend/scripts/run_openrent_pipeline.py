@@ -88,6 +88,7 @@ from landlord_radar.store import (
 )
 from landlord_radar.triage import (
     TriageResult,
+    build_home_sharing_evidence,
     check_advertised_room_count_inconsistency,
     check_cheap_room_outlier,
     second_pass_stale_flags,
@@ -330,6 +331,12 @@ def main() -> None:
         f"{addr_stats['repaired']} misspellings repaired, {addr_stats['pin_far_from_street']} pins far from their street"
     )
     upsert_listings(conn, listings)
+    first_seen_by_id: dict[str, dt.date] = {
+        str(lid): (d.date() if hasattr(d, "date") else d)
+        for lid, d in conn.execute("SELECT listing_id, min(seen) FROM listings GROUP BY 1").fetchall()
+        if d is not None
+    }
+    sibling_sharing_by_id = build_home_sharing_evidence(listings)
 
     if not listings:
         console.print("[yellow]No listings to triage - exiting.[/yellow]")
@@ -641,6 +648,8 @@ def main() -> None:
                 council=area.council if area else None,
                 ward=area.ward if area else None,
                 plausible_dwellings=args.plausible_dwellings,
+                first_seen=first_seen_by_id.get(listing.listing_id),
+                sibling_sharing=sibling_sharing_by_id.get(listing.listing_id),
             )
         )
     # --- 4a. Live EPC register cross-check (optional) -----------------------
@@ -962,6 +971,8 @@ def main() -> None:
         listings, index, designations, council=None,
         licences=licences_by_key, portfolio_holders=portfolio_holders,
         street_gazetteer=street_gazetteer,
+        first_seen_by_id=first_seen_by_id,
+        sibling_sharing_by_id=sibling_sharing_by_id,
     )
     n_street = _record_standalone_flags(street_flags, "streetcount")
     console.print(f"Street-count discrepancy: {n_street} flag(s) recorded (run {run_id}-streetcount)")

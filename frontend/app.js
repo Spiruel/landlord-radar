@@ -676,18 +676,72 @@
     },
   ];
 
+  const FEATURE_REPEAT_LANDLORDS_MIN = 50;
+  function isRepeatLandlordsEnabled() {
+    const list = ((state.data && state.data.landlords) || []).filter((l) => Number(l.n_properties || 0) >= 2);
+    const statCount = Number((state.data && state.data.stats && state.data.stats.repeat_landlords) || 0);
+    return Math.max(list.length, statCount) >= FEATURE_REPEAT_LANDLORDS_MIN;
+  }
+  function applyFeatureFlags() {
+    const enabled = isRepeatLandlordsEnabled();
+    const tab = document.querySelector('.nav-tab[data-view="landlords"]');
+    if (tab) tab.classList.toggle("hidden", !enabled);
+    if (!enabled && state.view === "landlords") switchView("properties");
+  }
+
+  function getTutorialSlides() {
+    const repeatOn = isRepeatLandlordsEnabled();
+    return [
+      ...TUTORIAL_SLIDES_BASE,
+      repeatOn
+        ? {
+            title: "4. Repeat Landlords & Council Coverage",
+            lead: "Spot anonymised operators running multiple flagged homes and inspect register freshness across all 318 housing authorities in England & Wales.",
+            graphic: `
+              <div class="tut-schematic-row">
+                <span class="chip purple">Multi-Property Landlords</span>
+                <span class="chip fresh">318 E&amp;W Authorities</span>
+                <span class="chip aging">180-Day Freshness Limit</span>
+              </div>`,
+            items: [
+              ["Repeat Landlords tab", "Find anonymised landlord aliases linked to 2+ Likely Illegal or High Priority homes and trace them on the map."],
+              ["Council Registers tab", "See every indexed council HMO register, its live snapshot age, and national coverage weighted by expected HMOs across 318 authorities."],
+              ["Draft a council email", "Inside any property view, generate a ready-to-send housing enforcement email in one click."],
+            ],
+          }
+        : {
+            title: "4. Council Coverage & Safeguards",
+            lead: "Inspect live council register freshness, national coverage weighted by expected HMOs, and the safeguards behind every alert.",
+            graphic: `
+              <div class="tut-schematic-row">
+                <span class="chip fresh">318 E&amp;W Authorities</span>
+                <span class="chip aging">180-Day Freshness Limit</span>
+                <span class="chip fresh">Verified Public Sources</span>
+              </div>`,
+            items: [
+              ["Council Registers tab", "See every indexed council HMO register, its live snapshot age, and national coverage weighted by expected HMOs across 318 authorities."],
+              ["Safeguards tab", "Inspect the screening funnel, data sources, and built-in checks that prevent false accusations."],
+              ["Draft a council email", "Inside any property view, generate a ready-to-send housing enforcement email in one click."],
+            ],
+          },
+    ];
+  }
+
+  const TUTORIAL_SLIDES_BASE = TUTORIAL_SLIDES.slice(0, 3);
+
   function renderTutorialStep() {
-    const slide = TUTORIAL_SLIDES[state.tutStep];
+    const slides = getTutorialSlides();
+    const slide = slides[state.tutStep];
     document.getElementById("tut-title").textContent = slide.title;
     document.getElementById("tut-lead").textContent = slide.lead;
     document.getElementById("tut-graphic").innerHTML = slide.graphic;
     document.getElementById("tut-items").innerHTML = slide.items
       .map(([lbl, det]) => `<div class="tut-item"><strong>${esc(lbl)}</strong><span>${esc(det)}</span></div>`)
       .join("");
-    document.getElementById("tut-counter").textContent = `${state.tutStep + 1} / ${TUTORIAL_SLIDES.length}`;
+    document.getElementById("tut-counter").textContent = `${state.tutStep + 1} / ${slides.length}`;
     document.getElementById("btn-tut-prev").disabled = state.tutStep === 0;
     const nextBtn = document.getElementById("btn-tut-next");
-    nextBtn.textContent = state.tutStep === TUTORIAL_SLIDES.length - 1 ? "Finish" : "Next ›";
+    nextBtn.textContent = state.tutStep === slides.length - 1 ? "Finish" : "Next ›";
   }
 
   function openTutorial() {
@@ -715,7 +769,8 @@
     }
   });
   document.getElementById("btn-tut-next").addEventListener("click", () => {
-    if (state.tutStep >= TUTORIAL_SLIDES.length - 1) {
+    const slides = getTutorialSlides();
+    if (state.tutStep >= slides.length - 1) {
       closeTutorial(true);
     } else {
       state.tutStep += 1;
@@ -1696,15 +1751,33 @@
 
   // Safeguards tab: from every advert scanned to the few that are published.
   function renderSafeguardsFunnel() {
+    const st = (state.data && state.data.stats) || {};
+    const updEl = document.getElementById("sg-updated");
+    if (updEl && state.data && state.data.generated_at) {
+      updEl.textContent = `Last updated ${state.data.generated_at}.`;
+    }
+    const srcEl = document.getElementById("sg-sources");
+    if (srcEl) {
+      const cov = st.authority_coverage || {};
+      const covLine = cov.indexed_councils
+        ? `Live coverage: <strong>${cov.indexed_councils} of ${cov.total_ew_authorities || 318}</strong> England &amp; Wales councils (${cov.hmo_coverage_pct || "—"}% of expected HMOs; ${Number(cov.total_licences_indexed || 0).toLocaleString("en-GB")} licences indexed). `
+        : "";
+      srcEl.innerHTML = covLine +
+        `Official sources: ` +
+        `<a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG LAHS 2024–25</a> · ` +
+        `<a href="https://statswales.gov.wales/" target="_blank" rel="noopener">StatsWales 2024–25</a> · ` +
+        `<a href="https://epc.opendatacommunities.org/" target="_blank" rel="noopener">GOV.UK EPC Register</a> · ` +
+        `<a href="https://prsregister.beis.gov.uk/NdsBeisUi/used-service-before" target="_blank" rel="noopener">GOV.UK PRS Exemptions</a> · ` +
+        `<a href="https://www.ordnancesurvey.co.uk/products/os-open-uprn" target="_blank" rel="noopener">OS Open UPRN</a>.`;
+    }
     const el = document.getElementById("sg-funnel");
     if (!el) return;
-    const st = (state.data && state.data.stats) || {};
     const published = Number(st.flagged_properties || 0);
     const steps = [
       ["Adverts scanned", Number(st.total_listings_audited || 0), "every advert checked", "accent"],
-      ["Flagged by a check", published + Number(st.excluded_low_or_refuted || 0), "worth a closer look, not an accusation", "priority"],
+      ["Flagged by a check", published + Number(st.excluded_low_or_refuted || 0), "requires secondary verification, not an accusation", "priority"],
       ["Published", published, "High Priority or Likely Illegal", "illegal"],
-      ["Likely Illegal", Number(st.likely_illegal || 0), "no innocent explanation left in the records", "illegal"],
+      ["Likely Illegal", Number(st.likely_illegal || 0), "supported by active public records", "illegal"],
     ];
     const max = Math.log10(Math.max(10, steps[0][1]));
     el.innerHTML = steps.map(([label, n, sub, tone], i) => {
@@ -1742,11 +1815,11 @@
       if (stale) {
         staleToday += 1;
         staleHmos += expectedHmos;
-        if (expectedHmos > 0) staleSegments.push({ council: r.council, hmos: expectedHmos, stale: true });
+        staleSegments.push({ council: r.council, hmos: expectedHmos, stale: true });
       } else {
         activeToday += 1;
         activeHmos += expectedHmos;
-        if (expectedHmos > 0) activeSegments.push({ council: r.council, hmos: expectedHmos, stale: false });
+        activeSegments.push({ council: r.council, hmos: expectedHmos, stale: false });
       }
       totalLicences += Number(r.n_licences || 0);
       const shareStr = totalEwHmos > 0 && expectedHmos > 0
@@ -1781,14 +1854,23 @@
 
     activeSegments.sort((a, b) => b.hmos - a.hmos);
     staleSegments.sort((a, b) => b.hmos - a.hmos);
+
+    function renderGroup(groupName, list, totalPctStr) {
+      const valid = list.filter((s) => s.hmos > 0);
+      if (!valid.length) return "";
+      const groupSumHmos = valid.reduce((a, b) => a + b.hmos, 0);
+      const groupPct = (groupSumHmos / totalEwHmos) * 100;
+      const cls = groupName === "stale" ? "coverage-bar-stale" : "coverage-bar-active";
+      const segsHtml = valid.map((seg) => {
+        const relPct = (seg.hmos / groupSumHmos) * 100;
+        return `<div class="${cls} coverage-bar-seg" data-group="${groupName}" data-council="${esc(seg.council)}" tabindex="0" style="width:${relPct.toFixed(3)}%"></div>`;
+      }).join("");
+      return `<div class="coverage-bar-group" data-group="${groupName}" style="width:${groupPct.toFixed(3)}%" aria-label="${groupName === "active" ? "Active" : "Stale"} authorities (${totalPctStr}%)">${segsHtml}</div>`;
+    }
+
     const barHtml = hmoWeighted
-      ? activeSegments.concat(staleSegments).map((seg) => {
-          const wPct = (seg.hmos / totalEwHmos) * 100;
-          const status = seg.stale ? "Stale >180d" : "Active";
-          const tip = `${seg.council}: ${seg.hmos.toLocaleString("en-GB")} expected HMOs (${wPct.toFixed(1)}% of E&W) — ${status}`;
-          return `<div class="${seg.stale ? "coverage-bar-stale" : "coverage-bar-active"} coverage-bar-seg" style="width:${wPct.toFixed(3)}%" title="${esc(tip)}"></div>`;
-        }).join("")
-      : `<div class="coverage-bar-active" style="width:${activeBarPct}%"></div><div class="coverage-bar-stale" style="width:${staleBarPct}%"></div>`;
+      ? renderGroup("active", activeSegments, activeHmoPct) + renderGroup("stale", staleSegments, staleHmoPct)
+      : `<div class="coverage-bar-group" data-group="active" style="width:${activeBarPct}%"><div class="coverage-bar-active" style="width:100%"></div></div><div class="coverage-bar-group" data-group="stale" style="width:${staleBarPct}%"><div class="coverage-bar-stale" style="width:100%"></div></div>`;
 
     document.getElementById("coverage-kpis").innerHTML = `
       <div class="kpi-box"><strong>${hmoWeighted ? hmoCovPct + "%" : regs.length + " / " + totalEw}</strong>${hmoWeighted ? `Expected E&amp;W HMOs Covered (${regs.length}/${totalEw} councils)` : `Authorities Indexed (${covPct}%)`}</div>
@@ -1802,15 +1884,58 @@
         <strong>England &amp; Wales Local Housing Authority Coverage: ${hmoWeighted ? `${hmoCovPct}% of expected HMOs (${indexedHmos.toLocaleString("en-GB")} of ${totalEwHmos.toLocaleString("en-GB")})` : `${regs.length} of ${totalEw} authorities (${covPct}%)`}</strong>
         <span class="card-sub">${hmoWeighted ? `${regs.length} of ${totalEw} authorities · England ${engHmos.toLocaleString("en-GB")} + Wales ${walesHmos.toLocaleString("en-GB")} expected HMOs` : `${engTotal} English districts/unitaries + ${walesTotal} Welsh authorities`}</span>
       </div>
-      <div class="coverage-bar-track" aria-label="Indexed HMO register coverage weighted by expected HMOs">
-        ${barHtml}
+      <div class="coverage-bar-wrap" id="coverage-bar-wrap">
+        <div class="coverage-bar-track" aria-label="Indexed HMO register coverage weighted by expected HMOs">
+          ${barHtml}
+        </div>
+        <div class="coverage-popover hidden" id="coverage-popover" role="tooltip"></div>
       </div>
       <div class="card-sub">
         ${hmoWeighted
-          ? `Proportional to official expected HMOs per council (${esc(hmoSource)}). Green: ${activeToday} active registers (${activeHmos.toLocaleString("en-GB")} HMOs, ${activeHmoPct}%) · Amber: ${staleToday} stale &gt;180d (${staleHmos.toLocaleString("en-GB")} HMOs, ${staleHmoPct}%) · Remainder: ${totalEw - regs.length} authorities (~${remainderHmos.toLocaleString("en-GB")} HMOs).`
+          ? `Proportional to official expected HMOs per council (${esc(hmoSource)}). Hover over the green or amber bar to inspect the per-authority breakdown. Green: ${activeToday} active registers (${activeHmos.toLocaleString("en-GB")} HMOs, ${activeHmoPct}%) · Amber: ${staleToday} stale &gt;180d (${staleHmos.toLocaleString("en-GB")} HMOs, ${staleHmoPct}%) · Remainder: ${totalEw - regs.length} authorities (~${remainderHmos.toLocaleString("en-GB")} HMOs).`
           : `Green: ${activeToday} active registers within 180 days · Amber: ${staleToday} stale registers paused today (&gt;180 days) · Remainder (${totalEw - regs.length} authorities): not yet indexed.`}
       </div>
     `;
+
+    const wrap = document.getElementById("coverage-bar-wrap");
+    const pop = document.getElementById("coverage-popover");
+    if (wrap && pop) {
+      const showBreakdown = (groupName, hoveredCouncil) => {
+        const list = groupName === "stale" ? staleSegments : activeSegments;
+        const groupHmos = groupName === "stale" ? staleHmos : activeHmos;
+        const groupPct = hmoWeighted ? ((groupHmos / totalEwHmos) * 100).toFixed(1) : (groupName === "stale" ? staleBarPct : activeBarPct);
+        const label = groupName === "stale" ? "Stale Registers (&gt;180d today)" : "Active Registers (&le;180d today)";
+        const rowsHtml = list.map((seg) => {
+          const share = totalEwHmos > 0 && seg.hmos > 0 ? ((seg.hmos / totalEwHmos) * 100).toFixed(1) + "%" : "—";
+          const hmoLabel = seg.hmos > 0 ? `${seg.hmos.toLocaleString("en-GB")} HMOs` : "—";
+          const isCur = hoveredCouncil && seg.council === hoveredCouncil;
+          return `<div class="coverage-pop-row${isCur ? " is-active" : ""}">
+            <span>${esc(seg.council)}</span>
+            <span>${hmoLabel} · ${share}</span>
+          </div>`;
+        }).join("");
+        pop.innerHTML = `
+          <div class="coverage-pop-head">
+            <strong>${label}</strong>
+            <span>${list.length} councils${hmoWeighted ? ` · ${groupHmos.toLocaleString("en-GB")} HMOs (${groupPct}% of E&amp;W)` : ""}</span>
+          </div>
+          <div class="coverage-pop-list">${rowsHtml}</div>
+        `;
+        pop.classList.remove("hidden");
+      };
+      const onHover = (e) => {
+        const segEl = e.target.closest && e.target.closest(".coverage-bar-seg");
+        const grpEl = e.target.closest && e.target.closest(".coverage-bar-group");
+        if (!grpEl) return;
+        showBreakdown(grpEl.dataset.group, segEl ? segEl.dataset.council : null);
+      };
+      wrap.addEventListener("mousemove", onHover);
+      wrap.addEventListener("focusin", onHover);
+      wrap.addEventListener("mouseleave", () => pop.classList.add("hidden"));
+      wrap.addEventListener("focusout", (e) => {
+        if (!wrap.contains(e.relatedTarget)) pop.classList.add("hidden");
+      });
+    }
 
     document.getElementById("registers-list").innerHTML = regHtml || `<div class="loading-state">No HMO registers indexed.</div>`;
   }
@@ -1879,6 +2004,7 @@
   }
 
   function switchView(viewName) {
+    if (viewName === "landlords" && !isRepeatLandlordsEnabled()) viewName = "properties";
     state.view = viewName;
     document.querySelectorAll(".nav-tab").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === viewName));
     document.getElementById("view-properties").classList.toggle("hidden", viewName !== "properties");
@@ -1930,6 +2056,7 @@
     }
   };
   window.__openLandlord = (name) => {
+    if (!isRepeatLandlordsEnabled()) { window.__filterLandlord(name); return; }
     const input = document.getElementById("input-landlord-search");
     input.value = name;
     document.getElementById("chk-multi-council").checked = false;
@@ -2073,6 +2200,7 @@
       renderTierCounts();
       populateSelects();
       populateMethodSection();
+      applyFeatureFlags();
       renderLandlordsView();
       renderCouncilsView();
       renderSafeguardsFunnel();

@@ -28,6 +28,7 @@ from landlord_radar.triage import (
     TriageResult,
     _annotate_mees_corroboration,
     _dedup_same_property,
+    build_home_sharing_evidence,
     check_advertised_room_count_inconsistency,
     check_cheap_room_outlier,
     check_lapsed_licence,
@@ -449,8 +450,8 @@ def test_street_level_discrepancy_flags_shortfall_and_probability():
                  description="Seven bed house share, bills included, pppw."),
     ]
     flags = street_level_discrepancy_flags(listings, idx, [])
-    assert len(flags) == 3  # L6a/L6b collapsed to one representative
-    assert {f.listing_id for f in flags} == {"L5", "L6a", "L7"} or {f.listing_id for f in flags} == {"L5", "L6b", "L7"}
+    assert len(flags) == 4  # n=3 distinct homes (L6a+L6b share a candidate key), shortfall=1 -> 1/3 each, propagated to sibling
+    assert {f.listing_id for f in flags} == {"L5", "L6a", "L6b", "L7"}
     for f in flags:
         assert f.street_level_aggregate is True
         assert f.kind is FlagKind.NO_LICENCE_MANDATORY
@@ -1889,3 +1890,58 @@ def test_blank_excel_cells_do_not_become_the_literal_string_nan(tmp_path):
     assert holders[1] == "A Landlord"
     assert holders[2] is None
     assert statuses[2] is None
+
+
+def test_home_sharing_evidence_propagates_across_whole_property_and_room_adverts():
+    street_addr = normalise_address("Example Road, Leeds LS6")
+    room_ad = _listing(
+        listing_id="R1", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=street_addr,
+        agent="Alice A.", property_type="House", description="Double room to let in shared house.",
+    )
+    whole_ad = _listing(
+        listing_id="W1", bedrooms=5, tenure=Tenure.WHOLE_PROPERTY, address=street_addr,
+        agent="Alice A.", property_type="House", description="Spacious five bedroom terraced house.",
+    )
+    family_ad = _listing(
+        listing_id="F1", bedrooms=5, tenure=Tenure.WHOLE_PROPERTY, address=street_addr,
+        agent="Alice A.", property_type="House", description="Large house, family only, no sharers.",
+    )
+    anon_ad = _listing(
+        listing_id="A1", bedrooms=5, tenure=Tenure.WHOLE_PROPERTY, address=street_addr,
+        agent=None, agent_phone=None, property_type="House", description="Five bedroom house.",
+    )
+    sharing = build_home_sharing_evidence([room_ad, whole_ad, family_ad, anon_ad])
+    assert sharing["W1"] == ("R1", 0.92)
+    assert "R1" not in sharing
+    assert "A1" not in sharing  # never merges without an advertiser key
+
+    reqs_whole = required_licences(whole_ad, [], sibling_sharing=sharing.get("W1"))
+    assert [r.scheme for r in reqs_whole] == [SchemeType.MANDATORY]
+    assert "Sibling advert R1" in reqs_whole[0].reason
+
+    reqs_family = required_licences(family_ad, [], sibling_sharing=sharing.get("F1"))
+    assert reqs_family == []  # family-only exclusion still holds
+
+
+def test_triage_uses_first_seen_when_advert_spans_register_snapshot():
+    snap = dt.date(2026, 10, 26)
+    idx = LicenceIndex()
+    idx.add("L0", normalise_address("10 Other Road, Birmingham, B15 1AA"), snapshot_date=snap)
+    addr = normalise_address("Example Road, Birmingham B15")
+    live_long = _listing(
+        listing_id="L_SPAN", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=addr,
+        seen=dt.date(2026, 11, 23), description="6 bed house share.",
+    )
+    res_default = triage_listing(live_long, idx, {}, [])
+    assert res_default.absence.stale is True
+    assert not any(f.kind is FlagKind.NO_LICENCE_MANDATORY for f in res_default.flags)
+
+    res_first = triage_listing(live_long, idx, {}, [], first_seen=dt.date(2026, 10, 18))
+    assert res_first.absence.stale is False
+    mand = [f for f in res_first.flags if f.kind is FlagKind.NO_LICENCE_MANDATORY]
+    assert len(mand) == 1 and "2026-10-18" in mand[0].evidence[1]
+
+    # Invariant 5: an advert genuinely first posted after the snapshot remains gated
+    res_post = triage_listing(live_long, idx, {}, [], first_seen=dt.date(2026, 10, 27))
+    assert res_post.absence.stale is True
+    assert not any(f.kind is FlagKind.NO_LICENCE_MANDATORY for f in res_post.flags)

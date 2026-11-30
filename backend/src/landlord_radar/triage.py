@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .address_checks import pin_agrees
-from .licensing import Designation, Requirement, required_licences
+from .licensing import Designation, Requirement, infer_households, required_licences
 from .linkage import AbsenceEvidence, LicenceIndex, MatchScore, absence_posterior, licence_occupancy_test  # noqa: F401
 from .schema import EpcRecord, Flag, FlagKind, Licence, Listing, Severity, SchemeType, Tenure
 from .text_rules import MEES_FLOOR_BANDS, run_text_rules
@@ -694,6 +694,41 @@ def _annotate_mees_corroboration(flags: list[Flag]) -> None:
         )
 
 
+def build_home_sharing_evidence(listings: list[Listing]) -> dict[str, tuple[str, float]]:
+    """Map listing_id -> (sibling_listing_id, confidence) when sibling adverts for the
+    same candidate home establish multi-household sharing (room-only or 2+ households).
+    """
+    groups: dict[str, list[Listing]] = defaultdict(list)
+    for listing in listings:
+        if listing.address.street_key and (listing.agent_phone or listing.agent):
+            groups[property_candidate_key(listing)].append(listing)
+
+    out: dict[str, tuple[str, float]] = {}
+    for members in groups.values():
+        distinct_ids = {m.listing_id for m in members}
+        if len(distinct_ids) < 2:
+            continue
+        best: tuple[float, str] | None = None
+        for m in members:
+            if m.tenure is Tenure.ROOM_ONLY:
+                cand = (0.92, m.listing_id)
+            else:
+                hh, conf = infer_households(m)
+                if hh is not None and hh >= 2 and conf >= 0.85:
+                    cand = (conf, m.listing_id)
+                else:
+                    continue
+            if best is None or cand[0] > best[0] or (cand[0] == best[0] and cand[1] < best[1]):
+                best = cand
+        if best is None:
+            continue
+        best_conf, best_lid = best
+        for m in members:
+            if m.listing_id != best_lid:
+                out[m.listing_id] = (best_lid, best_conf)
+    return out
+
+
 def triage_listing(
     listing: Listing,
     index: LicenceIndex,
@@ -708,6 +743,8 @@ def triage_listing(
     council: str | None = None,
     ward: str | None = None,
     plausible_dwellings: int | None = None,
+    first_seen: dt.date | None = None,
+    sibling_sharing: tuple[str, float] | None = None,
 ) -> TriageResult:
     flags: list[Flag] = run_text_rules(listing)
 
@@ -752,10 +789,14 @@ def triage_listing(
 
     matches = index.match(listing.address)
     best = matches[0] if matches else None
+    eval_seen = listing.seen
+    snap = index.snapshot_date_for(listing.address)
+    if first_seen is not None and snap is not None and first_seen <= snap < listing.seen:
+        eval_seen = first_seen
     absence = absence_posterior(
         listing.address,
         index,
-        listing_seen=listing.seen,
+        listing_seen=eval_seen,
         plausible_dwellings=plausible_dwellings,
         licences=licences,
         occupants=listing.implied_occupants,
@@ -771,7 +812,9 @@ def triage_listing(
                           if epc_index is not None and listing.address.is_street_only else None),
     )
 
-    reqs: list[Requirement] = required_licences(listing, designations, council=council, ward=ward)
+    reqs: list[Requirement] = required_licences(
+        listing, designations, council=council, ward=ward, sibling_sharing=sibling_sharing,
+    )
 
     # Condition breaches only make sense against a licence we believe is the
     # right one.
@@ -861,7 +904,11 @@ def triage_listing(
                     severity=severity,
                     evidence=[
                         req.reason,
-                        absence.reasoning,
+                        absence.reasoning + (
+                            f" Evaluated against first sighting on {eval_seen.isoformat()} "
+                            f"(advert remained live until {listing.seen.isoformat()})."
+                            if eval_seen != listing.seen else ""
+                        ),
                         f"Licences on this street in register: "
                         f"{absence.licences_on_street}"
                         + (f" ({absence.licences_fitting} could hold this let's licence)."
@@ -1142,6 +1189,8 @@ def street_level_discrepancy_flags(
     agent_risk_weight: float = 0.0,
     street_gazetteer: set[str] | None = None,
     max_stale_days: int = 180,
+    first_seen_by_id: dict[str, dt.date] | None = None,
+    sibling_sharing_by_id: dict[str, tuple[str, float]] | None = None,
 ) -> list[Flag]:
     """Pigeonhole-counting signal: no per-listing address match needed.
 
@@ -1271,11 +1320,20 @@ def street_level_discrepancy_flags(
             and listing.address.street_key not in street_gazetteer
         ):
             continue
-        reqs = required_licences(listing, designations, council=council)
+        reqs = required_licences(
+            listing,
+            designations,
+            council=council,
+            sibling_sharing=(sibling_sharing_by_id or {}).get(listing.listing_id),
+        )
         reqs_by_listing[id(listing)] = reqs
         if not any(r.scheme is SchemeType.MANDATORY for r in reqs):
             continue
         by_street[(listing.address.postcode_outward, listing.address.street_key)].append(listing)
+
+    def _effective_seen(lst: Listing) -> dt.date:
+        fs = (first_seen_by_id or {}).get(lst.listing_id)
+        return min(lst.seen, fs) if fs is not None else lst.seen
 
     # Pass 1: which streets have a shortfall, and which agents appear on
     # them - an agent's cross-street footprint has to be known globally
@@ -1284,13 +1342,16 @@ def street_level_discrepancy_flags(
     # are skipped entirely: when an HMO register is stale past 180 days, an
     # apparent no_licence_mandatory shortfall is overwhelmingly likely to be
     # register lag rather than a genuine unlicensed HMO.
-    street_data: dict[tuple[str | None, str], tuple[list[Listing], int, int]] = {}
+    street_data: dict[tuple[str | None, str], tuple[list[Listing], dict[str, list[Listing]], int, int]] = {}
     agent_shortfall_streets: dict[str, set[tuple[str | None, str]]] = defaultdict(set)
     for key, group in by_street.items():
-        deduped = _dedup_same_property(group)
+        cand_groups: dict[str, list[Listing]] = defaultdict(list)
+        for lst in group:
+            cand_groups[property_candidate_key(lst)].append(lst)
+        deduped = [members[0] for members in cand_groups.values()]
         snap_date = index.snapshot_date_for(deduped[0].address)
         if snap_date is not None:
-            days_stale_group = max((l.seen - snap_date).days for l in deduped)
+            days_stale_group = max((_effective_seen(l) - snap_date).days for l in deduped)
             if days_stale_group > max_stale_days:
                 continue
         n = len(deduped)
@@ -1298,13 +1359,13 @@ def street_level_discrepancy_flags(
         shortfall = n - m
         if shortfall <= 0:
             continue
-        street_data[key] = (deduped, n, shortfall)
+        street_data[key] = (deduped, cand_groups, n, shortfall)
         for listing in deduped:
             if listing.agent:
                 agent_shortfall_streets[listing.agent].add(key)
 
     out: list[Flag] = []
-    for (postcode_outward, street_key), (deduped, n, shortfall) in street_data.items():
+    for (postcode_outward, street_key), (deduped, cand_groups, n, shortfall) in street_data.items():
         group_addr = deduped[0].address
         snap_date = index.snapshot_date_for(group_addr)
 
@@ -1328,7 +1389,7 @@ def street_level_discrepancy_flags(
         stale_note = ""
         is_stale_gt = False
         if snap_date is not None:
-            days_stale = max((l.seen - snap_date).days for l in deduped)
+            days_stale = max((_effective_seen(l) - snap_date).days for l in deduped)
             if days_stale > 0:
                 is_stale_gt = True
                 discount = mandatory_staleness_discount(days_stale, max_stale_days=max_stale_days)
@@ -1357,29 +1418,34 @@ def street_level_discrepancy_flags(
                 r for r in reqs_by_listing[id(listing)]
                 if r.scheme is SchemeType.MANDATORY
             )
-            out.append(
-                Flag(
-                    listing_id=listing.listing_id,
-                    kind=FlagKind.NO_LICENCE_MANDATORY,
-                    p_identity=p_identity,
-                    p_breach=round(req.confidence, 4),
-                    severity=Severity.REVIEW,
-                    evidence=[
-                        f"Street-level count: {n} distinct likely-HMO advert(s) found on "
-                        f"{street_key} ({postcode_outward or 'no postcode'}), but only "
-                        f"{n - shortfall} licence(s) exist for that street in the register - "
-                        f"at least {shortfall} must be unlicensed, though not necessarily this one."
-                        + stale_note + portfolio_note,
-                        f"This listing carries a {p_identity:.0%} chance of being among the "
-                        "unlicensed subset." + reweight_note,
-                        req.reason,
-                    ],
-                    statute=req.statute + "; offence under s.72(1) Housing Act 2004",
-                    needs_human=True,
-                    stale_ground_truth=is_stale_gt,
-                    street_level_aggregate=True,
+            seen_lids: set[str] = set()
+            for sibling in cand_groups[property_candidate_key(listing)]:
+                if sibling.listing_id in seen_lids:
+                    continue
+                seen_lids.add(sibling.listing_id)
+                out.append(
+                    Flag(
+                        listing_id=sibling.listing_id,
+                        kind=FlagKind.NO_LICENCE_MANDATORY,
+                        p_identity=p_identity,
+                        p_breach=round(req.confidence, 4),
+                        severity=Severity.REVIEW,
+                        evidence=[
+                            f"Street-level count: {n} distinct likely-HMO advert(s) found on "
+                            f"{street_key} ({postcode_outward or 'no postcode'}), but only "
+                            f"{n - shortfall} licence(s) exist for that street in the register - "
+                            f"at least {shortfall} must be unlicensed, though not necessarily this one."
+                            + stale_note + portfolio_note,
+                            f"This listing carries a {p_identity:.0%} chance of being among the "
+                            "unlicensed subset." + reweight_note,
+                            req.reason,
+                        ],
+                        statute=req.statute + "; offence under s.72(1) Housing Act 2004",
+                        needs_human=True,
+                        stale_ground_truth=is_stale_gt,
+                        street_level_aggregate=True,
+                    )
                 )
-            )
     return out
 
 
