@@ -82,16 +82,28 @@ def _street_doors(conn: duckdb.DuckDBPyConnection, street_key: str, outward: str
     return out
 
 
-def _licensed(conn: duckdb.DuckDBPyConnection, street_key: str, outward: str) -> tuple[set[int], set[str]]:
+def _licensed(
+    conn: duckdb.DuckDBPyConnection,
+    street_key: str,
+    outward: str,
+    *,
+    include_selective: bool = False,
+) -> tuple[set[int], set[str]]:
     """Licensed doors on the street, and licensed UPRNs (from registers that carry them)."""
-    rows = conn.execute(
-        "SELECT primary_number, uprn FROM licences WHERE street_key = ? AND postcode_outward = ?",
-        [street_key, outward],
-    ).fetchall()
+    sql = "SELECT primary_number, uprn FROM licences WHERE street_key = ? AND postcode_outward = ?"
+    if not include_selective:
+        sql += " AND lower(coalesce(scheme, '')) != 'selective'"
+    rows = conn.execute(sql, [street_key, outward]).fetchall()
     return {int(d) for d, _ in rows if d is not None}, {str(u) for _, u in rows if u}
 
 
-def _licensed_uprns(conn: duckdb.DuckDBPyConnection, uprns: list[str], outward: str | None = None) -> set[str]:
+def _licensed_uprns(
+    conn: duckdb.DuckDBPyConnection,
+    uprns: list[str],
+    outward: str | None = None,
+    *,
+    include_selective: bool = False,
+) -> set[str]:
     """Licensed UPRNs among these. A licence's UPRN counts only inside the licence's own
     postcode district (a wrong cross-city link would otherwise lend its licence here)."""
     if not uprns:
@@ -102,6 +114,8 @@ def _licensed_uprns(conn: duckdb.DuckDBPyConnection, uprns: list[str], outward: 
     if outward:
         sql += " AND postcode_outward = ?"
         params.append(outward)
+    if not include_selective:
+        sql += " AND lower(coalesce(scheme, '')) != 'selective'"
     return {str(u) for (u,) in conn.execute(sql, params).fetchall()}
 
 
@@ -179,8 +193,14 @@ def _street_axis(xy: list[tuple[float, float]]) -> tuple[float, float] | None:
     return vx / n, vy / n
 
 
-def view_set(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], street_key: str | None,
-             outward: str | None) -> dict[str, Any] | None:
+def view_set(
+    conn: duckdb.DuckDBPyConnection,
+    sv: dict[str, Any],
+    street_key: str | None,
+    outward: str | None,
+    *,
+    include_selective: bool = False,
+) -> dict[str, Any] | None:
     """The matched house and its next-door neighbours in the photo's frame, or None.
 
     Returns {"step", "houses": [{"door" (None if unnamed), "role" ("match" | "lower" |
@@ -302,9 +322,11 @@ def view_set(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], street_key: st
         if abs(nb["s"]) <= NEIGHBOUR_MAX_M:
             out_bldgs.append((role, nb))
 
-    doors_lic, uprns_lic = _licensed(conn, street_key, outward)
-    uprns_lic |= _licensed_uprns(conn, [u for _, b in out_bldgs for u in b["uprns"]] + ([m_uprn] if m_uprn else []),
-                                 outward)
+    doors_lic, uprns_lic = _licensed(conn, street_key, outward, include_selective=include_selective)
+    uprns_lic |= _licensed_uprns(
+        conn, [u for _, b in out_bldgs for u in b["uprns"]] + ([m_uprn] if m_uprn else []),
+        outward, include_selective=include_selective,
+    )
     share_door, share_uprn = _vision_shares(sv, street_key)
 
     def share(d: int | None, uprns: list[str]) -> float | None:
@@ -347,23 +369,35 @@ def _door_target(sv: dict[str, Any], street_key: str | None) -> tuple[str | None
     return street_key, door
 
 
-def door_licence_status(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], street_key: str | None,
-                        outward: str | None) -> bool | None:
+def door_licence_status(
+    conn: duckdb.DuckDBPyConnection,
+    sv: dict[str, Any],
+    street_key: str | None,
+    outward: str | None,
+    *,
+    include_selective: bool = False,
+) -> bool | None:
     """Whether the door Street View points at holds a council licence (None if it can't be checked)."""
     street_key, door = _door_target(sv, street_key)
     if door is None or not outward or not street_key:
         return None
-    doors, uprns = _licensed(conn, street_key, outward)
+    doors, uprns = _licensed(conn, street_key, outward, include_selective=include_selective)
     if door in doors:
         return True
     u = sv.get("ray_confirmed_uprn")
-    if u and _licensed_uprns(conn, [str(u)], outward):
+    if u and _licensed_uprns(conn, [str(u)], outward, include_selective=include_selective):
         return True
     return False
 
 
-def door_licence_size(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], street_key: str | None,
-                      outward: str | None) -> dict[str, Any] | None:
+def door_licence_size(
+    conn: duckdb.DuckDBPyConnection,
+    sv: dict[str, Any],
+    street_key: str | None,
+    outward: str | None,
+    *,
+    include_selective: bool = False,
+) -> dict[str, Any] | None:
     """The size of the licence held at the door Street View points at, for checking the advert against.
 
     {"units", "max_persons", "licensed_rooms"}: units counts separately licensed flats
@@ -375,14 +409,14 @@ def door_licence_size(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], stree
     if door is None or not outward or not street_key:
         return None
     u = str(sv.get("ray_confirmed_uprn") or "")
-    row = conn.execute(
-        """
+    sql = """
         SELECT count(*), count(DISTINCT coalesce(sub_building, '')), max(max_persons), max(licensed_rooms)
         FROM licences
         WHERE postcode_outward = ? AND ((street_key = ? AND primary_number = ?) OR (uprn IS NOT NULL AND uprn = ?))
-        """,
-        [outward, street_key, door, u or "-"],
-    ).fetchone()
+    """
+    if not include_selective:
+        sql += " AND lower(coalesce(scheme, '')) != 'selective'"
+    row = conn.execute(sql, [outward, street_key, door, u or "-"]).fetchone()
     if not row or not row[0]:
         return None
     return {"units": int(row[1]),
@@ -390,7 +424,13 @@ def door_licence_size(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], stree
             "licensed_rooms": int(row[3]) if row[3] is not None else None}
 
 
-def refresh_candidate_licences(conn: duckdb.DuckDBPyConnection, sv: dict[str, Any], outward: str | None) -> None:
+def refresh_candidate_licences(
+    conn: duckdb.DuckDBPyConnection,
+    sv: dict[str, Any],
+    outward: str | None,
+    *,
+    include_selective: bool = False,
+) -> None:
     """Re-check every house Street View viewed against the current register, in place.
 
     The licence flags in candidate_cluster were written when Street View ran, by street
@@ -408,11 +448,13 @@ def refresh_candidate_licences(conn: duckdb.DuckDBPyConnection, sv: dict[str, An
         return
     cands = info.get("candidates") or []
     by_street: dict[str, set[int]] = {}
-    uprns = _licensed_uprns(conn, [str(c["uprn"]) for c in cands if c.get("uprn")], outward)
+    uprns = _licensed_uprns(
+        conn, [str(c["uprn"]) for c in cands if c.get("uprn")], outward, include_selective=include_selective,
+    )
     for c in cands:
         sk = c.get("street_key")
         if sk and sk not in by_street:
-            by_street[sk] = _licensed(conn, sk, outward)[0]
+            by_street[sk] = _licensed(conn, sk, outward, include_selective=include_selective)[0]
         door = c.get("door")
         c["licensed"] = bool((door is not None and sk and int(door) in by_street.get(sk, set()))
                              or (c.get("uprn") and str(c["uprn"]) in uprns))

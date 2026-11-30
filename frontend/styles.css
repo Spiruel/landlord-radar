@@ -481,6 +481,8 @@ a {
 .chip.fresh { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-border); }
 .chip.aging { background: var(--review-bg); color: var(--review); border-color: var(--review-border); }
 .chip.old, .chip.stale { background: var(--priority-bg); color: var(--priority); border-color: var(--priority-border); }
+.chip.stale-red { background: var(--illegal-bg); color: var(--illegal); border-color: var(--illegal-border); }
+.chip.partial { background: rgba(148, 163, 184, 0.2); color: var(--text-1); border-color: rgba(148, 163, 184, 0.45); }
 .chip.missing { background: var(--muted-bg); color: var(--text-2); border-color: var(--muted-border); }
 .chip.purple { background: var(--purple-bg); color: var(--purple); border-color: var(--purple-border); }
 
@@ -1539,8 +1541,13 @@ a {
   height: 100%;
 }
 
+.coverage-bar-partial {
+  background: #94a3b8;
+  height: 100%;
+}
+
 .coverage-bar-stale {
-  background: var(--priority);
+  background: var(--illegal);
   height: 100%;
 }
 

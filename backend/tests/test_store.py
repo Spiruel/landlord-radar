@@ -1895,3 +1895,36 @@ def test_registers_needing_refresh_and_foi_requests_roundtrip():
     assert foi_df.iloc[0]["council"] == "Stockport"
     assert foi_df.iloc[0]["authority_slug"] == "stockport_council"
 
+
+def test_load_licence_index_excludes_selective_while_preserving_coverage_and_snapshot():
+    conn = connect(":memory:")
+    sel_snap = dt.date(2026, 11, 2)
+    upsert_register(
+        conn,
+        _register_load(
+            [
+                _licence("N-SEL-1", "10 Radford Road, Nottingham, NG7 5AA", council="Nottingham", scheme="selective"),
+                _licence("N-HMO-1", "12 Radford Road, Nottingham, NG7 5AA", council="Nottingham", scheme="mandatory"),
+            ],
+            snapshot_date=sel_snap,
+        ),
+        council="Nottingham",
+        source_path="notts.csv",
+    )
+    conn.execute(
+        "INSERT INTO licences (council, licence_id, street_key, primary_number, postcode_outward, "
+        "address_raw, scheme, snapshot_date) VALUES "
+        "('Nottingham', 'N-SEL-ONLY', 'only selective st', 5, 'NG8', '5 Only Selective St, NG8 1AA', 'selective', ?)",
+        [sel_snap],
+    )
+
+    hmo_idx, hmo_lics = load_licence_index(conn)
+    assert list(hmo_lics.keys()) == ["Nottingham:N-HMO-1"]
+    assert "NG7" in hmo_idx.covered_postcode_outward
+    assert "NG8" in hmo_idx.covered_postcode_outward
+    assert hmo_idx.snapshot_by_postcode_outward["NG8"] == sel_snap
+
+    all_idx, all_lics = load_licence_index(conn, include_selective=True)
+    assert len(all_lics) == 3
+    assert "NG8" in all_idx.covered_postcode_outward
+

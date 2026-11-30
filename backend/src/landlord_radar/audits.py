@@ -95,7 +95,10 @@ def load_listing_frame(conn, run_id: str | None = None) -> pd.DataFrame:
             FROM epc_records GROUP BY 1, 2
         ),
         lic AS (
-            SELECT street_key, postcode_outward, count(*) AS street_licences FROM licences GROUP BY 1, 2
+            SELECT street_key, postcode_outward, count(*) AS street_licences
+            FROM licences
+            WHERE lower(coalesce(scheme, '')) != 'selective'
+            GROUP BY 1, 2
         )
         SELECT l.listing_id, l.street_key, l.postcode_outward, l.postcode_inward, l.primary_number,
                l.bedrooms, l.max_tenants, l.tenure, l.property_type, l.agent, l.agent_phone, l.landlord_id,

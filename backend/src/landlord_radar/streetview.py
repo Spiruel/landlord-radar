@@ -1585,6 +1585,15 @@ SEED_MAX_DIST_M = 250.0  # seeds further than this from the advert pin are ignor
 SEED_MAX_CANDIDATES = 24
 
 
+def _licences_has_scheme(conn: duckdb.DuckDBPyConnection) -> bool:
+    """True when the store's ``licences`` table carries a ``scheme`` column."""
+    try:
+        cols = {str(r[1]).lower() for r in conn.execute("PRAGMA table_info('licences')").fetchall()}
+    except Exception:
+        return False
+    return "scheme" in cols
+
+
 def _street_houses(conn: duckdb.DuckDBPyConnection, street_key: str, outward: str) -> list[dict[str, Any]]:
     """Every numbered, located house on one street: one row per door (and suffix)."""
     df = conn.execute(
@@ -1686,13 +1695,13 @@ def candidate_seeds(
         if "mees_breach" in flag_kinds:
             for h in [h for h in houses if h["band"] in ("F", "G") and h["dist_m"] <= 60.0][:2]:
                 add("epc_flag", listing_street, listing_outward, h["door"], str(h["uprn"]))
-        lic = conn.execute(
-            """
-            SELECT DISTINCT primary_number FROM licences
-            WHERE street_key = ? AND postcode_outward = ? AND primary_number IS NOT NULL
-            """,
-            [listing_street, listing_outward],
-        ).fetchdf()
+        lic_sql = (
+            "SELECT DISTINCT primary_number FROM licences "
+            "WHERE street_key = ? AND postcode_outward = ? AND primary_number IS NOT NULL"
+        )
+        if _licences_has_scheme(conn):
+            lic_sql += " AND lower(coalesce(scheme, '')) != 'selective'"
+        lic = conn.execute(lic_sql, [listing_street, listing_outward]).fetchdf()
         licensed = {int(d) for d in lic["primary_number"].tolist()}
         for h in [h for h in houses if h["door"] in licensed][:4]:
             add("register", listing_street, listing_outward, h["door"], str(h["uprn"]))
@@ -1938,12 +1947,15 @@ def candidate_cluster_summary(conn: duckdb.DuckDBPyConnection, views: list[Sweep
     post = candidate_posterior(views)
     licensed: set[tuple[str | None, str | None, int]] = set()
     keys = {(v.street_key, v.postcode_outward) for v in views if v.street_key and v.postcode_outward}
+    has_scheme = _licences_has_scheme(conn)
     for street, outward in keys:
-        df = conn.execute(
+        sql = (
             "SELECT DISTINCT primary_number FROM licences WHERE street_key = ? AND postcode_outward = ? "
-            "AND primary_number IS NOT NULL",
-            [street, outward],
-        ).fetchdf()
+            "AND primary_number IS NOT NULL"
+        )
+        if has_scheme:
+            sql += " AND lower(coalesce(scheme, '')) != 'selective'"
+        df = conn.execute(sql, [street, outward]).fetchdf()
         licensed |= {(street, outward, int(d)) for d in df["primary_number"].tolist()}
     cands = [
         {"door": v.door, "address": v.address, "uprn": v.uprn, "street_key": v.street_key,

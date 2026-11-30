@@ -644,7 +644,10 @@ def insert_flags(conn: duckdb.DuckDBPyConnection, run_id: str, results: list[Tri
 
 
 def load_licence_index(
-    conn: duckdb.DuckDBPyConnection, *, postcode_outward: set[str] | None = None
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    postcode_outward: set[str] | None = None,
+    include_selective: bool = False,
 ) -> tuple[LicenceIndex, dict[str, Licence]]:
     """Rebuild a LicenceIndex and licence-id lookup from everything
     currently stored, so triage can run against accumulated state across
@@ -693,12 +696,18 @@ def load_licence_index(
     index = LicenceIndex(snapshot_date=_to_date(oldest))
     licences: dict[str, Licence] = {}
 
-    query = "SELECT * FROM licences"
+    where_clauses: list[str] = []
     params: list[object] = []
+    if not include_selective:
+        where_clauses.append("lower(coalesce(scheme, '')) != 'selective'")
     if postcode_outward:
         placeholders = ", ".join("?" for _ in postcode_outward)
-        query += f" WHERE postcode_outward IN ({placeholders})"
+        where_clauses.append(f"postcode_outward IN ({placeholders})")
         params = [code.upper() for code in postcode_outward]
+
+    query = "SELECT * FROM licences"
+    if where_clauses:
+        query += " WHERE " + " AND ".join(where_clauses)
 
     rows = _prep_for_itertuples(conn.execute(query, params).fetchdf())
     for row in rows.itertuples(index=False):
@@ -739,12 +748,21 @@ def load_licence_index(
         licences[key] = lic
         index.add(key, addr, snapshot_date=_to_date(row.snapshot_date))
 
-    # See docstring: always the FULL, unfiltered coverage universe, not just
-    # whatever this filtered call happened to add above.
-    all_covered = conn.execute(
-        "SELECT DISTINCT postcode_outward FROM licences WHERE postcode_outward IS NOT NULL"
-    ).fetchdf()["postcode_outward"]
-    index.covered_postcode_outward.update(all_covered)
+    # See docstring: always the FULL, unfiltered coverage universe and true
+    # per-outcode snapshot floor, even when selective rows are excluded or a
+    # postcode filter narrows the indexed rows.
+    for ow, snap in conn.execute(
+        "SELECT postcode_outward, min(snapshot_date) "
+        "FROM licences WHERE postcode_outward IS NOT NULL GROUP BY 1"
+    ).fetchall():
+        ow_str = str(ow)
+        index.covered_postcode_outward.add(ow_str)
+        snap_date = _to_date(snap)
+        if snap_date is not None:
+            prev = index.snapshot_by_postcode_outward.get(ow_str)
+            index.snapshot_by_postcode_outward[ow_str] = (
+                snap_date if prev is None else min(prev, snap_date)
+            )
 
     return index, licences
 

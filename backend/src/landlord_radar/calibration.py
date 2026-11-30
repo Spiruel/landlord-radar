@@ -1648,21 +1648,31 @@ def _compute_authority_coverage(
     active_councils = 0
     stale_councils = 0
     total_licences = 0
+    hmo_licences_indexed = 0
     indexed_expected_hmos = 0
     active_expected_hmos = 0
     stale_expected_hmos = 0
+    active_effective_hmos = 0
+    stale_effective_hmos = 0
+    partial_gap_hmos = 0
 
     for reg in registers:
         c_name = str(reg.get("council") or "").strip()
         if not c_name:
             continue
         indexed_names.add(c_name)
-        total_licences += int(reg.get("n_licences") or 0)
+        n_lic = int(reg.get("n_licences") or 0)
+        total_licences += n_lic
+        hmo_licences_indexed += int(
+            reg.get("n_hmo_licences") if reg.get("n_hmo_licences") is not None else n_lic
+        )
         est = reg.get("expected_hmos")
         if est is None:
             est = expected_hmos_for_council(c_name, hmos)
             if est is not None:
                 reg["expected_hmos"] = int(est)
+        comp_val = (reg.get("completeness") or {}).get("mandatory")
+        comp = max(0.0, min(1.0, float(comp_val))) if comp_val is not None else 1.0
         snap = str(reg.get("snapshot_date") or "")[:10]
         try:
             age = max(0, (ref_day - dt.date.fromisoformat(snap)).days)
@@ -1672,10 +1682,16 @@ def _compute_authority_coverage(
             active_councils += 1
             if est is not None:
                 active_expected_hmos += int(est)
+                eff = round(int(est) * comp)
+                active_effective_hmos += eff
+                partial_gap_hmos += max(0, int(est) - eff)
         else:
             stale_councils += 1
             if est is not None:
                 stale_expected_hmos += int(est)
+                eff = round(int(est) * comp)
+                stale_effective_hmos += eff
+                partial_gap_hmos += max(0, int(est) - eff)
         if est is not None:
             indexed_expected_hmos += int(est)
 
@@ -1697,6 +1713,7 @@ def _compute_authority_coverage(
         "active_councils": active_councils,
         "stale_councils": stale_councils,
         "total_licences_indexed": total_licences,
+        "hmo_licences_indexed": hmo_licences_indexed,
         "total_ew_authorities": total_ew_authorities,
         "england_housing_authorities": ENGLAND_HOUSING_AUTHORITIES,
         "wales_housing_authorities": WALES_HOUSING_AUTHORITIES,
@@ -1707,9 +1724,16 @@ def _compute_authority_coverage(
         "indexed_expected_hmos": indexed_expected_hmos,
         "active_expected_hmos": active_expected_hmos,
         "stale_expected_hmos": stale_expected_hmos,
+        "active_effective_hmos": active_effective_hmos,
+        "stale_effective_hmos": stale_effective_hmos,
+        "partial_gap_hmos": partial_gap_hmos,
         "hmo_coverage_pct": round((indexed_expected_hmos / total_ew_hmos) * 100.0, 1) if total_ew_hmos else 0.0,
         "active_hmo_coverage_pct": round((active_expected_hmos / total_ew_hmos) * 100.0, 1) if total_ew_hmos else 0.0,
         "stale_hmo_coverage_pct": round((stale_expected_hmos / total_ew_hmos) * 100.0, 1) if total_ew_hmos else 0.0,
+        "active_effective_hmo_coverage_pct": round((active_effective_hmos / total_ew_hmos) * 100.0, 1) if total_ew_hmos else 0.0,
+        "stale_effective_hmo_coverage_pct": round((stale_effective_hmos / total_ew_hmos) * 100.0, 1) if total_ew_hmos else 0.0,
+        "partial_gap_hmo_pct": round((partial_gap_hmos / total_ew_hmos) * 100.0, 1) if total_ew_hmos else 0.0,
+        "effective_hmo_coverage_pct": round(((active_effective_hmos + stale_effective_hmos) / total_ew_hmos) * 100.0, 1) if total_ew_hmos else 0.0,
         "hmo_stock_source": hmos.get("source"),
         "unindexed_councils_in_audit": sorted(unindexed_in_audit),
     }

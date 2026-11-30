@@ -257,6 +257,7 @@ def required_licences(
     council: str | None = None,
     ward: str | None = None,
     sibling_sharing: tuple[str, float] | None = None,
+    include_selective: bool = False,
 ) -> list[Requirement]:
     """All licence types this listing plausibly required on the date seen.
 
@@ -271,6 +272,11 @@ def required_licences(
     another advert for the same home positively establishes multi-household sharing;
     that evidence transfers to this listing unless it is self-contained or
     explicitly advertised as family-only / no sharers.
+
+    Focuses strictly on Part 2 HMO licensing (Mandatory and Additional) unless
+    ``include_selective=True`` is explicitly passed; even then, under Housing
+    Act 2004 s.79(2)(a), a house required to hold a Part 2 HMO licence is
+    excluded from Part 3 Selective Licensing.
     """
     out: list[Requirement] = []
     occupants = listing.implied_occupants
@@ -290,88 +296,74 @@ def required_licences(
         )
     point = (listing.lng, listing.lat) if listing.lat is not None and listing.lng is not None else None
 
-    # --- Selective licensing: applies to the let regardless of sharing -----
-    for d in designations:
-        if d.scheme is not SchemeType.SELECTIVE:
-            continue
-        if council and d.council != council:
-            continue
-        if not d.in_force_on(listing.seen) or not d.covers(listing.address, ward=ward, point=point):
-            continue
-        out.append(
-            Requirement(
-                scheme=SchemeType.SELECTIVE,
-                required=True,
-                confidence=0.85 if listing.address.postcode_inward else 0.60,
-                reason=(
-                    f"{d.council} selective licensing designation in force on "
-                    f"{listing.seen.isoformat()}; applies to all private lets "
-                    "in the designated area irrespective of occupancy."
-                ),
-                statute="Housing Act 2004 Part 3",
-                designation=d,
-            )
-        )
-
-    if is_self_contained(listing):
-        # A self-contained unit is not an HMO unless the building is a s.257
-        # conversion, which cannot be established from an advert.
-        return out
-
-    if occupants is None:
-        return out
-
-    # --- Mandatory HMO licensing -------------------------------------------
-    if occupants >= MANDATORY_MIN_OCCUPANTS and (households or 0) >= MANDATORY_MIN_HOUSEHOLDS:
-        out.append(
-            Requirement(
-                scheme=SchemeType.MANDATORY,
-                required=True,
-                confidence=round(min(0.95, hh_conf), 3),
-                reason=(
-                    f"Advertised for {occupants} occupants in an apparent "
-                    f"{households}-household share, meeting the England-wide "
-                    "mandatory threshold of 5+ occupants in 2+ households."
-                    + sibling_note
-                ),
-                statute=(
-                    "Housing Act 2004 s.61; Licensing of HMOs (Prescribed "
-                    "Descriptions) (England) Order 2018"
-                ),
-            )
-        )
-
-    # --- Additional licensing ----------------------------------------------
-    for d in designations:
-        if d.scheme is not SchemeType.ADDITIONAL:
-            continue
-        if council and d.council != council:
-            continue
-        if not d.in_force_on(listing.seen) or not d.covers(listing.address, ward=ward, point=point):
-            continue
-        min_occ = d.min_occupants or 3
-        min_hh = d.min_households or 2
-        if occupants >= min_occ and (households or 0) >= min_hh:
-            # Geography-match confidence: postcode_outward and a resolved
-            # ward match are both a real, verified designation-area hit
-            # (equally trusted here, though outward is a coarser proxy on
-            # boundary cases - see covers' own docstring); a borough-wide
-            # designation with neither field set is the same trust level it
-            # always was. The ward branch was unreachable before councils.py
-            # existed - covers() could never return True for a wards-only
-            # designation - so this is the first time it fires in practice.
-            geo_confidence = 0.9 if (d.postcode_outward or d.wards) else 0.75
+    if not is_self_contained(listing) and occupants is not None:
+        # --- Mandatory HMO licensing ---------------------------------------
+        if occupants >= MANDATORY_MIN_OCCUPANTS and (households or 0) >= MANDATORY_MIN_HOUSEHOLDS:
             out.append(
                 Requirement(
-                    scheme=SchemeType.ADDITIONAL,
+                    scheme=SchemeType.MANDATORY,
                     required=True,
-                    confidence=round(min(0.88, hh_conf) * geo_confidence, 3),
+                    confidence=round(min(0.95, hh_conf), 3),
                     reason=(
-                        f"{d.council} additional licensing designation "
-                        f"({min_occ}+ occupants, {min_hh}+ households) in force "
-                        f"on {listing.seen.isoformat()}." + sibling_note
+                        f"Advertised for {occupants} occupants in an apparent "
+                        f"{households}-household share, meeting the England-wide "
+                        "mandatory threshold of 5+ occupants in 2+ households."
+                        + sibling_note
                     ),
-                    statute="Housing Act 2004 s.56",
+                    statute=(
+                        "Housing Act 2004 s.61; Licensing of HMOs (Prescribed "
+                        "Descriptions) (England) Order 2018"
+                    ),
+                )
+            )
+
+        # --- Additional licensing ------------------------------------------
+        for d in designations:
+            if d.scheme is not SchemeType.ADDITIONAL:
+                continue
+            if council and d.council != council:
+                continue
+            if not d.in_force_on(listing.seen) or not d.covers(listing.address, ward=ward, point=point):
+                continue
+            min_occ = d.min_occupants or 3
+            min_hh = d.min_households or 2
+            if occupants >= min_occ and (households or 0) >= min_hh:
+                geo_confidence = 0.9 if (d.postcode_outward or d.wards) else 0.75
+                out.append(
+                    Requirement(
+                        scheme=SchemeType.ADDITIONAL,
+                        required=True,
+                        confidence=round(min(0.88, hh_conf) * geo_confidence, 3),
+                        reason=(
+                            f"{d.council} additional licensing designation "
+                            f"({min_occ}+ occupants, {min_hh}+ households) in force "
+                            f"on {listing.seen.isoformat()}." + sibling_note
+                        ),
+                        statute="Housing Act 2004 s.56",
+                        designation=d,
+                    )
+                )
+
+    # --- Selective licensing: Part 3 only applies when not a Part 2 HMO ----
+    if include_selective and not out:
+        for d in designations:
+            if d.scheme is not SchemeType.SELECTIVE:
+                continue
+            if council and d.council != council:
+                continue
+            if not d.in_force_on(listing.seen) or not d.covers(listing.address, ward=ward, point=point):
+                continue
+            out.append(
+                Requirement(
+                    scheme=SchemeType.SELECTIVE,
+                    required=True,
+                    confidence=0.85 if listing.address.postcode_inward else 0.60,
+                    reason=(
+                        f"{d.council} selective licensing designation in force on "
+                        f"{listing.seen.isoformat()}; applies to all private lets "
+                        "in the designated area irrespective of occupancy."
+                    ),
+                    statute="Housing Act 2004 Part 3",
                     designation=d,
                 )
             )

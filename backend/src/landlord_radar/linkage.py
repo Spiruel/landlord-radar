@@ -24,6 +24,7 @@ from enum import StrEnum
 from rapidfuzz import fuzz
 
 from .normalise import CanonAddress
+from .schema import SchemeType
 
 
 class Agreement(StrEnum):
@@ -515,6 +516,7 @@ def absence_posterior(
     explicit_cap: bool = False,
     street_known: bool | None = None,
     street_postcodes: set[tuple[str, str]] | None = None,
+    exclude_selective: bool = True,
 ) -> AbsenceEvidence:
     """Posterior that the advertised property holds no licence.
 
@@ -539,8 +541,18 @@ def absence_posterior(
     the size of each licence on its street: a licence only counts as possibly this
     let's when the advert fits it (licence_occupancy_test). Without them every licence
     counts, as before.
+
+    When ``exclude_selective=True`` (default) and ``licences`` is supplied,
+    Part 3 Selective Licences are excluded from both ``on_street`` and
+    address-match clearance because a Selective Licence cannot lawfully cover
+    a Part 2 HMO.
     """
     on_street = index.on_street(addr, street_postcodes)
+    if exclude_selective and licences:
+        on_street = [
+            lid for lid in on_street
+            if not (lid in licences and getattr(licences[lid], "scheme", None) is SchemeType.SELECTIVE)
+        ]
     n_lic = len(on_street)
     eff_snapshot = index.snapshot_date_for(addr)
     stale = (
@@ -554,7 +566,16 @@ def absence_posterior(
         and addr.postcode_outward not in index.covered_postcode_outward
     )
 
-    exact = [s for s in index.match(addr) if s.posterior >= 0.5]
+    exact = [
+        s for s in index.match(addr)
+        if s.posterior >= 0.5
+        and not (
+            exclude_selective
+            and licences
+            and s.licence_id in licences
+            and getattr(licences[s.licence_id], "scheme", None) is SchemeType.SELECTIVE
+        )
+    ]
     if exact:
         # A positive match is an identification, not an absence claim, so
         # staleness of the register does not weaken it.

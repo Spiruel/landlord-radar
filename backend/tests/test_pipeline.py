@@ -1714,9 +1714,10 @@ def test_required_licences_uses_listing_pin_for_boundary_designation():
     inside = _listing(listing_id="in", lat=1.0, lng=1.0)
     outside = _listing(listing_id="out", lat=20.0, lng=20.0)
     unpinned = _listing(listing_id="none")
-    assert any(r.scheme is SchemeType.SELECTIVE for r in required_licences(inside, d))
-    assert not any(r.scheme is SchemeType.SELECTIVE for r in required_licences(outside, d))
-    assert not any(r.scheme is SchemeType.SELECTIVE for r in required_licences(unpinned, d))
+    assert any(r.scheme is SchemeType.SELECTIVE for r in required_licences(inside, d, include_selective=True))
+    assert not any(r.scheme is SchemeType.SELECTIVE for r in required_licences(outside, d, include_selective=True))
+    assert not any(r.scheme is SchemeType.SELECTIVE for r in required_licences(unpinned, d, include_selective=True))
+    assert not any(r.scheme is SchemeType.SELECTIVE for r in required_licences(inside, d))
 
 
 def test_schemes_yaml_boundaries_load_and_place_known_points():
@@ -1945,3 +1946,86 @@ def test_triage_uses_first_seen_when_advert_spans_register_snapshot():
     res_post = triage_listing(live_long, idx, {}, [], first_seen=dt.date(2026, 10, 27))
     assert res_post.absence.stale is True
     assert not any(f.kind is FlagKind.NO_LICENCE_MANDATORY for f in res_post.flags)
+
+
+def test_required_licences_excludes_selective_for_non_hmo_and_hmo_s79():
+    sel_desig = [
+        Designation(
+            council="Liverpool",
+            scheme=SchemeType.SELECTIVE,
+            start=dt.date(2022, 4, 1),
+            end=dt.date(2027, 3, 31),
+            postcode_outward=("L13",),
+        )
+    ]
+    addr = normalise_address("70 Brookland Road West, Liverpool, L13 3BQ")
+    single_flat = _listing(
+        listing_id="FLAT1", bedrooms=1, tenure=Tenure.WHOLE_PROPERTY,
+        property_type="Purpose built flat", address=addr,
+    )
+    hmo_six = _listing(
+        listing_id="HMO6", bedrooms=6, tenure=Tenure.ROOM_ONLY,
+        property_type="House", address=addr,
+    )
+    # Default focuses strictly on Part 2 HMOs: never emits Selective Licensing.
+    assert required_licences(single_flat, sel_desig) == []
+    assert [r.scheme for r in required_licences(hmo_six, sel_desig)] == [SchemeType.MANDATORY]
+
+    # Even with include_selective=True, Housing Act 2004 s.79(2)(a) excludes Part 2 HMOs
+    # from Part 3 Selective Licensing, while non-HMOs get SELECTIVE.
+    assert [r.scheme for r in required_licences(single_flat, sel_desig, include_selective=True)] == [SchemeType.SELECTIVE]
+    assert [r.scheme for r in required_licences(hmo_six, sel_desig, include_selective=True)] == [SchemeType.MANDATORY]
+
+
+def test_selective_licence_does_not_mask_unlicensed_mandatory_hmo():
+    snap = dt.date(2026, 11, 17)
+    addr = normalise_address("70 Brookland Road West, Liverpool, L13 3BQ")
+    sel_lic = Licence(
+        licence_id="97686",
+        council="Liverpool",
+        address=addr,
+        scheme=SchemeType.SELECTIVE,
+        issued=dt.date(2023, 8, 7),
+        expires=dt.date(2028, 8, 6),
+        status="Licence Granted - In Force",
+    )
+    idx = LicenceIndex()
+    idx.add("Liverpool:97686", addr, snapshot_date=snap)
+    licences = {"Liverpool:97686": sel_lic}
+
+    hmo_ad = _listing(
+        listing_id="openrent-999", bedrooms=6, tenure=Tenure.ROOM_ONLY,
+        address=addr, seen=dt.date(2026, 11, 10),
+        description="Double room in 6-bed shared house.",
+    )
+    res = triage_listing(hmo_ad, idx, licences, [])
+    mand = [f for f in res.flags if f.kind is FlagKind.NO_LICENCE_MANDATORY]
+    assert len(mand) == 1
+    assert mand[0].severity is Severity.STRONG
+    assert any("Part 3 Selective Licence, which does not cover a Part 2 HMO" in ev for ev in mand[0].evidence)
+
+
+def test_street_combinations_does_not_clear_mandatory_hmo_with_selective_licence():
+    from landlord_radar.triage import StreetBuildingProfile, evaluate_street_combinations
+
+    addr = normalise_address("Brookland Road West, Liverpool, L13")
+    listing = _listing(listing_id="H1", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=addr)
+    flag = Flag(
+        listing_id="H1",
+        kind=FlagKind.NO_LICENCE_MANDATORY,
+        p_identity=0.8,
+        p_breach=0.92,
+        severity=Severity.REVIEW,
+        evidence=["test"],
+        statute="Housing Act 2004 s.61",
+    )
+    sel_only_bldg = StreetBuildingProfile(
+        door_id="70", has_selective=True, has_any_licence=True, n_licences=1,
+    )
+    hmo_bldg = StreetBuildingProfile(
+        door_id="72", has_mandatory=True, has_any_licence=True, n_licences=1,
+    )
+    _, status_sel, _ = evaluate_street_combinations(listing, [flag], [sel_only_bldg])
+    assert status_sel == "stronger_match"
+    _, status_hmo, _ = evaluate_street_combinations(listing, [flag], [hmo_bldg])
+    assert status_hmo == "weaker_match"

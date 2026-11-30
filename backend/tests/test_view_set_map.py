@@ -119,3 +119,17 @@ def test_confirmed_house_holding_a_licence_voids_the_licence_finding():
     out = run(True)
     assert "no_licence_selective" not in out["flag_kinds"]
     assert any(f["kind"] == "no_licence_selective" for f in out["refuted_flags"])
+
+
+def test_door_licence_status_ignores_selective_by_default():
+    from landlord_radar.view_set import door_licence_status
+
+    conn = connect()
+    conn.execute(
+        "INSERT INTO licences (council, licence_id, street_key, primary_number, postcode_outward, "
+        "address_raw, scheme, snapshot_date) VALUES "
+        "('Liverpool', '97686', 'brookland rd w', 70, 'L13', '70 Brookland Road West, L13 3BQ', 'selective', DATE '2026-11-17')"
+    )
+    sv = {"inferred_door_number": 70, "sv_reverse_address": "70 Brookland Road West"}
+    assert door_licence_status(conn, sv, "brookland rd w", "L13") is False
+    assert door_licence_status(conn, sv, "brookland rd w", "L13", include_selective=True) is True

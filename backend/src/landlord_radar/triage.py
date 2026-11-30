@@ -787,8 +787,15 @@ def triage_listing(
                 listing, geo_epc_match.street_match, coverage_confidence=geo_coverage, geo_matched=True,
             ))
 
+    def _is_selective_match(m: MatchScore) -> bool:
+        lic = licences.get(m.licence_id)
+        return lic is not None and lic.scheme is SchemeType.SELECTIVE
+
     matches = index.match(listing.address)
-    best = matches[0] if matches else None
+    hmo_matches = [m for m in matches if not _is_selective_match(m)]
+    sel_matches = [m for m in matches if _is_selective_match(m)]
+    best = hmo_matches[0] if hmo_matches else None
+    best_selective = sel_matches[0] if sel_matches and sel_matches[0].posterior >= 0.5 else None
     eval_seen = listing.seen
     snap = index.snapshot_date_for(listing.address)
     if first_seen is not None and snap is not None and first_seen <= snap < listing.seen:
@@ -850,15 +857,21 @@ def triage_listing(
     geo_best = None
     geo_licence_p_identity = None
     geo_absence = None
+    geo_selective = None
     if geo_epc_match is not None and geo_epc_match.matched is not None:
         geo_addr = geo_epc_match.matched.address
         geo_matches = index.match(geo_addr)
-        if geo_matches and geo_matches[0].posterior >= 0.5:
-            geo_best = geo_matches[0]
+        geo_hmo_matches = [m for m in geo_matches if not _is_selective_match(m)]
+        geo_sel_matches = [m for m in geo_matches if _is_selective_match(m)]
+        if geo_sel_matches and geo_sel_matches[0].posterior >= 0.5:
+            geo_selective = geo_sel_matches[0]
+        if geo_hmo_matches and geo_hmo_matches[0].posterior >= 0.5:
+            geo_best = geo_hmo_matches[0]
             geo_licence_p_identity = round(geo_epc_match.p_identity * geo_best.posterior, 4)
         else:
             geo_absence = absence_posterior(
-                geo_addr, index, listing_seen=listing.seen, plausible_dwellings=plausible_dwellings,
+                geo_addr, index, listing_seen=eval_seen, plausible_dwellings=plausible_dwellings,
+                licences=licences,
             )
 
     if geo_best is not None:
@@ -870,6 +883,15 @@ def triage_listing(
             listing, lic, geo_best, p_identity=geo_licence_p_identity, geo_matched=True,
             register_snapshot_date=index.snapshot_date_for(geo_addr),
         ))
+
+    def _selective_note(sel_match: MatchScore | None, scheme: SchemeType) -> list[str]:
+        if sel_match is None or scheme not in (SchemeType.MANDATORY, SchemeType.ADDITIONAL):
+            return []
+        lic_obj = licences.get(sel_match.licence_id)
+        lic_disp = lic_obj.licence_id if lic_obj is not None else sel_match.licence_id
+        return [
+            f"Matched licence {lic_disp} is a Part 3 Selective Licence, which does not cover a Part 2 HMO."
+        ]
 
     # Absence-of-licence flags, one per licence type the listing needed.
     # A stale register (listing seen after the snapshot date) is a hard gate,
@@ -915,6 +937,7 @@ def triage_listing(
                            if absence.licences_fitting is not None else "."),
                         f"Best address match: {best.explain()}" if best
                         else "No candidate licence passed the blocking stage.",
+                        *_selective_note(best_selective or geo_selective, req.scheme),
                     ],
                     statute=statute,
                     needs_human=True,
@@ -951,6 +974,7 @@ def triage_listing(
                         "building), then checked THAT address against the register.",
                         geo_absence.reasoning,
                         f"Licences on this street in register: {geo_absence.licences_on_street}.",
+                        *_selective_note(geo_selective or best_selective, req.scheme),
                     ],
                     statute=req.statute + "; offence under s.72(1) Housing Act 2004",
                     needs_human=True,
@@ -1775,6 +1799,14 @@ class StreetBuildingProfile:
     lic_rooms: int | None = None
     n_licences: int = 0
     on_epc: bool = True  # False for a building known only from the licence register
+    has_hmo_licence: bool | None = None
+
+    @property
+    def has_effective_hmo_licence(self) -> bool:
+        """Whether this building holds a Part 2 HMO (non-selective) licence."""
+        if self.has_hmo_licence is not None:
+            return self.has_hmo_licence
+        return bool(self.has_mandatory or self.has_additional or (self.has_any_licence and not self.has_selective))
 
     def advert_fits_licence(self, bedrooms: int | None) -> bool | None:
         """True if an advert of this size fits this building's licence, False if it
@@ -1839,9 +1871,12 @@ def evaluate_street_combinations(
     for b in street_buildings:
         satisfies_all = True
         for f in addr_flags:
-            if f.kind in (FlagKind.NO_LICENCE_MANDATORY, FlagKind.NO_LICENCE_ADDITIONAL,
-                            FlagKind.NO_LICENCE_SELECTIVE):
-                # Any licence could be this let's, unless the advert is too big for it.
+            if f.kind in (FlagKind.NO_LICENCE_MANDATORY, FlagKind.NO_LICENCE_ADDITIONAL):
+                licensed = b.has_effective_hmo_licence
+                if not licensed or b.advert_fits_licence(listing.bedrooms) is False:
+                    satisfies_all = False
+                    break
+            elif f.kind == FlagKind.NO_LICENCE_SELECTIVE:
                 licensed = b.has_any_licence or b.has_mandatory or b.has_additional or b.has_selective
                 if not licensed or b.advert_fits_licence(listing.bedrooms) is False:
                     satisfies_all = False

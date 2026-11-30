@@ -526,3 +526,26 @@ def test_epc_based_refutation_keeps_licence_finding_unless_door_is_licensed():
     assert not lic or lic[0]["p_identity"] <= 0.4
     kept = next(f for f in res["calibrated_flags"] if f["kind"] == "no_licence_selective")
     assert kept["p_identity"] > 0.4
+
+
+def test_authority_coverage_splits_partial_register_shortfall_from_active():
+    from landlord_radar.calibration import _compute_authority_coverage
+
+    cov = _compute_authority_coverage(
+        registers=[
+            {
+                "council": "Birmingham",
+                "snapshot_date": "2026-10-26",
+                "n_licences": 1293,
+                "n_hmo_licences": 1293,
+                "expected_hmos": 11933,
+                "completeness": {"mandatory": 0.5},
+            }
+        ],
+        all_properties=[],
+        audit_date="2026-11-30",
+    )
+    assert cov["active_effective_hmos"] == 5966
+    assert cov["partial_gap_hmos"] == 5967
+    assert cov["stale_effective_hmos"] == 0
+    assert cov["hmo_licences_indexed"] == 1293

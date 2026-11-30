@@ -681,10 +681,11 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                    bool_or(l.scheme ILIKE '%mandatory%') as has_mandatory,
                    bool_or(l.scheme ILIKE '%additional%') as has_additional,
                    bool_or(l.scheme ILIKE '%selective%') as has_selective,
-                   max(coalesce(l.max_persons, l.licensed_rooms, 0)) as max_lic_cap,
+                   bool_or(lower(coalesce(l.scheme, '')) != 'selective') as has_hmo_licence,
+                   coalesce(max(coalesce(l.max_persons, l.licensed_rooms, 0)) FILTER (WHERE lower(coalesce(l.scheme, '')) != 'selective'), 0) as max_lic_cap,
                    count(*) > 0 as has_any_licence,
-                   max(l.max_persons) as lic_max_persons,
-                   max(l.licensed_rooms) as lic_rooms,
+                   max(l.max_persons) FILTER (WHERE lower(coalesce(l.scheme, '')) != 'selective') as lic_max_persons,
+                   max(l.licensed_rooms) FILTER (WHERE lower(coalesce(l.scheme, '')) != 'selective') as lic_rooms,
                    count(DISTINCT coalesce(l.sub_building, '')) as n_licences  -- separate units (flats); a renewal is the same unit
             FROM lic_match l
             GROUP BY t_street, l.postcode_outward, door_id
@@ -698,6 +699,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                coalesce(l.has_mandatory, false) as has_mandatory,
                coalesce(l.has_additional, false) as has_additional,
                coalesce(l.has_selective, false) as has_selective,
+               coalesce(l.has_hmo_licence, false) as has_hmo_licence,
                coalesce(l.max_lic_cap, 0) as max_lic_cap,
                coalesce(l.has_any_licence, false) as has_any_licence,
                l.lic_max_persons, l.lic_rooms,
@@ -731,6 +733,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                 lic_rooms=int(r["lic_rooms"]) if pd.notna(r.get("lic_rooms")) else None,
                 n_licences=int(r["n_licences"] or 0),
                 on_epc=bool(r["on_epc"]),
+                has_hmo_licence=bool(r["has_hmo_licence"]),
             )
             street_buildings_by_key[(sk, pco)].append(prof)
     except duckdb.CatalogException:
@@ -1073,16 +1076,16 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             # checked on its own. Missing data counts in the landlord's favour (an
             # unknown band or room count could be compliant), and any licence counts
             # whatever its scheme (several registers don't say which).
-            def _licensed(cand: Any) -> bool:
+            def _licensed(cand: Any, kind: str | None = None) -> bool:
+                if kind in ("no_licence_mandatory", "no_licence_additional"):
+                    return bool(cand.has_effective_hmo_licence)
                 return bool(cand.has_any_licence or cand.has_mandatory or cand.has_additional or cand.has_selective)
 
             def _clears(cand: Any, kind: str) -> bool:
                 if kind.startswith("no_licence_"):
-                    # A licence clears the finding only if the advert fits within it. A house
-                    # licensed for fewer people than the advert offers can't be let this way
-                    # lawfully either: if the advert is that house, it is over its licence.
-                    # A licence of unknown size, or one for more rooms, clears it.
-                    return _licensed(cand) and cand.advert_fits_licence(b_val) is not False
+                    # A licence clears the finding only if its scheme matches Part 2/Part 3
+                    # and the advert fits within its capacity.
+                    return _licensed(cand, kind) and cand.advert_fits_licence(b_val) is not False
                 if kind == "mees_breach":
                     band = str(cand.current_band or "").upper()
                     return band not in ("F", "G")
@@ -1092,9 +1095,11 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                 return True
 
             fpec_doors = [cand.door_id for cand in candidates if any(_clears(cand, k) for k in addr_flags)]
+            has_hmo_flag = any(k in ("no_licence_mandatory", "no_licence_additional") for k in addr_flags)
+            over_kind = "no_licence_mandatory" if has_hmo_flag else "no_licence_selective"
             over_licence = [
                 cand for cand in candidates
-                if _licensed(cand) and cand.advert_fits_licence(b_val) is False
+                if _licensed(cand, over_kind) and cand.advert_fits_licence(b_val) is False
             ] if any(k.startswith("no_licence_") for k in addr_flags) else []
 
             combo_disp = " + ".join(sorted(addr_flags))
@@ -1373,14 +1378,22 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
         snap_d = snap.date() if hasattr(snap, "date") else snap
         age_d = (today - snap_d).days if isinstance(snap_d, dt.date) else None
         council_name = str(r["council"])
+        c_counts = scheme_counts_by_council.get(council_name, {})
+        n_lic_total = int(r["n_licences"] or 0)
+        n_hmo_lic = (
+            sum(cnt for sch, cnt in c_counts.items() if sch != "selective")
+            if c_counts
+            else n_lic_total
+        )
         registers_list.append({
             "council": council_name,
             "snapshot_date": snap_d.isoformat() if isinstance(snap_d, dt.date) else None,
-            "n_licences": int(r["n_licences"] or 0),
+            "n_licences": n_lic_total,
+            "n_hmo_licences": n_hmo_lic,
             "age_days": age_d,
             "is_stale": bool(age_d is not None and age_d > 180),
             "schemes": sorted(schemes_by_council.get(council_name, [])),
-            "scheme_counts": scheme_counts_by_council.get(council_name, {}),
+            "scheme_counts": c_counts,
             "expected_hmos": expected_hmos_for_council(council_name, expected_hmos_data),
             # Measured completeness of our copy (official count and issue-date gaps) and
             # the newest month the council was issuing at its normal rate.
@@ -5629,18 +5642,28 @@ def build_site_payload(
             # Is the door Street View points at on the licence register? Looked up now,
             # against the current register keys (and the UPRN where the register gives one),
             # rather than trusted from when the check ran; None when there's no door to check.
+            sel_only = bool(prop.get("flag_kinds")) and set(prop.get("flag_kinds")) <= {"no_licence_selective"}
             if sv and sv.get("inferred_door_number") is not None and prop.get("postcode_outward"):
                 sv["door_licensed"] = door_licence_status(
-                    conn, sv, prop.get("street_key"), prop.get("postcode_outward"))
+                    conn, sv, prop.get("street_key"), prop.get("postcode_outward"),
+                    include_selective=sel_only,
+                )
                 if sv["door_licensed"]:
                     sv["door_licence_size"] = door_licence_size(
-                        conn, sv, prop.get("street_key"), prop.get("postcode_outward"))
+                        conn, sv, prop.get("street_key"), prop.get("postcode_outward"),
+                        include_selective=sel_only,
+                    )
             # Every house Street View viewed, re-checked against the current register.
             if sv and sv.get("candidate_cluster") and prop.get("postcode_outward"):
-                refresh_candidate_licences(conn, sv, prop.get("postcode_outward"))
+                refresh_candidate_licences(
+                    conn, sv, prop.get("postcode_outward"), include_selective=sel_only,
+                )
             # Houses next door that a confirmed match's advert photo could also show.
             if sv and sv.get("status") == "confirmed_match":
-                vs = view_set(conn, sv, prop.get("street_key"), prop.get("postcode_outward"))
+                vs = view_set(
+                    conn, sv, prop.get("street_key"), prop.get("postcode_outward"),
+                    include_selective=sel_only,
+                )
                 if vs:
                     sv["view_set"] = vs
     finally:
