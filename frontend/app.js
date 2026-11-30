@@ -592,7 +592,7 @@
           <div style="display:flex;gap:5px;flex-wrap:wrap;">
             <span class="verdict-badge verdict-likely_illegal">Likely Illegal</span>
             <span class="verdict-badge verdict-high_priority">High Priority</span>
-            <span class="chip sv-confirmed">✓ Street View match</span>
+            <span class="chip sv-confirmed">✓ Street View matched</span>
           </div>
         </div>`,
       items: [
@@ -610,7 +610,7 @@
         <div class="tut-schematic-row">
           <span class="verdict-badge verdict-likely_illegal">Likely Illegal</span>
           <span class="verdict-badge verdict-high_priority">High Priority</span>
-          <span class="chip sv-confirmed">✓ Street View match</span>
+          <span class="chip sv-confirmed">✓ Street View matched</span>
           <span class="chip">Search street, postcode, landlord…</span>
         </div>`,
       items: [
@@ -955,10 +955,13 @@
       }).addTo(markerLayer);
 
       const dispAddr = p.determined_address || p.address;
+      const ab = addressBasis(p);
+      const svMatched = isSvMatched(p);
+      const svCheckedNoMatch = svWasCompared(p) && !isSvConfirmed(p);
       marker.bindPopup(
         `<div style="font-size:12px;line-height:1.4;">
           <strong>${esc(dispAddr)}</strong><br>
-          <span>${esc(tierLabel)} (${pct(p.p_calibrated)})${svOk ? (confirmBasis(p) === "number" ? " · ✓ House number match" : " · ✓ Street View match") : ""} · ${esc(p.council)}</span><br>
+          <span>${esc(tierLabel)} (${pct(p.p_calibrated)})${svOk ? " · ✓ Street View matched" : (svCheckedNoMatch ? " · Street View checked" : "")} · ${esc(p.council)}</span><br>
           <a href="#" onclick="event.preventDefault();window.__selectProp('${esc(p.listing_id)}',false);">Open details →</a>
         </div>`
       );
@@ -968,11 +971,16 @@
       const card = document.createElement("div");
       card.className = `prop-card tier-${tier}${svOk ? " sv-confirmed" : ""}${isSelected ? " selected" : ""}`;
 
-      const svBadgeHtml = isSvMatched(p)
-        ? (confirmBasis(p) === "number"
-          ? `<span class="chip sv-confirmed" title="The advert's photos show this house's number, and Street View of the house doesn't contradict the advert photo.">✓ House number match</span>`
-          : `<span class="chip sv-confirmed" title="The advert's photo of the outside matches Google Street View of this house more closely than a neighbouring house.">✓ Street View match</span>`)
-        : "";
+      const svBadgeHtml = svMatched
+        ? `<span class="chip sv-confirmed" title="${confirmBasis(p) === "number"
+          ? `House number ${esc(String(p.sv_verification.door_number_read || ""))} read in the advert's photos and verified against Street View.`
+          : "The advert's outside photo matches Google Street View of this house more closely than a neighbouring house."}">✓ Street View matched</span>`
+        : (svCheckedNoMatch
+          ? `<span class="chip sv-checked" title="OpenRent exterior photo compared against Google Street View; no single house matched above threshold.">Street View checked</span>`
+          : "");
+      const addrChipHtml = (svMatched || ab.key === "confirmed")
+        ? ""
+        : `<span class="chip ${ab.cls}" title="${esc(ab.text)}">${esc(ab.label)}</span>`;
 
       const priorBadgeHtml = p.landlord_prior && p.landlord_prior.boosted
         ? `<span class="chip landlord-prior-pill" title="Same landlord has other flagged properties">Portfolio Prior ×${p.landlord_prior.bayes_factor}</span>`
@@ -1012,7 +1020,7 @@
           <span>Landlord: <strong>${esc(p.agent_name)}</strong>${portCount > 1 ? ` (${portCount})` : ""}</span>
           ${p.advert_last_seen ? `<span>Advert seen ${esc(fmtDate(p.advert_last_seen))}</span>` : ""}
         </div>
-        <div class="chips-row">${(() => { const ab = addressBasis(p); return `<span class="chip ${ab.cls}" title="${esc(ab.text)}">${esc(ab.label)}</span>`; })()}${p.sv_check_pending ? `<span class="chip sv-pending" title="A Street View photo check could settle the address but hasn't run yet">Street View check pending</span>` : ""}${svBadgeHtml}${priorBadgeHtml}${simBadgeHtml}${chips}</div>
+        <div class="chips-row">${addrChipHtml}${p.sv_check_pending ? `<span class="chip sv-pending" title="A Street View photo check could settle the address but hasn't run yet">Street View check pending</span>` : ""}${svBadgeHtml}${priorBadgeHtml}${simBadgeHtml}${chips}</div>
         <div class="card-time">
           <span>${tier === "likely_illegal" ? "Classified" : "Flagged"} ${fmtDate(p.detected_at)} (${detectedDays}d ago)</span>
           <span class="chip ${regBadgeCls}">${esc(regText)}</span>
@@ -1504,7 +1512,7 @@
       <div class="section-block">
         <span class="section-label">How We Know the Address</span>
         <div class="address-basis address-basis-${addr.key}">
-          <div class="address-basis-head"><span class="chip ${addr.cls}">${esc(addr.label)}</span></div>
+          <div class="address-basis-head"><span class="chip ${addr.cls}">${esc(addr.label)}</span>${svWasCompared(p) && !isSvConfirmed(p) ? `<span class="chip sv-checked" title="OpenRent exterior photo compared against Google Street View; no single house matched above threshold.">Street View checked</span>` : ""}</div>
           <p>${esc(addr.text)}</p>
           ${svNoMatchNote(p) ? `<p class="sv-no-match-note">${esc(svNoMatchNote(p))}</p>` : ""}
           ${p.sv_check_pending ? `<p class="sv-pending-note"><span class="chip sv-pending">Street View check pending</span> Comparing the advert's photos with Street View could pin down which house this is, but that check hasn't run yet. Until it does, treat the address as unconfirmed.</p>` : ""}
