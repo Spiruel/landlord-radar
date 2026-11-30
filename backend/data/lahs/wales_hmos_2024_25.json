@@ -1,0 +1,31 @@
+{
+  "source": "StatsWales Houses in multiple occupation (HMOs) by local authority area (2024-25)",
+  "dataset_id": "5d159f50-e1bb-43b3-9275-30f9c031ba41",
+  "measure": "Estimate of all HMOs in local authority area",
+  "year": "2024-25",
+  "wales_total": 18490,
+  "authorities": {
+    "Isle of Anglesey": 250,
+    "Gwynedd": 1000,
+    "Conwy": 900,
+    "Denbighshire": 1352,
+    "Flintshire": 209,
+    "Wrexham": 394,
+    "Powys": 571,
+    "Ceredigion": 634,
+    "Pembrokeshire": 93,
+    "Carmarthenshire": 440,
+    "Swansea": 2500,
+    "Neath Port Talbot": 444,
+    "Bridgend": 560,
+    "Vale of Glamorgan": 520,
+    "Cardiff": 7000,
+    "Rhondda Cynon Taf": 615,
+    "Merthyr Tydfil": 50,
+    "Caerphilly": 160,
+    "Blaenau Gwent": 68,
+    "Torfaen": 60,
+    "Monmouthshire": 200,
+    "Newport": 470
+  }
+}

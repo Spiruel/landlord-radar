@@ -27,10 +27,11 @@ import zipfile
 import duckdb
 
 from landlord_radar.metastreet import ALL_REGISTERS, TascomiRegister, register_url
+from landlord_radar.register_quality import _key, expected_hmos_for_council, load_expected_hmos, load_lahs
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT.parent / "frontend" / "tools" / "register-collector"
-VERSION = "1.0.0"
+VERSION = "1.3.1"
 
 
 def district_sort_key(d: str) -> tuple:
@@ -62,12 +63,16 @@ def main() -> int:
         if not by_council[c]:
             raise SystemExit(f"No districts found for {c}: check the EPC council name")
 
+    hmos_data = load_expected_hmos()
+    lahs_data = load_lahs()
     regs = {}
     for r in ALL_REGISTERS:
         tascomi = isinstance(r, TascomiRegister)
         entry = {"council": r.council, "home": r.host, "districts": by_council[r.council],
                  "available": r.available, "note": r.note, "kind": "tascomi" if tascomi else "metastreet",
-                 "url": register_url(r)}
+                 "url": register_url(r),
+                 "expected_hmos": expected_hmos_for_council(r.council, hmos_data),
+                 "official_licensed": (lahs_data.get(_key(r.council)) or {}).get("licensed")}
         if tascomi:
             entry["types"] = list(r.types)
         for h in (r.host, *r.aliases):

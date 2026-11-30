@@ -1632,15 +1632,25 @@ def _compute_authority_coverage(
     total_ew_authorities: int = TOTAL_EW_HOUSING_AUTHORITIES,
 ) -> dict[str, Any]:
     """Summarise indexed HMO register freshness and coverage vs England & Wales authorities."""
+    from landlord_radar.register_quality import expected_hmos_for_council, load_expected_hmos
+
     try:
         ref_day = dt.date.fromisoformat(audit_date[:10])
     except ValueError:
         ref_day = dt.date.today()
 
+    try:
+        hmos = load_expected_hmos()
+    except Exception:
+        hmos = {}
+
     indexed_names: set[str] = set()
     active_councils = 0
     stale_councils = 0
     total_licences = 0
+    indexed_expected_hmos = 0
+    active_expected_hmos = 0
+    stale_expected_hmos = 0
 
     for reg in registers:
         c_name = str(reg.get("council") or "").strip()
@@ -1648,6 +1658,11 @@ def _compute_authority_coverage(
             continue
         indexed_names.add(c_name)
         total_licences += int(reg.get("n_licences") or 0)
+        est = reg.get("expected_hmos")
+        if est is None:
+            est = expected_hmos_for_council(c_name, hmos)
+            if est is not None:
+                reg["expected_hmos"] = int(est)
         snap = str(reg.get("snapshot_date") or "")[:10]
         try:
             age = max(0, (ref_day - dt.date.fromisoformat(snap)).days)
@@ -1655,8 +1670,14 @@ def _compute_authority_coverage(
             age = 9999
         if age <= 180:
             active_councils += 1
+            if est is not None:
+                active_expected_hmos += int(est)
         else:
             stale_councils += 1
+            if est is not None:
+                stale_expected_hmos += int(est)
+        if est is not None:
+            indexed_expected_hmos += int(est)
 
     unindexed_in_audit: set[str] = set()
     for p in all_properties:
@@ -1670,6 +1691,7 @@ def _compute_authority_coverage(
                 unindexed_in_audit.add(part_c)
 
     n_indexed = len(indexed_names)
+    total_ew_hmos = int(hmos.get("total_ew_hmos") or 0)
     return {
         "indexed_councils": n_indexed,
         "active_councils": active_councils,
@@ -1679,6 +1701,16 @@ def _compute_authority_coverage(
         "england_housing_authorities": ENGLAND_HOUSING_AUTHORITIES,
         "wales_housing_authorities": WALES_HOUSING_AUTHORITIES,
         "coverage_pct": round((n_indexed / max(1, total_ew_authorities)) * 100.0, 1),
+        "total_ew_expected_hmos": total_ew_hmos,
+        "england_expected_hmos": int(hmos.get("england_total_hmos") or 0),
+        "wales_expected_hmos": int(hmos.get("wales_total_hmos") or 0),
+        "indexed_expected_hmos": indexed_expected_hmos,
+        "active_expected_hmos": active_expected_hmos,
+        "stale_expected_hmos": stale_expected_hmos,
+        "hmo_coverage_pct": round((indexed_expected_hmos / total_ew_hmos) * 100.0, 1) if total_ew_hmos else 0.0,
+        "active_hmo_coverage_pct": round((active_expected_hmos / total_ew_hmos) * 100.0, 1) if total_ew_hmos else 0.0,
+        "stale_hmo_coverage_pct": round((stale_expected_hmos / total_ew_hmos) * 100.0, 1) if total_ew_hmos else 0.0,
+        "hmo_stock_source": hmos.get("source"),
         "unindexed_councils_in_audit": sorted(unindexed_in_audit),
     }
 
@@ -1993,7 +2025,10 @@ def main() -> int:
     print(f"Tiers: {s['tier_counts']}")
     if args.public_frontend:
         cov = s["authority_coverage"]
-        print(f"Coverage: {cov['indexed_councils']}/{cov['total_ew_authorities']} ({cov['coverage_pct']}%) | Repeat landlords: {s['repeat_landlords']}")
+        print(
+            f"Coverage: {cov['indexed_councils']}/{cov['total_ew_authorities']} ({cov['coverage_pct']}%) | "
+            f"HMOs: {cov.get('hmo_coverage_pct', 0.0)}% | Repeat landlords: {s['repeat_landlords']}"
+        )
     else:
         print(f"SV stats: {s['sv_stats']} | refutations fixed: {s['calibration_summary']['sv_refutations_fixed']}")
     return 0

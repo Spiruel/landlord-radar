@@ -1544,6 +1544,16 @@ a {
   height: 100%;
 }
 
+.coverage-bar-seg {
+  border-right: 1px solid rgba(255, 255, 255, 0.28);
+  flex-shrink: 0;
+  transition: opacity 0.15s;
+}
+
+.coverage-bar-seg:hover {
+  opacity: 0.82;
+}
+
 .panel-note {
   font-size: 0.74rem;
   color: var(--text-2);

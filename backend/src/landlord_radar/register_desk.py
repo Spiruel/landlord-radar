@@ -237,7 +237,13 @@ class Desk:
 
     # ------------------------------------------------------------- listing
     def councils(self) -> list[dict[str, Any]]:
+        from landlord_radar.register_quality import expected_hmos_for_council, load_expected_hmos
+
         loaded = self.loaded_registers()
+        try:
+            hmos_data = load_expected_hmos()
+        except Exception:
+            hmos_data = {}
         today = dt.date.today()
         out: dict[str, dict[str, Any]] = {}
         for name in self.known_councils():
@@ -245,6 +251,7 @@ class Desk:
             snap = info.get("snapshot_date")
             left = None if not snap else PAUSE_DAYS - (today - dt.date.fromisoformat(snap)).days
             out[name] = {"council": name, "slug": slugify(name), "snapshot_date": snap, "n_licences": info.get("n_licences"),
+                         "expected_hmos": expected_hmos_for_council(name, hmos_data),
                          "days_left": left, "sites": [], "method": "file", "flagged": self.listing_counts().get(name, 0)}
         for r in ALL_REGISTERS:
             c = out[r.council]

@@ -124,13 +124,25 @@ def hosts_for_council(council: str, *, available_only: bool = True) -> list[str]
 
 # --------------------------------------------------------------------------- coverage
 
+_INWARD_UNIT_LETTERS = "ABDEFGHJLNPQRSTUWXYZ"
+
+
+def _child_prefixes(prefix: str) -> list[str]:
+    p = re.sub(r"\s+", " ", prefix.strip().upper())
+    if re.fullmatch(r"[A-Z]{1,2}\d[A-Z\d]?", p):
+        return [f"{p} {i}" for i in range(10)]
+    if re.fullmatch(r"[A-Z]{1,2}\d[A-Z\d]?\s+\d", p) or re.fullmatch(r"[A-Z]{1,2}\d[A-Z\d]?\s+\d[A-Z]", p):
+        return [f"{p}{ch}" for ch in _INWARD_UNIT_LETTERS]
+    return []
+
+
 def coverage_gaps(capture: dict[str, Any]) -> list[str]:
     """Districts the capture doesn't fully cover. Empty means complete.
 
     A district is covered when its search reached the last page, or when the search
-    was cut short (too many results) and every sector under it (e.g. "SE15 4") was
-    then searched to the last page. Searches the user made outside the list don't
-    count either way.
+    was cut short (too many results) and every narrower prefix under it (sectors like
+    "SE1 7", and if those are still capped, unit prefixes like "SE1 7A".."SE1 7Z")
+    was searched to completion. Searches the user made outside the list don't count.
     """
     ds: dict[str, dict] = capture.get("districts") or {}
     if not any(not d.get("extra") for d in ds.values()):
@@ -141,6 +153,38 @@ def coverage_gaps(capture: dict[str, Any]) -> list[str]:
         prefix, _, kind = k.partition(" · ")
         return prefix.strip(), kind
 
+    def direct_children(key: str) -> list[str]:
+        pre, kind = split(key)
+        subs: list[str] = []
+        seen: set[str] = set()
+        for cp in _child_prefixes(pre):
+            sk = f"{cp} · {kind}" if kind else cp
+            if ds.get(sk, {}).get("extra") == "sector" and sk not in seen:
+                seen.add(sk)
+                subs.append(sk)
+        for sk, v in ds.items():
+            if v.get("parent") == key and sk not in seen:
+                seen.add(sk)
+                subs.append(sk)
+        return subs
+
+    def pending_leaves(key: str, seen: set[str]) -> list[str]:
+        if key in seen or key not in ds:
+            return []
+        seen.add(key)
+        status = ds[key].get("status")
+        if status == "done":
+            return []
+        if status == "capped":
+            subs = direct_children(key)
+            if not subs:
+                return [f"{key} (needs narrower prefixes)"]
+            out: list[str] = []
+            for sk in subs:
+                out.extend(pending_leaves(sk, seen))
+            return out
+        return [key]
+
     for key, d in ds.items():
         if d.get("extra"):  # free searches and sectors are judged through their district
             continue
@@ -148,13 +192,18 @@ def coverage_gaps(capture: dict[str, Any]) -> list[str]:
         if status == "done":
             continue
         if status == "capped":
-            pre, kind = split(key)
-            subs = [k for k, v in ds.items() if v.get("extra") == "sector"
-                    and split(k)[1] == kind and split(k)[0].startswith(pre + " ")]
-            if subs and all(ds[k].get("status") == "done" for k in subs):
+            subs = direct_children(key)
+            if not subs:
+                gaps.append(f"{key} (too many results; still to do: its sectors)")
                 continue
-            pending = [k for k in subs if ds[k].get("status") != "done"]
-            gaps.append(f"{key} (too many results; still to do: {', '.join(pending) or 'its sectors'})")
+            pending: list[str] = []
+            seen: set[str] = {key}
+            for sk in subs:
+                pending.extend(pending_leaves(sk, seen))
+            if not pending:
+                continue
+            more = f" and {len(pending) - 12} more" if len(pending) > 12 else ""
+            gaps.append(f"{key} (too many results; still to do: {', '.join(pending[:12])}{more})")
             continue
         gaps.append(f"{key} ({status or 'not searched'})")
     return gaps

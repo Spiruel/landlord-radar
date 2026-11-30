@@ -1357,28 +1357,34 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
         schemes_by_council[str(c_)].append(str(sch_))
         scheme_counts_by_council[str(c_)][str(sch_)] = int(n_)
     today = dt.date.today()
-    from landlord_radar.register_quality import register_quality
+    from landlord_radar.register_quality import expected_hmos_for_council, load_expected_hmos, register_quality
 
     try:
         quality = register_quality(conn)
     except Exception:
         quality = {}
+    try:
+        expected_hmos_data = load_expected_hmos()
+    except Exception:
+        expected_hmos_data = {}
     registers_list: list[dict[str, Any]] = []
     for r in reg_df.to_dict("records"):
         snap = r.get("snapshot_date")
         snap_d = snap.date() if hasattr(snap, "date") else snap
         age_d = (today - snap_d).days if isinstance(snap_d, dt.date) else None
+        council_name = str(r["council"])
         registers_list.append({
-            "council": str(r["council"]),
+            "council": council_name,
             "snapshot_date": snap_d.isoformat() if isinstance(snap_d, dt.date) else None,
             "n_licences": int(r["n_licences"] or 0),
             "age_days": age_d,
             "is_stale": bool(age_d is not None and age_d > 180),
-            "schemes": sorted(schemes_by_council.get(str(r["council"]), [])),
-            "scheme_counts": scheme_counts_by_council.get(str(r["council"]), {}),
+            "schemes": sorted(schemes_by_council.get(council_name, [])),
+            "scheme_counts": scheme_counts_by_council.get(council_name, {}),
+            "expected_hmos": expected_hmos_for_council(council_name, expected_hmos_data),
             # Measured completeness of our copy (official count and issue-date gaps) and
             # the newest month the council was issuing at its normal rate.
-            "completeness": quality.get(str(r["council"])),
+            "completeness": quality.get(council_name),
         })
 
     foi_df = load_foi_requests(conn)

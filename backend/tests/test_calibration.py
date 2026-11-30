@@ -243,6 +243,18 @@ def test_sanitise_public_payload_anonymises_removes_foi_and_filters_tiers():
     assert cov["active_councils"] == 1
     assert cov["stale_councils"] == 1
     assert cov["unindexed_councils_in_audit"] == ["Leeds"]
+    assert cov["england_expected_hmos"] == 458855
+    assert cov["wales_expected_hmos"] == 18490
+    assert cov["total_ew_expected_hmos"] == 477345
+    assert cov["active_expected_hmos"] == 16494  # Liverpool active
+    assert cov["stale_expected_hmos"] == 149     # Stockport stale
+    assert cov["indexed_expected_hmos"] == 16494 + 149
+    assert cov["hmo_coverage_pct"] == round(((16494 + 149) / 477345) * 100.0, 1)
+    assert cov["active_hmo_coverage_pct"] == round((16494 / 477345) * 100.0, 1)
+    assert cov["stale_hmo_coverage_pct"] == round((149 / 477345) * 100.0, 1)
+    by_reg = {r["council"]: r for r in pub["registers"]}
+    assert by_reg["Liverpool"]["expected_hmos"] == 16494
+    assert by_reg["Stockport"]["expected_hmos"] == 149
 
 
 def test_sanitise_public_payload_emits_strict_json_for_missing_floats():

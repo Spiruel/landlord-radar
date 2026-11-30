@@ -670,7 +670,7 @@
         </div>`,
       items: [
         ["Repeat Landlords tab", "Find anonymised landlord aliases linked to 2+ Likely Illegal or High Priority homes and trace them on the map."],
-        ["Council Registers tab", "See every indexed council HMO register, its live snapshot age, and national coverage out of 318 authorities."],
+        ["Council Registers tab", "See every indexed council HMO register, its live snapshot age, and national coverage weighted by expected HMOs across 318 authorities."],
         ["Draft a council email", "Inside any property view, generate a ready-to-send housing enforcement email in one click."],
       ],
     },
@@ -1722,21 +1722,41 @@
     const totalEw = Number(cov.total_ew_authorities || 318);
     const engTotal = Number(cov.england_housing_authorities || 296);
     const walesTotal = Number(cov.wales_housing_authorities || 22);
+    const totalEwHmos = Number(cov.total_ew_expected_hmos || 0);
+    const engHmos = Number(cov.england_expected_hmos || 0);
+    const walesHmos = Number(cov.wales_expected_hmos || 0);
+    const hmoSource = cov.hmo_stock_source || "MHCLG LAHS 2024-25 (England) & StatsWales 2024-25 (Wales)";
 
     let activeToday = 0;
     let staleToday = 0;
     let totalLicences = 0;
+    let activeHmos = 0;
+    let staleHmos = 0;
+    const activeSegments = [];
+    const staleSegments = [];
+
     const regHtml = regs.map((r) => {
       const ageToday = daysBetween(r.snapshot_date);
       const stale = ageToday != null && ageToday > 180;
-      if (stale) staleToday += 1;
-      else activeToday += 1;
+      const expectedHmos = Number(r.expected_hmos || 0);
+      if (stale) {
+        staleToday += 1;
+        staleHmos += expectedHmos;
+        if (expectedHmos > 0) staleSegments.push({ council: r.council, hmos: expectedHmos, stale: true });
+      } else {
+        activeToday += 1;
+        activeHmos += expectedHmos;
+        if (expectedHmos > 0) activeSegments.push({ council: r.council, hmos: expectedHmos, stale: false });
+      }
       totalLicences += Number(r.n_licences || 0);
+      const shareStr = totalEwHmos > 0 && expectedHmos > 0
+        ? ` · ~${expectedHmos.toLocaleString("en-GB")} expected HMOs (${((expectedHmos / totalEwHmos) * 100).toFixed(1)}% of E&amp;W)`
+        : "";
       return `
         <div class="row-card">
           <div>
             <strong>${esc(r.council)}</strong>
-            <div class="card-sub">Export date: ${fmtDate(r.snapshot_date)} (${ageToday}d old today) · ${(r.n_licences || 0).toLocaleString("en-GB")} licences</div>
+            <div class="card-sub">Export date: ${fmtDate(r.snapshot_date)} (${ageToday}d old today) · ${(r.n_licences || 0).toLocaleString("en-GB")} licences${shareStr}</div>
             ${completenessLine(r.completeness)}
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -1752,24 +1772,43 @@
     const activeBarPct = ((activeToday / Math.max(1, totalEw)) * 100).toFixed(2);
     const staleBarPct = ((staleToday / Math.max(1, totalEw)) * 100).toFixed(2);
 
+    const indexedHmos = activeHmos + staleHmos;
+    const hmoWeighted = totalEwHmos > 0 && indexedHmos > 0;
+    const hmoCovPct = hmoWeighted ? ((indexedHmos / totalEwHmos) * 100).toFixed(1) : covPct;
+    const activeHmoPct = hmoWeighted ? ((activeHmos / totalEwHmos) * 100).toFixed(1) : activeBarPct;
+    const staleHmoPct = hmoWeighted ? ((staleHmos / totalEwHmos) * 100).toFixed(1) : staleBarPct;
+    const remainderHmos = Math.max(0, totalEwHmos - indexedHmos);
+
+    activeSegments.sort((a, b) => b.hmos - a.hmos);
+    staleSegments.sort((a, b) => b.hmos - a.hmos);
+    const barHtml = hmoWeighted
+      ? activeSegments.concat(staleSegments).map((seg) => {
+          const wPct = (seg.hmos / totalEwHmos) * 100;
+          const status = seg.stale ? "Stale >180d" : "Active";
+          const tip = `${seg.council}: ${seg.hmos.toLocaleString("en-GB")} expected HMOs (${wPct.toFixed(1)}% of E&W) — ${status}`;
+          return `<div class="${seg.stale ? "coverage-bar-stale" : "coverage-bar-active"} coverage-bar-seg" style="width:${wPct.toFixed(3)}%" title="${esc(tip)}"></div>`;
+        }).join("")
+      : `<div class="coverage-bar-active" style="width:${activeBarPct}%"></div><div class="coverage-bar-stale" style="width:${staleBarPct}%"></div>`;
+
     document.getElementById("coverage-kpis").innerHTML = `
-      <div class="kpi-box"><strong>${regs.length} / ${totalEw}</strong>Authorities Indexed (${covPct}%)</div>
-      <div class="kpi-box"><strong>${activeToday}</strong>Active (&le;180d today)</div>
-      <div class="kpi-box"><strong>${staleToday}</strong>Stale (&gt;180d today)</div>
+      <div class="kpi-box"><strong>${hmoWeighted ? hmoCovPct + "%" : regs.length + " / " + totalEw}</strong>${hmoWeighted ? `Expected E&amp;W HMOs Covered (${regs.length}/${totalEw} councils)` : `Authorities Indexed (${covPct}%)`}</div>
+      <div class="kpi-box"><strong>${activeToday}</strong>Active (&le;180d · ${hmoWeighted ? activeHmoPct + "% of HMOs" : "today"})</div>
+      <div class="kpi-box"><strong>${staleToday}</strong>Stale (&gt;180d · ${hmoWeighted ? staleHmoPct + "% of HMOs" : "today"})</div>
       <div class="kpi-box"><strong>${totalLicences.toLocaleString("en-GB")}</strong>Licences Indexed</div>
     `;
 
     document.getElementById("coverage-banner").innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-        <strong>England &amp; Wales Local Housing Authority Coverage: ${regs.length} of ${totalEw} authorities (${covPct}%)</strong>
-        <span class="card-sub">${engTotal} English districts/unitaries + ${walesTotal} Welsh authorities</span>
+        <strong>England &amp; Wales Local Housing Authority Coverage: ${hmoWeighted ? `${hmoCovPct}% of expected HMOs (${indexedHmos.toLocaleString("en-GB")} of ${totalEwHmos.toLocaleString("en-GB")})` : `${regs.length} of ${totalEw} authorities (${covPct}%)`}</strong>
+        <span class="card-sub">${hmoWeighted ? `${regs.length} of ${totalEw} authorities · England ${engHmos.toLocaleString("en-GB")} + Wales ${walesHmos.toLocaleString("en-GB")} expected HMOs` : `${engTotal} English districts/unitaries + ${walesTotal} Welsh authorities`}</span>
       </div>
-      <div class="coverage-bar-track" aria-label="Indexed HMO register coverage">
-        <div class="coverage-bar-active" style="width:${activeBarPct}%"></div>
-        <div class="coverage-bar-stale" style="width:${staleBarPct}%"></div>
+      <div class="coverage-bar-track" aria-label="Indexed HMO register coverage weighted by expected HMOs">
+        ${barHtml}
       </div>
       <div class="card-sub">
-        Green: ${activeToday} active registers within 180 days · Amber: ${staleToday} stale registers paused today (&gt;180 days) · Remainder (${totalEw - regs.length} authorities): not yet indexed.
+        ${hmoWeighted
+          ? `Proportional to official expected HMOs per council (${esc(hmoSource)}). Green: ${activeToday} active registers (${activeHmos.toLocaleString("en-GB")} HMOs, ${activeHmoPct}%) · Amber: ${staleToday} stale &gt;180d (${staleHmos.toLocaleString("en-GB")} HMOs, ${staleHmoPct}%) · Remainder: ${totalEw - regs.length} authorities (~${remainderHmos.toLocaleString("en-GB")} HMOs).`
+          : `Green: ${activeToday} active registers within 180 days · Amber: ${staleToday} stale registers paused today (&gt;180 days) · Remainder (${totalEw - regs.length} authorities): not yet indexed.`}
       </div>
     `;
 

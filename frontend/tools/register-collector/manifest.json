@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Landlord Radar register collector",
-  "version": "1.0.0",
+  "version": "1.3.1",
   "description": "Saves the results you search on council licence registers (Metastreet). It never submits a search itself: you press Search or Next for every page.",
   "permissions": [
     "storage",

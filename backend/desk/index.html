@@ -115,7 +115,7 @@ function render() {
     const how = c.method === "collector" ? (c.sites.some((s) => s.kind === "tascomi") ? "Collector (Tascomi)" : "Collector") : "File";
     const open = c.sites.filter((s) => s.available).map((s) => `<a class="btn" href="${esc(s.url)}" target="_blank" rel="noopener">Open${c.sites.length > 1 ? " " + esc(s.host.split(".")[0]) : ""}</a>`).join(" ");
     const complete = c.sites.length && c.sites.filter((s) => s.available).every((s) => s.capture && s.capture.complete);
-    return `<tr><td><strong>${esc(c.council)}</strong></td><td>${regChip(c)}</td><td>${how}</td>
+    return `<tr><td><strong>${esc(c.council)}</strong>${c.expected_hmos != null ? `<div class="muted">~${Number(c.expected_hmos).toLocaleString("en-GB")} expected HMOs</div>` : ""}</td><td>${regChip(c)}</td><td>${how}</td>
       <td class="hide-sm">${c.sites.length ? c.sites.map(siteCell).join("") : `<span class="muted">Drop the file above</span>`}</td>
       <td><div class="row">${open}${complete ? ` <button data-load="${esc(c.council)}">Load again</button>` : ""}</div></td></tr>`;
   }).join("") || `<tr><td colspan="5">No councils match.</td></tr>`;

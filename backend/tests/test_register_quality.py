@@ -2,7 +2,13 @@
 
 import datetime as dt
 
-from landlord_radar.register_quality import _months_back, date_quality
+from landlord_radar.register_quality import (
+    _months_back,
+    date_quality,
+    expected_hmos_for_council,
+    load_expected_hmos,
+    load_lahs,
+)
 
 
 def _monthly(rate, snapshot, missing_last=0, holes=()):
@@ -47,3 +53,16 @@ def test_scoring_uses_the_measured_completeness_for_every_licence_finding():
     f = {x["kind"]: x for x in res["calibrated_flags"]}
     assert abs(f["no_licence_mandatory"]["p_breach"] - 0.92 * 0.9) < 1e-3
     assert abs(f["no_licence_selective"]["p_breach"] - 0.6 * 0.8) < 1e-3
+
+
+def test_load_expected_hmos_combines_england_and_wales_totals():
+    lahs = load_lahs()
+    assert lahs["liverpool"]["estimated_hmos"] == 16494
+    assert lahs["bristol"]["estimated_hmos"] == 13349
+    hmos = load_expected_hmos()
+    assert hmos["england_total_hmos"] == 458855
+    assert hmos["wales_total_hmos"] == 18490
+    assert hmos["total_ew_hmos"] == 477345
+    assert expected_hmos_for_council("Bristol, City of", hmos) == 13349
+    assert expected_hmos_for_council("Cardiff", hmos) == 7000
+    assert expected_hmos_for_council("Swansea", hmos) == 2500

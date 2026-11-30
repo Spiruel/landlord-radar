@@ -25,6 +25,8 @@ download date.
 from __future__ import annotations
 
 import datetime as dt
+import functools
+import json
 import re
 import statistics
 from collections import defaultdict
@@ -32,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 LAHS_FILE = Path(__file__).resolve().parents[2] / "data" / "lahs" / "Local_Authority_Housing_Statistics_2024_25.xlsx"
+WALES_HMOS_FILE = Path(__file__).resolve().parents[2] / "data" / "lahs" / "wales_hmos_2024_25.json"
 WINDOW_MONTHS = 59
 CURRENT_SHARE = 0.5   # a month counts as "normal" at half the council's median monthly issues
 MIN_MEDIAN_FOR_HOLES = 3  # small councils legitimately issue nothing in some months
@@ -44,7 +47,7 @@ def _key(name: str) -> str:
 
 
 def load_lahs(path: Path = LAHS_FILE) -> dict[str, dict[str, Any]]:
-    """{normalised council name: {"name", "licensed", "estimated_licensable"}} from section F."""
+    """{normalised council name: {"name", "licensed", "estimated_licensable", "estimated_hmos"}} from section F."""
     if not path.exists():
         return {}
     import openpyxl
@@ -54,6 +57,8 @@ def load_lahs(path: Path = LAHS_FILE) -> dict[str, dict[str, Any]]:
     header = next(i for i, r in enumerate(rows) if r and "f10a" in [str(c) for c in r])
     cols = [str(c) for c in rows[header]]
     i_name, i_lic, i_est = cols.index("Local Authority"), cols.index("f10a"), cols.index("f9a")
+    i_hmos = cols.index("f8a") if "f8a" in cols else None
+    i_code = cols.index("Area code") if "Area code" in cols else None
 
     def num(v):
         try:
@@ -65,9 +70,53 @@ def load_lahs(path: Path = LAHS_FILE) -> dict[str, dict[str, Any]]:
     for r in rows[header + 1:]:
         if not r or not r[i_name]:
             continue
-        out[_key(str(r[i_name]))] = {"name": str(r[i_name]), "licensed": num(r[i_lic]),
-                                     "estimated_licensable": num(r[i_est])}
+        if i_code is not None:
+            code = str(r[i_code] or "").strip()
+            if not code.startswith(("E06", "E07", "E08", "E09")):
+                continue
+        out[_key(str(r[i_name]))] = {
+            "name": str(r[i_name]),
+            "licensed": num(r[i_lic]),
+            "estimated_licensable": num(r[i_est]),
+            "estimated_hmos": num(r[i_hmos]) if i_hmos is not None else None,
+        }
     return out
+
+
+@functools.lru_cache(maxsize=4)
+def load_expected_hmos(lahs_path: Path = LAHS_FILE, wales_path: Path = WALES_HMOS_FILE) -> dict[str, Any]:
+    """Expected total HMO counts across England (LAHS f8a) and Wales (StatsWales) housing authorities."""
+    by_council: dict[str, dict[str, Any]] = {}
+    england_total = 0
+    for k, rec in load_lahs(lahs_path).items():
+        est = rec.get("estimated_hmos")
+        by_council[k] = {"name": rec["name"], "country": "England", "estimated_hmos": est}
+        if isinstance(est, int):
+            england_total += est
+
+    wales_total = 0
+    if wales_path.exists():
+        wales_data = json.loads(wales_path.read_text(encoding="utf-8"))
+        for name, raw_est in (wales_data.get("authorities") or {}).items():
+            est = int(raw_est) if raw_est is not None else None
+            by_council[_key(str(name))] = {"name": str(name), "country": "Wales", "estimated_hmos": est}
+            if isinstance(est, int):
+                wales_total += est
+
+    return {
+        "by_council": by_council,
+        "england_total_hmos": england_total,
+        "wales_total_hmos": wales_total,
+        "total_ew_hmos": england_total + wales_total,
+        "source": "MHCLG LAHS 2024-25 (England) & StatsWales 2024-25 (Wales)",
+    }
+
+
+def expected_hmos_for_council(council: str, expected_data: dict[str, Any] | None = None) -> int | None:
+    """Return official expected HMO count for ``council``, or None if unavailable."""
+    data = expected_data if expected_data is not None else load_expected_hmos()
+    rec = (data.get("by_council") or {}).get(_key(council))
+    return rec.get("estimated_hmos") if rec else None
 
 
 def _months_back(end: dt.date, k: int) -> list[dt.date]:

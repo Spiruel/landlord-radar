@@ -80,6 +80,37 @@ def test_coverage_gaps():
     assert "SE15 3" in coverage_gaps(_capture(districts=capped))[0]
 
 
+def test_coverage_gaps_handles_recursive_sector_splits():
+    letters = "ABDEFGHJLNPQRSTUWXYZ"
+    ds = {"SE1": {"status": "capped"}}
+    for i in range(10):
+        ds[f"SE1 {i}"] = {"status": "capped" if i == 7 else "done", "extra": "sector", "parent": "SE1"}
+    for ch in letters:
+        ds[f"SE1 7{ch}"] = {"status": "done", "extra": "sector", "parent": "SE1 7"}
+
+    # Complete 2-level split (SE1 -> SE1 0..9, SE1 7 -> SE1 7A..7Z all done)
+    assert coverage_gaps(_capture(host="southwark.metastreet.co.uk", districts=ds)) == []
+
+    # Unfinished 2-level leaf is flagged
+    ds["SE1 7G"]["status"] = "todo"
+    gaps = coverage_gaps(_capture(host="southwark.metastreet.co.uk", districts=ds))
+    assert len(gaps) == 1 and "SE1 7G" in gaps[0]
+
+    # 3-level split (SE1 7G -> SE1 7GA..7GZ all done)
+    ds["SE1 7G"]["status"] = "capped"
+    for ch in letters:
+        ds[f"SE1 7G{ch}"] = {"status": "done", "extra": "sector", "parent": "SE1 7G"}
+    assert coverage_gaps(_capture(host="southwark.metastreet.co.uk", districts=ds)) == []
+
+    # Stuck capped sector with no children added cannot pass
+    stuck = {
+        "SE1": {"status": "capped"},
+        **{f"SE1 {i}": {"status": "capped" if i == 7 else "done", "extra": "sector"} for i in range(10)},
+    }
+    stuck_gaps = coverage_gaps(_capture(host="southwark.metastreet.co.uk", districts=stuck))
+    assert len(stuck_gaps) == 1 and "SE1 7" in stuck_gaps[0]
+
+
 def test_snapshot_date_is_the_first_day_saved():
     assert str(capture_snapshot_date(_capture())) == "2026-11-28"
 

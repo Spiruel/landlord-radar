@@ -17,7 +17,17 @@
  */
 (function () {
   "use strict";
-  var VERSION = "1.1.0";
+  if (typeof window.__mscCleanup === "function") {
+    try { window.__mscCleanup(); } catch (e) {}
+  }
+  var cleanups = [];
+  function onCleanup(fn) { cleanups.push(fn); }
+  window.__mscCleanup = function () {
+    while (cleanups.length) {
+      try { cleanups.pop()(); } catch (e) {}
+    }
+  };
+  var VERSION = "1.3.1";
   var REGS = typeof MSC_REGISTERS !== "undefined" ? MSC_REGISTERS : (window.MSC_REGISTERS || {});
   var host = location.hostname.toLowerCase();
   var reg = REGS[host] || null;
@@ -94,13 +104,14 @@
     el.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  var root = document.getElementById("main-content") || document.querySelector("main") || document.body;
-  var form = MODE === "metastreet" ? document.querySelector('form[name="search"]') : null;
-  var input = MODE === "metastreet" ? document.querySelector('#search_query, input[name="search[query]"]') : null;
+  function getRoot() { return document.getElementById("main-content") || document.querySelector("main") || document.body; }
+  function getForm() { return MODE === "metastreet" ? document.querySelector('form[name="search"]') : null; }
+  function getInput() { return MODE === "metastreet" ? document.querySelector('#search_query, input[name="search[query]"]') : null; }
 
   function excluded(el) {
-    return (form && form.contains(el)) || (el.closest && el.closest("#msc-panel-host")) ||
-      !!(el.closest && el.closest("header,footer,nav,script,style,noscript,[data-js-pagination],.pagination,[role=navigation],.cookie,.cookies,#cookie-banner"));
+    var f = getForm();
+    return (f && f.contains(el)) || (el.closest && el.closest("#msc-panel-host")) ||
+      !!(el.closest && el.closest("header,footer,nav,script,style,noscript,[data-js-pagination],.pagination,.dataTables_paginate,[role=navigation],.cookie,.cookies,#cookie-banner"));
   }
 
   // ------------------------------------------------------------------ extraction
@@ -141,10 +152,23 @@
     return { text: (text || textOf(el)).slice(0, 1500), pairs: pairs || pairsOf(el), title: textOf(head).slice(0, 300), links: links };
   }
 
-  function fromTables(scope) {
+  function tableRowSig(t) {
+    var body = Array.from(t.querySelectorAll("tbody tr"));
+    if (!body.length) {
+      var rows = Array.from(t.querySelectorAll("tr"));
+      var hasHead = rows.length && rows[0].querySelector("th");
+      body = hasHead ? rows.slice(1) : rows;
+    }
+    return hash(body.map(textOf).join("\n"));
+  }
+
+  function fromTables(scope, prevSigs) {
     var recs = [], container = null;
-    (scope || root).querySelectorAll("table").forEach(function (t) {
-      if (excluded(t) || t.hasAttribute("data-msc-seen")) return;
+    var rootEl = scope || getRoot();
+    if (!rootEl) return { recs: recs, container: container };
+    rootEl.querySelectorAll("table").forEach(function (t) {
+      if (excluded(t)) return;
+      if (prevSigs && prevSigs.has(t) && prevSigs.get(t) === tableRowSig(t)) return;
       var rows = Array.from(t.querySelectorAll("tr"));
       if (!rows.length) return;
       var vertical = rows.every(function (r) { return r.children.length === 2 && r.children[0].tagName === "TH"; });
@@ -168,8 +192,10 @@
   }
 
   function fromBlocks() {
+    var r = getRoot(), f = getForm();
+    if (!r) return { recs: [], container: null };
     var hits = [];
-    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    var walker = document.createTreeWalker(r, NodeFilter.SHOW_TEXT);
     var n;
     while ((n = walker.nextNode())) {
       if (PC.test(n.nodeValue) && n.parentElement && !excluded(n.parentElement)) hits.push(n.parentElement);
@@ -179,7 +205,7 @@
     var groups = [];
     hits.forEach(function (h, hi) {
       var a = h, depth = 0;
-      while (a && a !== root && a.parentElement) {
+      while (a && a !== r && a.parentElement) {
         var par = a.parentElement, s = sig(a);
         var same = Array.from(par.children).filter(function (c) { return sig(c) === s; });
         if (same.length >= 2 && same.filter(function (c) { return PC.test(textOf(c)); }).length >= 2) {
@@ -200,9 +226,9 @@
     }
     var h0 = hits[0];
     var card = h0.closest('article,li,tr,section,[class*="card"],[class*="result"],[class*="licen"],[class*="item"],[class*="panel"],[class*="box"],[class*="property"]');
-    if (!card || card === root || (form && card.contains(form))) {
+    if (!card || card === r || (f && card.contains(f))) {
       card = h0;
-      while (card.parentElement && card.parentElement !== root && !(form && card.parentElement.contains(form))) card = card.parentElement;
+      while (card.parentElement && card.parentElement !== r && !(f && card.parentElement.contains(f))) card = card.parentElement;
     }
     return { recs: [mkRecord(card)], container: card };
   }
@@ -213,40 +239,217 @@
   }
 
   function bodyText() {
-    var out = "";
-    Array.from(root.children).forEach(function (c) { if (!excluded(c)) out += "\n" + textOf(c); });
+    var r = getRoot(), out = "";
+    if (!r) return out;
+    Array.from(r.children).forEach(function (c) { if (!excluded(c)) out += "\n" + textOf(c); });
     return out;
   }
   var NONE_RE = /no (?:matching )?(?:results|records|properties|licen[cs]es)|nothing (?:was )?found|did not (?:return|match)|\b0 results/i;
 
+  // ------------------------------------------------------------------ pagination
+  function isControlDisabled(el) {
+    if (!el || !visible(el) || el.disabled) return true;
+    if (el.classList && el.classList.contains("disabled")) return true;
+    if (el.getAttribute && el.getAttribute("aria-disabled") === "true") return true;
+    if (el.closest && el.closest(".disabled, [aria-disabled='true']")) return true;
+    if (el.tagName === "A") {
+      var href = (el.getAttribute("href") || "").trim();
+      if (!href || href === "#" || /^javascript:\s*(?:void\s*\(?0\)?|;|$)/i.test(href)) return true;
+    }
+    return false;
+  }
+
+  function findPagContainers(scope) {
+    var rootEl = scope || document;
+    var f = getForm();
+    var seen = new Set(), out = [];
+    var groups = [
+      "[data-js-pagination], .pagination, .dataTables_paginate",
+      'nav[aria-label*="agination" i], [role="navigation"]'
+    ];
+    groups.forEach(function (sel) {
+      Array.from(rootEl.querySelectorAll(sel)).forEach(function (el) {
+        if (seen.has(el) || !visible(el)) return;
+        if (el.closest && el.closest("#msc-panel-host")) return;
+        if (f && (f === el || f.contains(el))) return;
+        seen.add(el);
+        out.push(el);
+      });
+    });
+    return out;
+  }
+
+  function detectPageAndTotal(url, containers) {
+    var page = 1, totalPages = null, fromUrl = false;
+    url.searchParams.forEach(function (v, k) {
+      if (/(^|\[)(page|p|pg|page_?num(ber)?)(\]|$)/i.test(k) && /^\d+$/.test(v)) {
+        page = parseInt(v, 10);
+        fromUrl = true;
+      }
+    });
+    if (!fromUrl) {
+      var pm = url.pathname.match(/\/(?:page|public-register)\/(\d+)(?:\/|$)/i);
+      if (pm) { page = parseInt(pm[1], 10); fromUrl = true; }
+    }
+    (containers || []).forEach(function (c) {
+      var txt = textOf(c);
+      var m = txt.match(/\bpage\s+(\d+)(?:\s+of\s+(\d+))?\b/i);
+      if (m) {
+        if (page === 1) page = parseInt(m[1], 10);
+        if (m[2] && totalPages == null) totalPages = parseInt(m[2], 10);
+      }
+      if (page === 1) {
+        var cur = c.querySelector('[aria-current="page"], .active, .current');
+        var ct = textOf(cur);
+        if (/^\d+$/.test(ct)) page = parseInt(ct, 10);
+      }
+    });
+    if (page === 1) {
+      var pt = document.querySelector(".pagination-page-text");
+      if (pt && visible(pt)) {
+        var ptm = textOf(pt).match(/\bpage\s+(\d+)(?:\s+of\s+(\d+))?\b/i);
+        if (ptm) {
+          page = parseInt(ptm[1], 10);
+          if (ptm[2] && totalPages == null) totalPages = parseInt(ptm[2], 10);
+        }
+      }
+    }
+    return { page: page, totalPages: totalPages };
+  }
+
+  function controlLabel(el) {
+    return [
+      el.tagName === "INPUT" ? (el.value || "") : textOf(el),
+      el.getAttribute ? (el.getAttribute("aria-label") || "") : "",
+      el.getAttribute ? (el.getAttribute("title") || "") : ""
+    ].join(" ").replace(/\s+/g, " ").trim();
+  }
+
+  function hrefTargetsPage(el, targetPage) {
+    var dp = el.getAttribute && el.getAttribute("data-page");
+    if (dp != null && String(dp).trim() === String(targetPage)) return true;
+    var href = el.tagName === "A" ? (el.getAttribute("href") || "") : "";
+    if (!href) return false;
+    try {
+      var u = new URL(href, location.href);
+      var hit = false;
+      u.searchParams.forEach(function (v, k) {
+        if (/(^|\[)(page|p|pg|page_?num(ber)?)(\]|$)/i.test(k) && v === String(targetPage)) hit = true;
+      });
+      if (hit) return true;
+      var pm = u.pathname.match(/\/(?:page|public-register)\/(\d+)(?:\/|$)/i);
+      if (pm && parseInt(pm[1], 10) === targetPage) return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function validPagControl(el) {
+    if (isControlDisabled(el)) return false;
+    if (el.closest && el.closest("#msc-panel-host")) return false;
+    var f = getForm();
+    if (f && f.contains(el)) return false;
+    return true;
+  }
+
+  function findNextControl(scope, currentPage) {
+    var containers = findPagContainers(scope);
+    var nextStr = String((currentPage || 1) + 1);
+    var i, controls;
+    for (i = 0; i < containers.length; i++) {
+      controls = Array.from(containers[i].querySelectorAll('a, button, input[type="button"], input[type="submit"]')).filter(validPagControl);
+      var explicit = controls.find(function (el) {
+        return el.matches('a[rel="next"], .pagination-link-next, .paginate_button.next, a.next, button.next') ||
+          (el.parentElement && el.parentElement.matches && el.parentElement.matches("li.next"));
+      });
+      if (explicit) return explicit;
+      var byText = controls.find(function (el) {
+        var meta = (controlLabel(el) + " " + (el.className || "")).trim();
+        if (/\b(prev|previous|back|first|last)\b/i.test(meta)) return false;
+        return /\bnext\b|›|»|→|>/i.test(controlLabel(el)) || /\bnext\b/i.test(String(el.className || ""));
+      });
+      if (byText) return byText;
+      var numbered = controls.find(function (el) {
+        var txt = (el.tagName === "INPUT" ? (el.value || "") : textOf(el)).trim();
+        return txt === nextStr || hrefTargetsPage(el, (currentPage || 1) + 1);
+      });
+      if (numbered) return numbered;
+    }
+    var relNext = document.querySelector('a[rel="next"]');
+    return relNext && validPagControl(relNext) ? relNext : null;
+  }
+
+  function isPaginationLoading() {
+    var r = getRoot();
+    if (!r) return false;
+    var lazy = r.querySelector("#lazyLoadPropertiesPagination");
+    if (lazy && visible(lazy) && !lazy.querySelector("a, button")) return true;
+    var sk = r.querySelector(".skeleton-pagination");
+    if (sk && visible(sk)) return true;
+    return false;
+  }
+
   // ------------------------------------------------------------------ progress
+  var INWARD_LETTERS = "ABDEFGHJLNPQRSTUWXYZ";
   function splitKey(k) { var i = k.indexOf(" · "); return i < 0 ? [k, ""] : [k.slice(0, i), k.slice(i + 3)]; }
+  function childPrefixes(prefix) {
+    var p = norm(prefix), i, out = [];
+    if (/^[A-Z]{1,2}\d[A-Z\d]?$/.test(p)) {
+      for (i = 0; i <= 9; i++) out.push(p + " " + i);
+      return out;
+    }
+    if (/^[A-Z]{1,2}\d[A-Z\d]?\s+\d$/.test(p) || /^[A-Z]{1,2}\d[A-Z\d]?\s+\d[A-Z]$/.test(p)) {
+      for (i = 0; i < INWARD_LETTERS.length; i++) out.push(p + INWARD_LETTERS.charAt(i));
+      return out;
+    }
+    return out;
+  }
+  function directChildren(ds, key) {
+    var p = splitKey(key), subs = [], seen = new Set();
+    childPrefixes(p[0]).forEach(function (cp) {
+      var sk = cp + (p[1] ? " · " + p[1] : "");
+      if (ds[sk] && ds[sk].extra === "sector" && !seen.has(sk)) { seen.add(sk); subs.push(sk); }
+    });
+    Object.keys(ds).forEach(function (sk) {
+      if (ds[sk] && ds[sk].parent === key && !seen.has(sk)) { seen.add(sk); subs.push(sk); }
+    });
+    return subs;
+  }
+  function isCovered(ds, key, seen) {
+    if (!ds[key] || seen.has(key)) return false;
+    seen.add(key);
+    if (ds[key].status === "done") return true;
+    if (ds[key].status !== "capped") return false;
+    var subs = directChildren(ds, key);
+    return subs.length > 0 && subs.every(function (s) { return isCovered(ds, s, seen); });
+  }
   function summary(st) {
     var ds = st.districts, keys = Object.keys(ds).filter(function (k) { return !ds[k].extra; });
-    var done = keys.filter(function (k) {
-      if (ds[k].status === "done") return true;
-      if (ds[k].status !== "capped") return false;
-      var p = splitKey(k);
-      var subs = Object.keys(ds).filter(function (s) {
-        var q = splitKey(s);
-        return ds[s].extra === "sector" && q[1] === p[1] && q[0].indexOf(p[0] + " ") === 0;
-      });
-      return subs.length && subs.every(function (s) { return ds[s].status === "done"; });
-    });
+    var done = keys.filter(function (k) { return isCovered(ds, k, new Set()); });
     return { total: keys.length, done: done.length, records: Object.keys(st.records).length,
              complete: keys.length > 0 && done.length === keys.length };
   }
   function nextTodo(st) {
     return Object.keys(st.districts).find(function (k) { return st.districts[k].status === "todo"; }) || null;
   }
-  function addSectors(st, key) {
+  function addSubPrefixes(st, key) {
     var p = splitKey(key);
-    if (/\s/.test(p[0])) return false; // already a sector
-    for (var i = 0; i <= 9; i++) {
-      var sk = p[0] + " " + i + (p[1] ? " · " + p[1] : "");
-      if (!st.districts[sk]) st.districts[sk] = { status: "todo", extra: "sector" };
-    }
+    var children = childPrefixes(p[0]);
+    if (!children.length) return false;
+    children.forEach(function (cp) {
+      var sk = cp + (p[1] ? " · " + p[1] : "");
+      if (!st.districts[sk]) st.districts[sk] = { status: "todo", extra: "sector", parent: key };
+    });
     return true;
+  }
+  function repairCapped(st) {
+    var changed = false;
+    Object.keys(st.districts).forEach(function (k) {
+      var d = st.districts[k];
+      if (d && d.status === "capped" && d.extra !== true && directChildren(st.districts, k).length === 0) {
+        if (addSubPrefixes(st, k)) changed = true;
+      }
+    });
+    return changed;
   }
   function storeRecords(st, key, page, recs) {
     var now = new Date().toISOString(), added = 0;
@@ -261,7 +464,7 @@
   }
 
   // ------------------------------------------------------------------ panel
-  var panel, msgEl, statsEl, listEl, deskEl;
+  var panel, msgEl, statsEl, expEl, listEl, deskEl;
   function ui() {
     var old = document.getElementById("msc-panel-host");
     if (old) old.remove();
@@ -281,13 +484,14 @@
       '.l .done{background:#bbf7d0}.l .partial,.l .capped{background:#fde68a}.l .unparsed,.l .skipped{background:#fecaca}.x{border:0;background:none;font-size:15px;padding:0 2px}' +
       '</style>' +
       '<div class="p"><div class="h"><span>Register collector</span><button class="x" title="Hide">×</button></div>' +
-      '<div class="s st"></div><div class="m msg"></div><div class="d dk"></div>' +
+      '<div class="s st"></div><div class="s exp"></div><div class="m msg"></div><div class="d dk"></div>' +
       '<div class="b"><button class="pr dl">Download file</button><button class="nx" style="display:none">Next council →</button>' +
       '<button class="ls">Districts</button><button class="sk">Skip</button><button class="rs">Start again</button></div><div class="l"></div></div>';
     document.documentElement.appendChild(hostEl);
     panel = sh;
     msgEl = sh.querySelector(".msg");
     statsEl = sh.querySelector(".st");
+    expEl = sh.querySelector(".exp");
     listEl = sh.querySelector(".l");
     deskEl = sh.querySelector(".dk");
     sh.querySelector(".x").onclick = function () { hostEl.remove(); };
@@ -299,6 +503,17 @@
     var s = summary(st);
     statsEl.textContent = (st.council || "Unknown council (" + host + ")") + " · " + (MODE === "tascomi" ? "searches " : "districts ") +
       s.done + "/" + s.total + " · " + s.records + " licences saved";
+    var exp = reg && reg.expected_hmos != null ? reg.expected_hmos : null;
+    var mand = reg && reg.official_licensed != null ? reg.official_licensed : null;
+    if (exp != null || mand != null) {
+      expEl.style.display = "";
+      expEl.textContent = (exp != null ? "Expected: ~" + Number(exp).toLocaleString("en-GB") + " HMOs" : "") +
+        (mand != null ? (exp != null ? " (" : "Mandatory licensed: ") + Number(mand).toLocaleString("en-GB") + (exp != null ? " mandatory licensed)" : "") : "") +
+        " · LAHS/StatsWales 2024-25";
+    } else {
+      expEl.textContent = "";
+      expEl.style.display = "none";
+    }
     listEl.innerHTML = "";
     Object.keys(st.districts).forEach(function (k) {
       var d = st.districts[k], sp = document.createElement("span");
@@ -357,7 +572,7 @@
     });
   }
 
-  function wireButtons(getSt, setSt, prefill, currentKey) {
+  function wireButtons(getSt, setSt, prefill, currentKey, onReset) {
     panel.querySelector(".dl").onclick = function () { download(getSt()); };
     panel.querySelector(".sk").onclick = function () {
       var st = getSt();
@@ -365,34 +580,58 @@
       var k = ck && st.districts[ck] && st.districts[ck].status !== "done" ? ck : nextTodo(st);
       if (!k) return;
       st.districts[k].status = "skipped";
+      if (onReset) onReset();
       save(st).then(function () { render(st); var nt = prefill(st); say("Skipped " + k + " (the council stays incomplete)." + (nt ? " Next: " + nt + "." : ""), "w"); });
     };
-    var armed = false;
+    var armed = false, armTimer = null;
+    onCleanup(function () { clearTimeout(armTimer); });
     panel.querySelector(".rs").onclick = function (ev) {
-      if (!armed) { armed = true; ev.target.textContent = "Click again to wipe"; setTimeout(function () { armed = false; ev.target.textContent = "Start again"; }, 4000); return; }
+      if (!armed) {
+        armed = true; ev.target.textContent = "Click again to wipe";
+        armTimer = setTimeout(function () { armed = false; ev.target.textContent = "Start again"; }, 4000);
+        return;
+      }
+      armed = false; clearTimeout(armTimer); ev.target.textContent = "Start again";
       var st = fresh();
       setSt(st);
+      if (onReset) onReset();
       save(st).then(function () { render(st); var nt = prefill(st); say("Started again." + (nt ? " Press Enter to search " + nt + "." : ""), ""); });
     };
   }
 
   // ------------------------------------------------------------------ Metastreet
-  function pageInfo() {
-    var url = new URL(location.href), q = null, page = 1;
+  var ACTIVE_KEY = "msc:active:" + (reg ? reg.home : host);
+  function getActiveQ() { try { return sessionStorage.getItem(ACTIVE_KEY) || ""; } catch (e) { return ""; } }
+  function setActiveQ(v) { try { if (v) sessionStorage.setItem(ACTIVE_KEY, v); else sessionStorage.removeItem(ACTIVE_KEY); } catch (e) {} }
+
+  function pageInfo(activeQuery) {
+    var url = new URL(location.href), q = null;
     url.searchParams.forEach(function (v, k) {
-      if (/query/i.test(k)) q = v;
-      if (/(^|\[)page(\]|$)/i.test(k) && /^\d+$/.test(v)) page = parseInt(v, 10);
+      if (/query/i.test(k) && v.trim()) q = v;
     });
-    var pag = document.querySelector("[data-js-pagination], .pagination, nav[aria-label*=agination]");
-    var next = null;
-    if (pag) {
-      next = Array.from(pag.querySelectorAll("a")).find(function (a) {
-        return a.rel === "next" || /next|›|»|&gt;|>/i.test(textOf(a) + " " + (a.getAttribute("aria-label") || ""));
-      }) || null;
-      if (next && (next.classList.contains("disabled") || next.getAttribute("aria-disabled") === "true")) next = null;
+    if (!q) {
+      url.searchParams.forEach(function (v, k) {
+        if (/^(q|postcode|search|term)$/i.test(k) && v.trim()) q = v;
+      });
     }
-    if (!next) next = document.querySelector('a[rel="next"]');
+    var r = getRoot();
+    var containers = findPagContainers(r);
+    var pt = detectPageAndTotal(url, containers);
+    var page = pt.page, totalPages = pt.totalPages;
+    var next = findNextControl(r, page);
     var body = bodyText();
+    var none = NONE_RE.test(body);
+    var pagLoading = isPaginationLoading();
+    var ex = none ? { recs: [], container: null } : extract();
+    if (!q) {
+      var hasResults = page > 1 || containers.length > 0 || pagLoading || ex.recs.length > 0 || none;
+      if (hasResults) {
+        var inp = getInput();
+        var attrQ = inp ? inp.getAttribute("value") : null;
+        if (attrQ && attrQ.trim()) q = attrQ.trim();
+        else if (activeQuery) q = activeQuery;
+      }
+    }
     var total = null, NOUN = "(?:results?|records?|matches|propert(?:y|ies)|licen[cs]es?)";
     var countRes = [
       new RegExp("^(?:showing|displaying)\\b.*?\\bof\\s+(\\d[\\d,]*)(?:\\s+" + NOUN + ")?\\.?$", "i"),
@@ -410,78 +649,234 @@
     });
     var v2 = document.querySelector("[data-js-recaptcha-v2-container]");
     return {
-      q: q, page: page, next: next, total: total, none: NONE_RE.test(body),
-      capped: /too many|refine your search|more specific|narrow (?:your|the) search|limited to|maximum of \d+|first \d+ results/i.test(body),
+      q: q, page: page, totalPages: totalPages, next: next, total: total, none: none, pagLoading: pagLoading, ex: ex,
+      capped: /too many|refine your search|more specific|narrow (?:your|the) search|limited to|maximum of \d+|only the first \d+|first \d+ results/i.test(body),
       challenge: !!(v2 && visible(v2)),
     };
   }
 
+  function needsHrefToken(nextEl) {
+    if (!nextEl || nextEl.tagName !== "A") return false;
+    if (!nextEl.closest || !nextEl.closest("[data-js-pagination]")) return false;
+    var f = getForm();
+    var act = f ? f.querySelector('input[type="hidden"][data-js-recaptcha-action]') : null;
+    var paramName = act ? act.getAttribute("name") : null;
+    if (!paramName) return false;
+    try {
+      var u = new URL(nextEl.getAttribute("href") || nextEl.href, location.href);
+      return !u.searchParams.get(paramName);
+    } catch (e) { return false; }
+  }
+
   function runMetastreet() {
-    if (!form || !input) { say("This isn't a register search page. Open the council's /public-register page.", "e"); return; }
+    if (!getForm() || !getInput()) { say("This isn't a register search page. Open the council's /public-register page.", "e"); return; }
+    var cancelled = false;
+    var lastSig = null, lastUrl = location.href, lastInfo = null;
+    var hrefWaitObs = null, hrefWaitTimer = null, lazyTimer = null, procTimer = null, urlPoll = null;
+    function clearWaits() {
+      if (hrefWaitObs) { hrefWaitObs.disconnect(); hrefWaitObs = null; }
+      clearTimeout(hrefWaitTimer); hrefWaitTimer = null;
+      clearTimeout(lazyTimer); lazyTimer = null;
+    }
+    onCleanup(function () {
+      cancelled = true;
+      clearWaits();
+      clearTimeout(procTimer);
+      clearInterval(urlPoll);
+    });
+
     load().then(function (st) {
+      if (cancelled) return;
       st = st || fresh();
       if (reg && !st.council) st.council = reg.council;
-      var before = summary(st).complete;
-      var info = pageInfo(), added = 0, note = "", kind = "";
-      if (info.q) {
-        var key = norm(info.q), d = st.districts[key];
-        if (!d) d = st.districts[key] = { status: "todo", extra: true };
-        var ex = info.none ? { recs: [], container: null } : extract();
-        added = storeRecords(st, key, info.page, ex.recs);
-        d.pages = d.pages || {};
-        d.pages[info.page] = ex.recs.length;
-        d.last_url = cleanUrl(location.href);
-        if (info.total != null) d.total = info.total;
-        if (!ex.recs.length && !info.none) {
-          d.status = "unparsed";
-          if (st.samples.length < 6) st.samples.push({ q: key, url: d.last_url, html: root.innerHTML.slice(0, 60000) });
-          note = "Couldn't read any results on this page; a copy is kept for Claude to look at. Carry on. ";
-          kind = "e";
-        } else {
-          if (ex.container && st.samples.length < 3) st.samples.push({ q: key, url: d.last_url, html: ex.container.outerHTML.slice(0, 40000) });
-          var short = d.total != null && !info.next && d.found < d.total;
-          if (info.next) d.status = "partial";
-          else if (info.capped || short) {
-            d.status = "capped";
-            if (d.extra !== true && addSectors(st, key)) {
-              note = key + " has more results than the site shows at once, so its sectors were added. ";
-              kind = "w";
-            }
-          } else d.status = "done";
-          note = "Saved " + added + " new from " + key + (info.page > 1 ? " page " + info.page : "") + ". " + note;
-        }
-      }
+      repairCapped(st);
+
       function prefill(s) {
+        var inp = getInput();
         var nt = nextTodo(s);
-        if (nt) { input.value = nt; input.focus(); }
+        if (nt && inp) { inp.value = nt; inp.focus(); }
         return nt;
       }
-      save(st).then(function () {
-        render(st);
-        var now = summary(st);
-        sync(st, now.complete && !before);
-        if (info.challenge) {
-          say(note + "The site wants a check: tick \"I'm not a robot\" (and any pictures), then press Search.", "w");
-          prefill(st);
-          return;
+
+      function focusNext(el, msg, k) {
+        if (cancelled || !el || !document.contains(el)) return;
+        el.focus();
+        el.style.outline = "4px solid #f59e0b";
+        if (el.scrollIntoView) el.scrollIntoView({ block: "center" });
+        say(msg, k);
+      }
+
+      function process() {
+        if (cancelled) return;
+        if (!getForm() || !getInput()) return;
+        var activeQ = getActiveQ();
+        var info = pageInfo(activeQ);
+        var ex = info.ex;
+        var firstH = ex.recs.length ? hash(ex.recs[0].text) : "";
+        var lastH = ex.recs.length ? hash(ex.recs[ex.recs.length - 1].text) : "";
+        var nextId = info.next ? cleanUrl(info.next.getAttribute("href") || controlLabel(info.next)) : "";
+        var curSig = [
+          cleanUrl(location.href), info.page, info.q || "", ex.recs.length, firstH, lastH,
+          info.next ? 1 : 0, nextId, info.challenge ? 1 : 0, info.none ? 1 : 0, info.pagLoading ? 1 : 0
+        ].join("|");
+        if (curSig === lastSig) return;
+        lastSig = curSig;
+        lastUrl = location.href;
+        lastInfo = info;
+        clearWaits();
+
+        var before = summary(st).complete;
+        var added = 0, note = "", kind = "", justCapped = false;
+        if (info.q) {
+          var key = norm(info.q), d = st.districts[key];
+          if (!d) d = st.districts[key] = { status: "todo", extra: true };
+          added = storeRecords(st, key, info.page, ex.recs);
+          d.pages = d.pages || {};
+          d.pages[info.page] = ex.recs.length;
+          d.last_url = cleanUrl(location.href);
+          if (info.total != null) d.total = info.total;
+          if (!ex.recs.length && !info.none) {
+            d.status = "unparsed";
+            if (st.samples.length < 6) {
+              var rEl = getRoot();
+              st.samples.push({ q: key, url: d.last_url, html: (rEl ? rEl.innerHTML : "").slice(0, 60000) });
+            }
+            note = "Couldn't read any results on this page; a copy is kept for Claude to look at. Carry on. ";
+            kind = "e";
+          } else {
+            if (ex.container && st.samples.length < 3) st.samples.push({ q: key, url: d.last_url, html: ex.container.outerHTML.slice(0, 40000) });
+            var seenRows = Object.keys(d.pages || {}).reduce(function (acc, p) { return acc + (d.pages[p] || 0); }, 0);
+            var short = d.total != null && !info.next && seenRows < d.total && d.found < d.total;
+            var canSplit = d.extra !== true && childPrefixes(splitKey(key)[0]).length > 0;
+            if (info.capped && canSplit) {
+              d.status = "capped";
+              setActiveQ("");
+              addSubPrefixes(st, key);
+              justCapped = true;
+              note = key + " has too many results" + (info.total ? " (" + info.total.toLocaleString("en-GB") + " total; site caps what's shown)" : "") + ", so narrower prefixes were added. ";
+              kind = "w";
+            } else if (info.pagLoading && !info.next) {
+              if (d.status !== "done") d.status = "partial";
+              setActiveQ(key);
+            } else if (info.next || (info.totalPages && info.page < info.totalPages)) {
+              d.status = "partial";
+              setActiveQ(key);
+            } else if (info.capped || short) {
+              d.status = "capped";
+              setActiveQ("");
+              if (canSplit && addSubPrefixes(st, key)) {
+                note = key + " has more results than the site shows at once, so narrower prefixes were added. ";
+                kind = "w";
+              }
+            } else {
+              d.status = "done";
+              setActiveQ("");
+            }
+            note = "Saved " + added + " new from " + key + (info.page > 1 ? " page " + info.page : "") + ". " + note;
+          }
         }
-        if (info.next) {
-          info.next.focus();
-          info.next.style.outline = "4px solid #f59e0b";
-          info.next.scrollIntoView({ block: "center" });
-          say(note + "More pages: press Enter or click the highlighted Next.", kind);
-          return;
-        }
-        var nt = prefill(st);
-        if (nt) say(note + "Next " + nt + " is filled in: press Enter.", kind);
-        else say(note + (now.complete
-          ? "All " + now.total + " districts done." + (hasRuntime ? "" : " Click Download file and run scripts/ingest_inbox.py.")
-          : (now.total - now.done) + " districts aren't complete (open Districts)."), now.complete ? "ok" : "w");
-      }).catch(function (e) {
-        render(st);
-        say("Couldn't save (" + e + "). Storage may be full: click Download file now, then Start again.", "e");
+
+        save(st).then(function () {
+          if (cancelled) return;
+          render(st);
+          var now = summary(st);
+          sync(st, now.complete && !before);
+          if (info.challenge) {
+            say(note + "The site wants a check: tick \"I'm not a robot\" (and any pictures), then press Search.", "w");
+            prefill(st);
+            return;
+          }
+          if (info.pagLoading && !info.next && !justCapped) {
+            say(note + "Waiting for pagination to load…", kind);
+            lazyTimer = setTimeout(function () { if (!cancelled && curSig === lastSig) process(); }, 2500);
+            return;
+          }
+          if (info.next && !justCapped) {
+            var nextMsg = note + "More pages: press Enter or click the highlighted Next.";
+            if (needsHrefToken(info.next)) {
+              say(note + "Waiting for Next link to finish loading…", kind);
+              var targetEl = info.next;
+              var finishedWait = false;
+              function finishHrefWait() {
+                if (finishedWait) return;
+                finishedWait = true;
+                if (hrefWaitObs) { hrefWaitObs.disconnect(); hrefWaitObs = null; }
+                clearTimeout(hrefWaitTimer); hrefWaitTimer = null;
+                if (!cancelled && curSig === lastSig) focusNext(targetEl, nextMsg, kind);
+              }
+              hrefWaitObs = new MutationObserver(function () {
+                if (!needsHrefToken(targetEl)) finishHrefWait();
+              });
+              hrefWaitObs.observe(targetEl, { attributes: true, attributeFilter: ["href"] });
+              hrefWaitTimer = setTimeout(finishHrefWait, 3000);
+            } else {
+              focusNext(info.next, nextMsg, kind);
+            }
+            return;
+          }
+          var nt = prefill(st);
+          if (nt) say(note + "Next " + nt + " is filled in: press Enter.", kind);
+          else say(note + (now.complete
+            ? "All " + now.total + " districts done." + (hasRuntime ? "" : " Click Download file and run scripts/ingest_inbox.py.")
+            : (now.total - now.done) + " districts aren't complete (open Districts)."), now.complete ? "ok" : "w");
+        }).catch(function (e) {
+          if (cancelled) return;
+          render(st);
+          say("Couldn't save (" + e + "). Storage may be full: click Download file now, then Start again.", "e");
+        });
+      }
+
+      function scheduleProcess() {
+        if (cancelled) return;
+        clearTimeout(procTimer);
+        procTimer = setTimeout(process, 250);
+      }
+
+      var bodyObs = new MutationObserver(function (muts) {
+        if (cancelled) return;
+        var relevant = muts.some(function (m) {
+          var t = m.target;
+          return t && !(t.closest && t.closest("#msc-panel-host"));
+        });
+        if (relevant) scheduleProcess();
       });
-      wireButtons(function () { return st; }, function (s) { st = s; }, prefill, function () { return info.q ? norm(info.q) : null; });
+      if (document.body) bodyObs.observe(document.body, { childList: true, subtree: true });
+      onCleanup(function () { bodyObs.disconnect(); });
+
+      function onPop() { scheduleProcess(); }
+      window.addEventListener("popstate", onPop);
+      onCleanup(function () { window.removeEventListener("popstate", onPop); });
+
+      urlPoll = setInterval(function () {
+        if (!cancelled && location.href !== lastUrl) {
+          lastUrl = location.href;
+          scheduleProcess();
+        }
+      }, 350);
+
+      function onPagClick(e) {
+        var t = e.target;
+        if (!t || (t.closest && t.closest("#msc-panel-host"))) return;
+        var ctrl = t.closest ? t.closest('a, button, input[type="button"], input[type="submit"]') : null;
+        if (!ctrl) return;
+        var isPag = (lastInfo && ctrl === lastInfo.next) ||
+          !!(ctrl.closest && ctrl.closest('[data-js-pagination], .pagination, .dataTables_paginate, nav[aria-label*="agination" i]'));
+        if (isPag && !isControlDisabled(ctrl)) {
+          if (lastInfo && lastInfo.q) setActiveQ(norm(lastInfo.q));
+          say("Loading next page…", "");
+        }
+      }
+      document.addEventListener("click", onPagClick, true);
+      onCleanup(function () { document.removeEventListener("click", onPagClick, true); });
+
+      wireButtons(
+        function () { return st; },
+        function (s) { st = s; },
+        prefill,
+        function () { return lastInfo && lastInfo.q ? norm(lastInfo.q) : null; },
+        function () { lastSig = null; lastInfo = null; clearWaits(); setActiveQ(""); }
+      );
+      process();
     });
   }
 
@@ -521,8 +916,13 @@
     var els = tascomiEls();
     function fresh_els() { var e = tascomiEls(); if (e.pc) els = e; return els; } // the portal redraws the form after each search
     if (!els.pc) { say("Can't find the postcode box on this page. Open the licence register search (" + (reg ? reg.url : "") + ").", "e"); return; }
+    var cancelled = false, timer = null;
+    onCleanup(function () { cancelled = true; clearTimeout(timer); });
+
     load().then(function (st) {
+      if (cancelled) return;
       st = st || fresh();
+      repairCapped(st);
       if (!st.types || !st.types.length) st.types = (reg && reg.types && reg.types.length) ? reg.types.slice() : typeOptions(els.sel);
       if (els.sel && !st.types.length) { say("Couldn't find the licence type list on this page.", "e"); return; }
       var types = st.types.length ? st.types : [""];
@@ -532,9 +932,12 @@
           if (!st.districts[k]) st.districts[k] = { status: "todo" };
         });
       });
-      var pending = null, before = summary(st).complete;
+      var pending = null, active = null, prevSigs = new WeakMap(), before = summary(st).complete;
       var FAIL_RE = /gateway|time-?d? ?out|\b50[234]\b|error (?:has )?occurred|something went wrong|try again later/i;
 
+      function snapshotTables() {
+        document.querySelectorAll("table").forEach(function (t) { prevSigs.set(t, tableRowSig(t)); });
+      }
       function prefill(s) {
         var nt = nextTodo(s);
         if (!nt) return null;
@@ -556,64 +959,124 @@
       function started() {
         if (pending && Date.now() - pending.at < 1500) return; // one press, several events
         // Results already on screen belong to the previous search.
-        document.querySelectorAll("table").forEach(function (t) { t.setAttribute("data-msc-seen", "1"); });
-        pending = { key: currentKey(), at: Date.now(), added: "" };
+        active = null;
+        snapshotTables();
+        pending = { key: currentKey(), page: 1, at: Date.now(), added: "", isPage: false };
         if (!st.districts[pending.key]) st.districts[pending.key] = { status: "todo", extra: true };
         say("Searching " + pending.key + "… this portal can take up to a minute.", "");
       }
-      document.addEventListener("click", function (e) {
+      function isPagControl(el) {
+        if (!active || !el || (el.closest && el.closest("#msc-panel-host")) || isSearchBtn(el)) return false;
+        if (isControlDisabled(el)) return false;
+        if (el === findNextControl(document.body, active.page)) return true;
+        return !!(el.closest && el.closest('[data-js-pagination], .pagination, .dataTables_paginate, nav[aria-label*="agination" i]'));
+      }
+      function pagStarted() {
+        if (!active) return;
+        if (pending && Date.now() - pending.at < 600) return;
+        snapshotTables();
+        var nextPage = (active.page || 1) + 1;
+        pending = { key: active.key, page: nextPage, at: Date.now(), added: "", isPage: true };
+        say("Loading " + active.key + " page " + nextPage + "…", "");
+        clearTimeout(timer);
+        timer = setTimeout(finish, 450);
+      }
+
+      function onDocClick(e) {
         var b = e.target && e.target.closest && e.target.closest('button,input[type="submit"],input[type="button"],a');
-        if (b && isSearchBtn(b) && !(b.closest && b.closest("#msc-panel-host"))) started();
-      }, true);
-      document.addEventListener("submit", function () { started(); }, true);
-      document.addEventListener("keydown", function (e) {
-        if (e.key === "Enter" && e.target === fresh_els().pc) started();
-      }, true);
+        if (!b || (b.closest && b.closest("#msc-panel-host"))) return;
+        if (isSearchBtn(b)) { started(); return; }
+        if (isPagControl(b)) pagStarted();
+      }
+      function onDocSubmit() { started(); }
+      function onDocKeydown(e) {
+        if (e.key !== "Enter") return;
+        if (e.target === fresh_els().pc) { started(); return; }
+        var b = e.target && e.target.closest && e.target.closest('button,input[type="submit"],input[type="button"],a');
+        if (b && isPagControl(b)) pagStarted();
+      }
+      document.addEventListener("click", onDocClick, true);
+      document.addEventListener("submit", onDocSubmit, true);
+      document.addEventListener("keydown", onDocKeydown, true);
+      onCleanup(function () {
+        document.removeEventListener("click", onDocClick, true);
+        document.removeEventListener("submit", onDocSubmit, true);
+        document.removeEventListener("keydown", onDocKeydown, true);
+      });
 
       function finish() {
-        if (!pending) return;
-        var ex = fromTables(document.body); // only tables added since the search began
+        if (cancelled || !pending) return;
+        var ex = fromTables(document.body, prevSigs); // only tables added or changed since the search/page began
         var none = !ex.recs.length && NONE_RE.test(pending.added);
         var failed = !ex.recs.length && FAIL_RE.test(pending.added);
         if (!ex.recs.length && !none && !failed) return; // still loading
-        var key = pending.key, d = st.districts[key];
+        var key = pending.key, pageNum = pending.page || 1, d = st.districts[key];
         pending = null;
-        var added = storeRecords(st, key, 1, ex.recs), note, kind = "";
+        var added = storeRecords(st, key, pageNum, ex.recs), note, kind = "";
+        d.pages = d.pages || {};
+        d.pages[pageNum] = ex.recs.length;
+        var nextCtrl = null;
         if (failed) {
+          active = null;
           d.status = "capped";
-          note = key + " timed out on the council's side (too many licences in one search), so its sectors were added. ";
-          if (d.extra !== true) addSectors(st, key);
+          note = key + " timed out on the council's side (too many licences in one search), so narrower prefixes were added. ";
+          if (d.extra !== true) addSubPrefixes(st, key);
           kind = "w";
-        } else {
+        } else if (none) {
+          active = null;
           d.status = "done";
+          note = "Saved " + added + " new from " + key + " (no licences). ";
+        } else {
           if (ex.container && st.samples.length < 3) st.samples.push({ q: key, url: location.href, html: ex.container.outerHTML.slice(0, 40000) });
-          note = "Saved " + added + " new from " + key + (none ? " (no licences)" : "") + ". ";
+          nextCtrl = findNextControl(document.body, pageNum);
+          if (nextCtrl) {
+            active = { key: key, page: pageNum };
+            d.status = "partial";
+          } else {
+            active = null;
+            d.status = "done";
+          }
+          note = "Saved " + added + " new from " + key + (pageNum > 1 ? " page " + pageNum : "") + ". ";
         }
         save(st).then(function () {
+          if (cancelled) return;
           render(st);
           var now = summary(st);
           sync(st, now.complete && !before);
           before = now.complete;
+          if (nextCtrl && document.contains(nextCtrl)) {
+            nextCtrl.focus();
+            nextCtrl.style.outline = "4px solid #f59e0b";
+            if (nextCtrl.scrollIntoView) nextCtrl.scrollIntoView({ block: "center" });
+            say(note + "More pages: press Enter or click the highlighted Next.", kind);
+            return;
+          }
           var nt = prefill(st);
           say(note + (nt ? "Next " + nt + " is filled in: press Enter (or click the search button)."
             : (now.complete ? "All searches done." : (now.total - now.done) + " searches aren't complete (open Districts).")), nt ? kind : (now.complete ? "ok" : "w"));
         });
       }
-      var timer = null;
-      new MutationObserver(function (muts) {
-        if (!pending) return;
+      var obs = new MutationObserver(function (muts) {
+        if (cancelled || !pending) return;
+        var touched = false;
         muts.forEach(function (m) {
+          if (m.target && m.target.closest && m.target.closest("#msc-panel-host")) return;
+          touched = true;
           m.addedNodes.forEach(function (n) {
             if (n.nodeType === 1 && !(n.closest && n.closest("#msc-panel-host"))) pending.added += "\n" + textOf(n).slice(0, 4000);
             else if (n.nodeType === 3) pending.added += " " + n.nodeValue;
           });
           if (m.type === "characterData" && m.target && m.target.nodeValue) pending.added += " " + m.target.nodeValue;
         });
+        if (!touched) return;
         clearTimeout(timer);
         timer = setTimeout(finish, 900);
-      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+      });
+      if (document.body) obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+      onCleanup(function () { obs.disconnect(); });
 
       save(st).then(function () {
+        if (cancelled) return;
         render(st);
         sync(st, false);
         var nt = prefill(st);
@@ -621,7 +1084,13 @@
         say(nt ? "Next " + nt + " is filled in: press Enter (or click the search button). Each search can take up to a minute."
           : (s.complete ? "All searches done." : "Nothing left to search, but some searches aren't complete."), nt ? "" : (s.complete ? "ok" : "w"));
       });
-      wireButtons(function () { return st; }, function (s) { st = s; }, prefill, function () { return pending ? pending.key : null; });
+      wireButtons(
+        function () { return st; },
+        function (s) { st = s; },
+        prefill,
+        function () { return pending ? pending.key : (active ? active.key : null); },
+        function () { pending = null; active = null; prevSigs = new WeakMap(); }
+      );
     });
   }
 
