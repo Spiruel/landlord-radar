@@ -1453,6 +1453,26 @@
     // 4. Check It Yourself
     const regUrl = p.council_register_url || null;
     const fullPc = p.full_postcode || (isFullUkPostcode(p.epc_postcode) ? p.epc_postcode : (isFullUkPostcode(p.determined_postcode) ? p.determined_postcode : ""));
+    const regPostcode = fullPc || p.determined_postcode || p.postcode_outward || "";
+    const buildRegisterLookup = (baseUrl, postcode) => {
+      const pc = String(postcode || "").trim();
+      if (/\/public-register\/?$/i.test(baseUrl)) {
+        return {
+          url: pc ? `${baseUrl}?search%5Bquery%5D=${encodeURIComponent(pc)}` : baseUrl,
+          prefilled: Boolean(pc),
+          kind: "Metastreet",
+        };
+      }
+      if (/data\.leicester\.gov\.uk\/explore\/assets\/public-register-of-licenced-hmos/i.test(baseUrl)) {
+        return {
+          url: pc ? `${baseUrl}?q=${encodeURIComponent(pc)}` : baseUrl,
+          prefilled: Boolean(pc),
+          kind: "Leicester Open Data",
+        };
+      }
+      return { url: baseUrl, prefilled: false, kind: "public register" };
+    };
+    const regLookup = regUrl ? buildRegisterLookup(regUrl, regPostcode) : null;
     const hasExactCert = Boolean(!p.sv_refutation_fixed && p.epc_lmk_key && p.epc_url && String(p.epc_url).includes("/energy-certificate/"));
     const epcPostcodeUrl = fullPc
       ? `https://find-energy-certificate.service.gov.uk/find-a-certificate/search-by-postcode?postcode=${encodeURIComponent(fullPc)}`
@@ -1578,10 +1598,14 @@
             <strong>EPC Exemptions Register${fullPc ? ` (${esc(fullPc)})` : ""} ↗</strong>
             <span>${fullPc ? `Copies ${esc(fullPc)} &amp; opens GOV.UK search` : "Check if an F/G exemption was registered"}</span>
           </a>
-          ${regUrl ? `
-            <a class="verify-link" href="${esc(regUrl)}" target="_blank" rel="noopener">
-              <strong>${esc(p.council)} HMO Register ↗</strong>
-              <span>Check if licensed since ${fmtDate(p.register_snapshot_date || p.detected_at)}</span>
+          ${regLookup ? `
+            <a class="verify-link" href="${esc(regLookup.url)}" target="_blank" rel="noopener"${!regLookup.prefilled && regPostcode ? ` onclick="window.__openRegisterLookup(event, '${esc(regLookup.url)}', '${esc(regPostcode)}', '${esc(p.council)}')"` : ""}>
+              <strong>${esc(p.council)} HMO Register${regPostcode ? ` (${esc(regPostcode)})` : ""} ↗</strong>
+              <span>${regLookup.prefilled
+                ? `Prefilled ${esc(regLookup.kind)} lookup for ${esc(regPostcode)}`
+                : (regPostcode
+                  ? `Copies ${esc(regPostcode)} &amp; opens live register`
+                  : `Check if licensed since ${fmtDate(p.register_snapshot_date || p.detected_at)}`)}</span>
             </a>
           ` : ""}
           ${p.streetview_url ? `
@@ -2138,6 +2162,12 @@
     if (fullPc) {
       if (navigator.clipboard) navigator.clipboard.writeText(fullPc).catch(() => {});
       showToast(`Copied postcode "${fullPc}" — paste into GOV.UK PRS Exemptions search`);
+    }
+  };
+  window.__openRegisterLookup = (_e, _url, pc, council) => {
+    if (pc) {
+      if (navigator.clipboard) navigator.clipboard.writeText(pc).catch(() => {});
+      showToast(`Copied ${pc} — paste it into ${council || "the council"} HMO Register.`);
     }
   };
   window.__openLandlord = (name) => {

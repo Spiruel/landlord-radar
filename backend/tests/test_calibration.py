@@ -549,3 +549,21 @@ def test_authority_coverage_splits_partial_register_shortfall_from_active():
     assert cov["partial_gap_hmos"] == 5967
     assert cov["stale_effective_hmos"] == 0
     assert cov["hmo_licences_indexed"] == 1293
+
+
+def test_resolve_council_register_url_covers_metastreet_tascomi_and_verified_portals():
+    from landlord_radar.calibration import resolve_council_register_url
+
+    assert resolve_council_register_url("Barking and Dagenham") == "https://lbbd.metastreet.co.uk/public-register"
+    assert resolve_council_register_url("Southwark") == "https://southwark.metastreet.co.uk/public-register"
+    assert resolve_council_register_url("Liverpool") == "https://lar.liverpool.gov.uk/registers/index.html?fa=licence_register"
+    assert resolve_council_register_url("Bristol, City of") == "https://maps.bristol.gov.uk/pinpoint/"
+    assert resolve_council_register_url("Nottingham") == (
+        "https://www.nottinghamcity.gov.uk/information-for-residents/housing/"
+        "private-rented-accommodation/information-for-landlords/licensing-for-landlords/"
+        "mandatory-licensing-for-hmos"
+    )
+    assert resolve_council_register_url("Leicester") == "https://data.leicester.gov.uk/explore/assets/public-register-of-licenced-hmos/view/"
+    assert resolve_council_register_url("Sheffield") == "https://www.sheffield.gov.uk/housing/houses-multiple-occupation/hmo"
+    assert resolve_council_register_url("Camden") == "https://opendata.camden.gov.uk/Housing/HMO-Licensing-Register/x43g-c2rf/data_preview"
+    assert resolve_council_register_url("Unresolved") is None

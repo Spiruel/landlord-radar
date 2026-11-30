@@ -170,10 +170,32 @@ RULE_CATALOG: dict[str, dict[str, str]] = {
     },
 }
 
-# Official council HMO register pages. Only add a URL after confirming it loads
-# a real register page: every previous entry here returned 404 / "Page not
-# found", and the frontend hides the register link when no URL is known.
-COUNCIL_REGISTER_URLS: dict[str, str] = {}
+from landlord_radar.metastreet import ALL_REGISTERS, register_url
+
+
+def _build_council_register_urls() -> dict[str, str]:
+    """Build official council HMO/licensing register URLs from live-verified portals."""
+    urls: dict[str, str] = {}
+    for reg in ALL_REGISTERS:
+        if reg.available and reg.council not in urls:
+            urls[reg.council] = register_url(reg)
+    urls.update({
+        "Bristol, City of": "https://maps.bristol.gov.uk/pinpoint/",
+        "Camden": "https://opendata.camden.gov.uk/Housing/HMO-Licensing-Register/x43g-c2rf/data_preview",
+        "Leicester": "https://data.leicester.gov.uk/explore/assets/public-register-of-licenced-hmos/view/",
+        "Nottingham": (
+            "https://www.nottinghamcity.gov.uk/information-for-residents/housing/"
+            "private-rented-accommodation/information-for-landlords/licensing-for-landlords/"
+            "mandatory-licensing-for-hmos"
+        ),
+        "Sheffield": "https://www.sheffield.gov.uk/housing/houses-multiple-occupation/hmo",
+    })
+    return urls
+
+
+# Official council HMO register pages: Metastreet/Tascomi portals from metastreet.py
+# plus live-verified non-Metastreet council register portals.
+COUNCIL_REGISTER_URLS: dict[str, str] = _build_council_register_urls()
 
 TIER_RANK: dict[str, int] = {
     "likely_illegal": 3,
