@@ -171,21 +171,24 @@ def build_targets(
         norm = _key(council)
         snap_str = str(row.get("snapshot_date") or "")[:10]
         rq_info = rq_by_norm.get(norm)
-        cur_str = (rq_info or {}).get("currency_date") or (snap_str or None)
+        cur_raw = (rq_info or {}).get("currency_date")
+        cur_iso = str(cur_raw)[:10] if cur_raw else None
 
-        if cur_str:
+        # Match calibration.py & frontend: 180-day freshness gate uses snapshot_date,
+        # while register_quality mandatory completeness already reflects issue-date gaps.
+        if snap_str:
             try:
-                eff_date = dt.date.fromisoformat(str(cur_str)[:10])
-                age_days = max(0, (ref_day - eff_date).days)
-                cur_iso = eff_date.isoformat()
+                snap_date = dt.date.fromisoformat(snap_str)
+                age_days = max(0, (ref_day - snap_date).days)
+                snap_iso = snap_date.isoformat()
             except ValueError:
                 age_days = 9999
-                cur_iso = None
+                snap_iso = None
         else:
             age_days = 9999
-            cur_iso = None
+            snap_iso = None
 
-        freshness_survival, _ = register_freshness_survival(council, cur_iso, age_days)
+        freshness_survival, _ = register_freshness_survival(council, snap_iso, age_days)
 
         measured_comp = None
         if rq_info is not None:

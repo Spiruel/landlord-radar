@@ -388,9 +388,9 @@ registers:
 - path: redbridge.xlsx
   council: Redbridge
   snapshot_date: '2026-11-20'
-- path: birmingham.xlsx
-  council: Birmingham
-  snapshot_date: '2026-11-20'
+- path: stockport.xlsx
+  council: Stockport
+  snapshot_date: '2026-04-10'
 """,
         encoding="utf-8",
     )
@@ -404,24 +404,23 @@ registers:
         conn.execute(
             "CREATE TABLE licences (council VARCHAR, postcode_outward VARCHAR, scheme VARCHAR, issued DATE, snapshot_date DATE)"
         )
-        # Camden: issued every month for the last 59 months -> ~1.0 completeness, fresh currency_date -> high_confidence
-        # Redbridge: only sparse months in recent year (holes) -> partial_indexed
-        # Birmingham: recent snapshot_date in manifest, but issued dates stopped in 2025-03-31 (>180 days) -> stale_indexed
+        # Camden: issued every month for 59 months + recent snapshot -> high_confidence
+        # Redbridge: recent snapshot, sparse issued dates (holes) -> partial_indexed
+        # Stockport: snapshot_date 2026-04-10 (>180 days before 2026-11-30) -> stale_indexed
         rows = []
         y, m = 2026, 10
         for i in range(59):
             d = dt.date(y, m, 15)
-            # Camden: 20 licences every month so official count & dates completeness are high
+            # Camden: 10 licences every month so official count & dates completeness are high
             for j in range(10):
                 rows.append(("Camden", "NW1" if j % 2 == 0 else "NW5", "mandatory", d, dt.date(2026, 11, 21)))
             # Redbridge: missing most months (only 1 every 6 months, none in last 4) -> low date completeness (<0.75)
             if i >= 4 and i % 6 == 0:
                 for _ in range(3):
                     rows.append(("Redbridge", "IG1", "mandatory", d, dt.date(2026, 11, 20)))
-            # Birmingham: 2025-03-31 or older (>180d before 2026-11-30) -> stale by currency_date
-            if d <= dt.date(2025, 3, 31):
-                for _ in range(5):
-                    rows.append(("Birmingham", "B15", "mandatory", d, dt.date(2026, 11, 20)))
+            if d <= dt.date(2026, 2, 28):
+                for _ in range(3):
+                    rows.append(("Stockport", "SK1", "mandatory", d, dt.date(2026, 4, 10)))
             m -= 1
             if m == 0:
                 y -= 1
@@ -437,7 +436,7 @@ registers:
     by_loc = {t["location"]: t for t in payload["targets"]}
     assert by_loc["Camden"]["tier"] == "high_confidence"
     assert by_loc["Redbridge"]["tier"] == "partial_indexed"
-    assert by_loc["Birmingham"]["tier"] == "stale_indexed"
+    assert by_loc["Stockport"]["tier"] == "stale_indexed"
     assert by_loc["Ealing"]["tier"] == "secondary"
 
     # Observed DuckDB districts only when DuckDB has data for the indexed council (IG99 peripheral excluded)
@@ -445,7 +444,7 @@ registers:
     assert "IG99" not in by_loc
 
     locs = [t["location"] for t in payload["targets"]]
-    assert locs.index("Camden") < locs.index("Redbridge") < locs.index("Birmingham") < locs.index("Ealing")
+    assert locs.index("Camden") < locs.index("Redbridge") < locs.index("Stockport") < locs.index("Ealing")
 
     out = tmp_path / "targets.json"
     out.write_text(json.dumps(payload), encoding="utf-8")
