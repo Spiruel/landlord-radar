@@ -23,6 +23,7 @@ from config import (
     SCRAPE_SECONDARY,
     STOP_AFTER_KNOWN_PAGES,
     TARGETS_FILE,
+    TOUCH_MIN_AGE_HOURS,
     USER_AGENT,
     load_target_locations,
 )
@@ -126,6 +127,15 @@ def _is_fresh(last_seen, *, now: dt.datetime, refresh_days: int) -> bool:
     return (now - ts) < dt.timedelta(days=refresh_days)
 
 
+def _needs_touch(last_seen, *, now: dt.datetime, touch_min_age_hours: int) -> bool:
+    if touch_min_age_hours <= 0:
+        return True
+    ts = _normalise_dt(last_seen)
+    if ts is None:
+        return True
+    return (now - ts) >= dt.timedelta(hours=touch_min_age_hours)
+
+
 def scrape_location(
     target: dict | str,
     parser: PropertyParser,
@@ -138,6 +148,7 @@ def scrape_location(
     seen_this_run: set[str] | None = None,
     mode: str = "incremental",
     refresh_days: int = REFRESH_DAYS,
+    touch_min_age_hours: int = TOUCH_MIN_AGE_HOURS,
     known_pages_limit: int = STOP_AFTER_KNOWN_PAGES,
     max_pages: int | None = MAX_PAGES,
     stop_check=None,
@@ -220,9 +231,10 @@ def scrape_location(
             continue
 
         if mode == "incremental" and link in known and _is_fresh(known[link], now=now, refresh_days=refresh_days):
-            to_touch.append(link)
             counters["skipped_fresh"] += 1
-            known[link] = now
+            if _needs_touch(known[link], now=now, touch_min_age_hours=touch_min_age_hours):
+                to_touch.append(link)
+                known[link] = now
             continue
 
         print(f"Processing {location} {i}/{len(listing_links)}: {link}")
@@ -240,7 +252,6 @@ def scrape_location(
             print(f"Error processing {link}: {e}")
             counters["errors"] += 1
 
-    store.flush()
     if to_touch:
         store.touch_seen(to_touch, now=now)
 
@@ -391,6 +402,9 @@ def run_scraper(args: argparse.Namespace) -> dict:
                     stop_check=_should_stop,
                 )
                 counters["locations_attempted"] += 1
+                # Periodic checkpoint every 15 locations instead of committing on every location (saves SD wear)
+                if idx % 15 == 0:
+                    store.flush()
 
             store.flush()
             if not args.no_delta:

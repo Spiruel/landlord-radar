@@ -4,7 +4,8 @@
 # pulled back afterwards.
 #
 # Usage:
-#   scripts/sync_pi.sh push              # copy the repo to the pi
+#   scripts/sync_pi.sh push              # push lightweight scraper & register-fetch code only
+#   scripts/sync_pi.sh clean             # remove stale non-scraper bloat on pi (keeps hmo_properties.db & deltas)
 #   scripts/sync_pi.sh setup             # (first time) uv sync the scraper on the pi
 #   scripts/sync_pi.sh run               # start the scraper on the pi, backgrounded, survives SSH disconnect
 #   scripts/sync_pi.sh status            # is it still running? tails the log
@@ -29,12 +30,11 @@
 #                       scripts with an AWS WAF challenge and its robots.txt
 #                       disallows all crawling.
 #
-# What this does NOT do: install uv on the pi, or touch git history there.
-# Run `setup` once after the first `push` to create the pi's own (ARM-native
-# - .venv is never synced, see EXCLUDES below) virtualenv for the scraper.
-#
-# I can't reach raspberrypi.local from where I run, so this is written but
-# not tested against your actual pi - check `status` after your first `run`.
+# What this does NOT do: install uv on the pi, touch git history, or sync
+# local DuckDB/EPC/UPRN/Street View caches or images. `push` uses a strict
+# allowlist so only the lightweight scraper (~750 KB) and optional register-
+# refresh helper modules ever land on the pi. Run `setup` once after `push`
+# to build the pi's ARM-native virtualenv inside openrent_hmo_scraper/.venv.
 
 set -euo pipefail
 
@@ -69,33 +69,6 @@ REG_FILES=(
   data/liverpool_licence_register.csv
 )
 
-# Excludes for the push direction. Notably .venv: a virtualenv built on
-# this machine's architecture will not run on the pi's (nor vice versa) -
-# `setup` builds the pi its own. The scraper (openrent_hmo_scraper/main.py,
-# the only thing this script runs on the pi) only ever touches its own
-# hmo_properties.db - it never reads anything under data/, so every one of
-# these is dead weight on a pi's much smaller SD card/storage, not data it
-# needs: data/epc (~26GB, the EPC bulk register cache), data/
-# osopenuprn_202608_csv (~2.2GB, OS Open UPRN), and landlord_radar.duckdb*
-# (~1.2GB, this pipeline's own store - the trailing `*` also catches its
-# `.wal` write-ahead-log companion, which `data/landlord_radar.duckdb` alone
-# would not match while a connection is open). Checked with `du -sh data/*`
-# this session: these three account for essentially all of data/'s ~29GB.
-EXCLUDES=(
-  --exclude .git
-  --exclude .venv
-  --exclude __pycache__
-  --exclude .pytest_cache
-  --exclude '*.pyc'
-  --exclude .DS_Store
-  --exclude data/epc
-  --exclude data/osopenuprn_202608_csv
-  --exclude 'data/landlord_radar.duckdb*'
-  --exclude 'openrent_hmo_scraper/deltas'
-  --exclude 'openrent_hmo_scraper/hmo_properties.db*'
-  --exclude 'openrent_hmo_scraper/heartbeat.json'
-)
-
 usage() {
   sed -n '2,35p' "${BASH_SOURCE[0]}"
   exit 1
@@ -109,13 +82,71 @@ check_reachable() {
 }
 
 cmd_push() {
-  echo "Pushing $REPO_ROOT -> ${PI_TARGET}:${PI_DIR}"
+  echo "Pushing lightweight scraper allowlist -> ${PI_TARGET}:${PI_DIR}"
   check_reachable
-  ssh "${SSH_OPTS[@]}" "$PI_TARGET" "mkdir -p ${PI_DIR}"
-  # No --delete by default: safer to leave stale files on the pi than risk
-  # deleting something the exclude list didn't anticipate. Pass --delete
-  # yourself (edit the rsync call below) if you want an exact mirror.
-  rsync -avz --progress "${EXCLUDES[@]}" "${REPO_ROOT}/" "${PI_TARGET}:${PI_DIR}/"
+  ssh "${SSH_OPTS[@]}" "$PI_TARGET" \
+    "mkdir -p ${PI_DIR}/${SCRAPER_DIR}/src ${PI_DIR}/scripts ${PI_DIR}/src/landlord_radar ${PI_DIR}/data"
+
+  # 1. Scraper package & targets.json only (never pushes DBs, deltas, logs, or .venv)
+  rsync -avz --progress \
+    --exclude '__pycache__/' \
+    --exclude '*.pyc' \
+    --include 'config.py' \
+    --include 'main.py' \
+    --include 'parser.py' \
+    --include 'scraper.py' \
+    --include 'storage.py' \
+    --include 'pyproject.toml' \
+    --include 'targets.json' \
+    --include 'README.md' \
+    --include '.python-version' \
+    --include 'src/' \
+    --include 'src/**' \
+    --exclude '*' \
+    "${REPO_ROOT}/${SCRAPER_DIR}/" "${PI_TARGET}:${PI_DIR}/${SCRAPER_DIR}/"
+
+  # 2. Minimal register-refresh code for optional `registers` / `pull-registers`
+  rsync -avz "${REPO_ROOT}/scripts/acquire_council_registers.py" "${PI_TARGET}:${PI_DIR}/scripts/"
+  rsync -avz --exclude '__pycache__/' --exclude '*.pyc' --include '*.py' --exclude '*' \
+    "${REPO_ROOT}/src/landlord_radar/" "${PI_TARGET}:${PI_DIR}/src/landlord_radar/"
+  rsync -avz "${REPO_ROOT}/data/registers_manifest.yaml" "${PI_TARGET}:${PI_DIR}/data/"
+}
+
+cmd_clean() {
+  echo "Cleaning non-allowlisted bloat from ${PI_TARGET}:${PI_DIR} (preserving hmo_properties.db & deltas)..."
+  check_reachable
+  ssh "${SSH_OPTS[@]}" "$PI_TARGET" "bash -lc '
+    set -euo pipefail
+    PI_ROOT=${PI_DIR}
+    [ -d \"\$PI_ROOT\" ] || exit 0
+
+    # Remove top-level non-scraper repo bloat (docs, tests, root uv workspace, caches)
+    rm -rf \"\$PI_ROOT\"/{docs,tests,tools,scratchpad,desk,.venv,.pytest_cache,__pycache__}
+    rm -f  \"\$PI_ROOT\"/{pyproject.toml,uv.lock,README.md,CLAUDE.md,landlord-buster-post.md,fetch.sh}
+
+    # Remove unneeded scripts (keep only acquire_council_registers.py)
+    if [ -d \"\$PI_ROOT/scripts\" ]; then
+      find \"\$PI_ROOT/scripts\" -mindepth 1 -maxdepth 1 ! -name \"acquire_council_registers.py\" -exec rm -rf {} +
+    fi
+
+    # Remove all heavy DuckDB/Parquet/image/register bloat under data/ except registers_manifest.yaml
+    if [ -d \"\$PI_ROOT/data\" ]; then
+      find \"\$PI_ROOT/data\" -mindepth 1 -maxdepth 1 ! -name \"registers_manifest.yaml\" -exec rm -rf {} +
+    fi
+
+    # Remove stale backups/exports inside openrent_hmo_scraper/ while strictly preserving live scraper state
+    SCRAPER_ROOT=\"\$PI_ROOT/${SCRAPER_DIR}\"
+    if [ -d \"\$SCRAPER_ROOT\" ]; then
+      rm -rf \"\$SCRAPER_ROOT/__pycache__\"
+      rm -f  \"\$SCRAPER_ROOT\"/hmo_properties.db.bak.* \
+             \"\$SCRAPER_ROOT\"/test.db \
+             \"\$SCRAPER_ROOT\"/sample.html \
+             \"\$SCRAPER_ROOT\"/hmo_properties.csv \
+             \"\$SCRAPER_ROOT\"/hmo_properties.json
+    fi
+
+    du -sh \"\$PI_ROOT\" \"\$PI_ROOT\"/* 2>/dev/null || true
+  '"
 }
 
 cmd_setup() {
@@ -313,12 +344,13 @@ fi
 for step in "$@"; do
   case "$step" in
     push)   cmd_push ;;
+    clean)  cmd_clean ;;
     setup)  cmd_setup ;;
     run)    cmd_run ;;
     status) cmd_status ;;
     stop)   cmd_stop ;;
     pull)   cmd_pull ;;
-    pull-deltas) cmd_pull_deltas ;;
+    pull-delta|pull-deltas) cmd_pull_deltas ;;
     cron)   cmd_cron ;;
     registers)      cmd_registers ;;
     registers-cron) cmd_registers_cron ;;

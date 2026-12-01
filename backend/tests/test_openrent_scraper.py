@@ -290,14 +290,16 @@ def test_select_ordered_locations_tier_and_stalest_first():
 
 def test_scrape_location_dedup_fresh_ttl_skip_and_gone(tmp_path):
     db_path = tmp_path / "run.db"
-    u_fresh = "https://www.openrent.co.uk/property-to-rent/liverpool/5-bed-l15/300001"
+    u_very_fresh = "https://www.openrent.co.uk/property-to-rent/liverpool/5-bed-l15/300001"
+    u_touchable_fresh = "https://www.openrent.co.uk/property-to-rent/liverpool/5-bed-l15/300005"
     u_stale = "https://www.openrent.co.uk/property-to-rent/liverpool/4-bed-l15/300002"
     u_gone = "https://www.openrent.co.uk/property-to-rent/liverpool/room-l15/300003"
     u_studio = "https://www.openrent.co.uk/property-to-rent/liverpool/studio-flat-l15/300004"
 
     now = dt.datetime.now()
     with scraper_storage.PropertyStore(db_path) as store:
-        store.queue_upsert(_sample_row(u_fresh, last_seen=now - dt.timedelta(days=1)))
+        store.queue_upsert(_sample_row(u_very_fresh, last_seen=now - dt.timedelta(hours=2)))
+        store.queue_upsert(_sample_row(u_touchable_fresh, last_seen=now - dt.timedelta(days=2)))
         store.queue_upsert(_sample_row(u_stale, last_seen=now - dt.timedelta(days=20)))
         store.flush()
 
@@ -308,7 +310,7 @@ def test_scrape_location_dedup_fresh_ttl_skip_and_gone(tmp_path):
                 pass
 
             def scrape_all(self, **kwargs):
-                return [u_fresh, u_stale, u_gone, u_studio]
+                return [u_very_fresh, u_touchable_fresh, u_stale, u_gone, u_studio]
 
         fetched_urls: list[str] = []
 
@@ -324,6 +326,15 @@ def test_scrape_location_dedup_fresh_ttl_skip_and_gone(tmp_path):
             fetch_property_page=types.MethodType(fake_fetch, object()),
             parse_property=lambda url, html: _sample_row(url),
         )
+        touch_calls: list[list[str]] = []
+        orig_touch = store.touch_seen
+
+        def spy_touch(urls, now=None):
+            touch_calls.append(list(urls))
+            return orig_touch(urls, now=now)
+
+        store.touch_seen = spy_touch
+
         counters = {"saved": 0, "skipped": 0, "skipped_fresh": 0, "deduped": 0, "gone": 0, "errors": 0}
         known = store.load_known_urls()
         run_seen: set[str] = set()
@@ -339,7 +350,7 @@ def test_scrape_location_dedup_fresh_ttl_skip_and_gone(tmp_path):
             refresh_days=7,
             scraper_cls=_FakeScraper,
         )
-        # Second location sees u_fresh and u_stale again -> cross-location deduped
+        # Second location sees the same URLs again -> cross-location deduped
         scraper_main.scrape_location(
             {"location": "Liverpool", "tier": "high_confidence"},
             fake_parser,
@@ -352,12 +363,18 @@ def test_scrape_location_dedup_fresh_ttl_skip_and_gone(tmp_path):
             scraper_cls=_FakeScraper,
         )
 
-        assert fetched_urls == [u_gone, u_stale]  # priority puts room u_gone before 4-bed u_stale; u_fresh & studio skipped
+        assert fetched_urls == [u_gone, u_stale]  # room u_gone before 4-bed u_stale; fresh & studio skipped
+        assert touch_calls == [[u_touchable_fresh]]  # <24h URL did not rewrite DuckDB; 2-day-old URL touched
         assert counters["saved"] == 1
-        assert counters["skipped_fresh"] == 1
+        assert counters["skipped_fresh"] == 2
         assert counters["skipped"] == 1
         assert counters["gone"] == 1
-        assert counters["deduped"] == 4
+        assert counters["deduped"] == 5
+
+    # Verify buffered crawl_state was flushed automatically on context exit
+    with scraper_storage.PropertyStore(db_path) as verify_store:
+        st = verify_store.get_crawl_state()
+        assert "L15" in st and "Liverpool" in st
 
 
 def test_sync_scraper_targets_generates_completeness_tiers(tmp_path):

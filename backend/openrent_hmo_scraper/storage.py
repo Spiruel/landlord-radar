@@ -126,14 +126,31 @@ def load_all_properties(db_path):
         return conn.execute("SELECT * FROM properties").fetchdf().to_dict('records')
 
 
+UPSERT_CRAWL_STATE_SQL = '''
+    INSERT INTO crawl_state (
+        location, tier, last_crawled_at, last_full_crawled_at,
+        pages_scanned, listings_found, new_or_updated, last_status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (location) DO UPDATE SET
+        tier=excluded.tier,
+        last_crawled_at=excluded.last_crawled_at,
+        last_full_crawled_at=COALESCE(excluded.last_full_crawled_at, crawl_state.last_full_crawled_at),
+        pages_scanned=excluded.pages_scanned,
+        listings_found=excluded.listings_found,
+        new_or_updated=excluded.new_or_updated,
+        last_status=excluded.last_status
+'''
+
+
 class PropertyStore:
     """Persistent, batched DuckDB store for scraper runs."""
 
-    def __init__(self, db_path, batch_size: int = 25):
+    def __init__(self, db_path, batch_size: int = 100):
         self.db_path = str(db_path)
         self.batch_size = max(1, int(batch_size))
         self.conn = init_db(self.db_path)
         self._pending: list[tuple] = []
+        self._pending_crawl_state: dict[str, tuple] = {}
 
     def close(self) -> None:
         self.flush()
@@ -160,14 +177,19 @@ class PropertyStore:
         return 0
 
     def flush(self) -> int:
-        """Write any buffered property rows in a single transaction."""
-        if not self._pending:
+        """Write buffered property rows and crawl_state updates in a single transaction."""
+        if not self._pending and not self._pending_crawl_state:
             return 0
         rows = self._pending
+        state_rows = list(self._pending_crawl_state.values())
         self._pending = []
+        self._pending_crawl_state = {}
         self.conn.begin()
         try:
-            self.conn.executemany(UPSERT_PROPERTY_SQL, rows)
+            if rows:
+                self.conn.executemany(UPSERT_PROPERTY_SQL, rows)
+            if state_rows:
+                self.conn.executemany(UPSERT_CRAWL_STATE_SQL, state_rows)
             self.conn.commit()
         except Exception:
             self.conn.rollback()
@@ -201,7 +223,7 @@ class PropertyStore:
             FROM crawl_state
             """
         ).fetchall()
-        return {
+        out = {
             loc: {
                 "location": loc,
                 "tier": tier,
@@ -223,6 +245,28 @@ class PropertyStore:
                 last_status,
             ) in rows
         }
+        for loc, (
+            _loc,
+            tier,
+            ts,
+            full_ts,
+            pages_scanned,
+            listings_found,
+            new_or_updated,
+            last_status,
+        ) in self._pending_crawl_state.items():
+            prev = out.get(loc) or {}
+            out[loc] = {
+                "location": loc,
+                "tier": tier,
+                "last_crawled_at": ts,
+                "last_full_crawled_at": full_ts if full_ts is not None else prev.get("last_full_crawled_at"),
+                "pages_scanned": pages_scanned,
+                "listings_found": listings_found,
+                "new_or_updated": new_or_updated,
+                "last_status": last_status,
+            }
+        return out
 
     def record_crawl_state(
         self,
@@ -236,34 +280,18 @@ class PropertyStore:
         last_status: str = "ok",
         crawled_at: datetime.datetime | None = None,
     ) -> None:
-        """Record the outcome of crawling a single location."""
+        """Buffer the outcome of crawling a location; written on next flush() or close()."""
         ts = crawled_at or datetime.datetime.now()
         full_ts = ts if full_crawl else None
-        self.conn.execute(
-            '''
-            INSERT INTO crawl_state (
-                location, tier, last_crawled_at, last_full_crawled_at,
-                pages_scanned, listings_found, new_or_updated, last_status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (location) DO UPDATE SET
-                tier=excluded.tier,
-                last_crawled_at=excluded.last_crawled_at,
-                last_full_crawled_at=COALESCE(excluded.last_full_crawled_at, crawl_state.last_full_crawled_at),
-                pages_scanned=excluded.pages_scanned,
-                listings_found=excluded.listings_found,
-                new_or_updated=excluded.new_or_updated,
-                last_status=excluded.last_status
-            ''',
-            (
-                location,
-                tier,
-                ts,
-                full_ts,
-                pages_scanned,
-                listings_found,
-                new_or_updated,
-                last_status,
-            ),
+        self._pending_crawl_state[location] = (
+            location,
+            tier,
+            ts,
+            full_ts,
+            pages_scanned,
+            listings_found,
+            new_or_updated,
+            last_status,
         )
 
     def export_delta_parquet(self, since_ts: datetime.datetime, out_path) -> int:
