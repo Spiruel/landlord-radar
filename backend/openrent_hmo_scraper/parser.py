@@ -9,12 +9,13 @@ from config import REQUEST_DELAY, USER_AGENT
 from scraper import (
     AdaptivePacer,
     ListingGoneError,
+    _parse_retry_after,
     bs_parser_name,
     is_retryable_request_error,
     retry,
     retry_if_exception,
+    retry_wait_seconds,
     stop_after_attempt,
-    wait_exponential,
 )
 
 
@@ -34,7 +35,7 @@ class PropertyParser:
         self.timeout = timeout
 
     @retry(
-        wait=wait_exponential(multiplier=2, min=4, max=60),
+        wait=retry_wait_seconds,
         stop=stop_after_attempt(5),
         retry=retry_if_exception(is_retryable_request_error),
         reraise=True,
@@ -50,9 +51,8 @@ class PropertyParser:
         if response.status_code in (404, 410):
             raise ListingGoneError(url, response.status_code)
         if response.status_code == 429:
-            retry_after_raw = response.headers.get("Retry-After")
-            retry_after = float(retry_after_raw) if retry_after_raw and retry_after_raw.isdigit() else 60.0
-            print(f"Rate-limited (429) on {url}. Retry-After: {retry_after}s")
+            retry_after = _parse_retry_after(response)
+            print(f"Rate-limited (429) on {url}. Retry-After: {retry_after if retry_after is not None else 'unspecified (adaptive cooldown)'}")
             self.pacer.on_rate_limit(retry_after=retry_after)
             response.raise_for_status()
         if response.status_code >= 500:

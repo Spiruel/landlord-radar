@@ -1,5 +1,6 @@
 # scraper.py
 import importlib.util
+import random
 import time
 from urllib.parse import urljoin, urlencode
 
@@ -22,7 +23,6 @@ except ImportError:  # Allow running backend pytest without workspace member's v
         import functools
 
         max_attempts = stop if isinstance(stop, int) else 5
-        mult, min_wait, max_wait = wait if isinstance(wait, tuple) else (2, 2, 60)
 
         def decorator(fn):
             @functools.wraps(fn)
@@ -33,16 +33,25 @@ except ImportError:  # Allow running backend pytest without workspace member's v
                     except Exception as exc:
                         if attempt >= max_attempts or not retry(exc):
                             raise
-                        delay = sorted((min_wait, mult * (2 ** (attempt - 1)), max_wait))[1]
+
+                        class _Outcome:
+                            def exception(self):
+                                return exc
+
+                        class _State:
+                            attempt_number = attempt
+                            outcome = _Outcome()
+
+                        state = _State()
+                        if callable(wait):
+                            delay = float(wait(state))
+                        else:
+                            mult, min_wait, max_wait = wait if isinstance(wait, tuple) else (2, 2, 60)
+                            delay = sorted((min_wait, mult * (2 ** (attempt - 1)), max_wait))[1]
                         if before_sleep is not None:
-                            class _Outcome:
-                                def exception(self):
-                                    return exc
-                            class _State:
-                                attempt_number = attempt
-                                outcome = _Outcome()
-                            before_sleep(_State())
-                        time.sleep(delay)
+                            before_sleep(state)
+                        if delay > 0:
+                            time.sleep(delay)
             return wrapper
 
         return decorator
@@ -76,20 +85,48 @@ def is_retryable_request_error(exc: BaseException) -> bool:
     return isinstance(exc, requests.exceptions.RequestException)
 
 
+def retry_wait_seconds(retry_state) -> float:
+    """Wait helper for tenacity: skip extra sleep on 429 (pacer already cooled down)."""
+    exc = retry_state.outcome.exception() if getattr(retry_state, "outcome", None) else None
+    if (
+        isinstance(exc, requests.exceptions.HTTPError)
+        and getattr(exc, "response", None) is not None
+        and exc.response.status_code == 429
+    ):
+        return 0.0
+    attempt = max(1, int(getattr(retry_state, "attempt_number", 1)))
+    return min(15.0, 2.0 * (2 ** (attempt - 1)))
+
+
+def _parse_retry_after(response) -> float | None:
+    raw = response.headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        return max(0.0, float(raw))
+    except (TypeError, ValueError):
+        return None
+
+
 class AdaptivePacer:
-    """Shared request pacer that speeds up when healthy and backs off on 429/5xx."""
+    """Shared request pacer: separates one-off 429 cooldowns from steady-state delay."""
 
     def __init__(
         self,
         base_delay: float = REQUEST_DELAY,
-        min_delay: float = 1.0,
-        max_delay: float = 60.0,
+        min_delay: float = 2.0,
+        max_delay: float = 10.0,
+        cooldown_cap: float = 45.0,
+        jitter: float = 0.5,
         sleep_fn=None,
     ):
         self.base_delay = max(0.0, float(base_delay))
         self.min_delay = max(0.0, min(float(min_delay), self.base_delay)) if self.base_delay > 0 else 0.0
         self.max_delay = max(float(max_delay), self.base_delay)
+        self.cooldown_cap = max(0.0, float(cooldown_cap))
+        self.jitter = max(0.0, float(jitter)) if self.base_delay > 0 else 0.0
         self.current_delay = self.base_delay
+        self._consecutive_429 = 0
         self._success_streak = 0
         self._last_request_at = 0.0
         self._sleep = sleep_fn or time.sleep
@@ -98,34 +135,42 @@ class AdaptivePacer:
         if self.current_delay <= 0 or self._last_request_at <= 0:
             self._last_request_at = time.monotonic()
             return
+        target_delay = self.current_delay
+        if self.jitter > 0:
+            target_delay = max(0.5, target_delay + random.uniform(-self.jitter, self.jitter))
         elapsed = time.monotonic() - self._last_request_at
-        remaining = self.current_delay - elapsed
+        remaining = target_delay - elapsed
         if remaining > 0:
             self._sleep(remaining)
         self._last_request_at = time.monotonic()
 
     def on_success(self) -> None:
+        self._consecutive_429 = 0
         self._success_streak += 1
-        if self.current_delay > self.base_delay and self._success_streak >= 10:
-            self.current_delay = max(self.base_delay, self.current_delay * 0.85)
+        if self.current_delay > self.base_delay and self._success_streak >= 5:
+            self.current_delay = max(self.base_delay, round(self.current_delay - 0.5, 2))
             self._success_streak = 0
         elif self.min_delay > 0 and self._success_streak >= 25 and self.current_delay > self.min_delay:
-            self.current_delay = max(self.min_delay, self.current_delay * 0.9)
+            self.current_delay = max(self.min_delay, round(self.current_delay * 0.9, 2))
             self._success_streak = 0
 
     def on_rate_limit(self, retry_after: float | None = None) -> float:
         self._success_streak = 0
-        backoff = max(self.current_delay * 2.0, float(retry_after or 30.0))
-        self.current_delay = min(self.max_delay, max(self.base_delay, backoff))
-        wait_for = min(self.max_delay, float(retry_after)) if retry_after else self.current_delay
-        if wait_for > 0:
-            self._sleep(wait_for)
+        self._consecutive_429 += 1
+        if retry_after is not None:
+            cooldown = min(self.cooldown_cap, max(0.0, float(retry_after)))
+        else:
+            cooldown = min(self.cooldown_cap, 20.0 + (self._consecutive_429 - 1) * 10.0)
+        # Bump steady-state spacing modestly (capped at max_delay=10s) rather than locking at 60s
+        self.current_delay = min(self.max_delay, max(self.base_delay, round(self.current_delay + 1.0, 2)))
+        if cooldown > 0:
+            self._sleep(cooldown)
         self._last_request_at = time.monotonic()
         return self.current_delay
 
     def on_server_error(self) -> None:
         self._success_streak = 0
-        self.current_delay = min(self.max_delay, max(self.base_delay * 2.0, self.current_delay * 1.5))
+        self.current_delay = min(self.max_delay, round(self.current_delay + 1.5, 2))
 
 
 class OpenRentScraper:
@@ -157,7 +202,7 @@ class OpenRentScraper:
         return urljoin(self.base_url, f"{self.search_path}?{query_string}")
 
     @retry(
-        wait=wait_exponential(multiplier=2, min=REQUEST_DELAY, max=120),
+        wait=retry_wait_seconds,
         stop=stop_after_attempt(5),
         retry=retry_if_exception(is_retryable_request_error),
         reraise=True,
@@ -173,9 +218,8 @@ class OpenRentScraper:
         self.pacer.wait()
         response = self.session.get(url, timeout=self.timeout)
         if response.status_code == 429:
-            retry_after_raw = response.headers.get("Retry-After")
-            retry_after = float(retry_after_raw) if retry_after_raw and retry_after_raw.isdigit() else 60.0
-            print(f"Rate-limited (429). Retry-After: {retry_after}s")
+            retry_after = _parse_retry_after(response)
+            print(f"Rate-limited (429). Retry-After: {retry_after if retry_after is not None else 'unspecified (adaptive cooldown)'}")
             self.pacer.on_rate_limit(retry_after=retry_after)
             response.raise_for_status()
         if response.status_code >= 500:

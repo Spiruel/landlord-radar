@@ -57,11 +57,12 @@ DEFAULT_PARAMS = {
     "availability": "",           # optional availability filter
     "sort": "newest",             # sorting
 }
-REQUEST_DELAY = 2.0               # baseline seconds between requests (AdaptivePacer scales on 429/5xx)
-MAX_PAGES = None                  # max pages to scrape (set None for all)
+REQUEST_DELAY = 3.0               # baseline seconds between requests (stays below OpenRent 429 burst threshold)
+MAX_PAGES = None                  # max pages to scrape in full mode (set None for all)
+INCREMENTAL_MAX_PAGES = 5         # cap search pages per target in incremental mode
 REFRESH_DAYS = 7                  # skip re-fetching known listings seen more recently than this in incremental mode
 TOUCH_MIN_AGE_HOURS = 24          # only rewrite last_seen on known listings at most once per 24h (reduces SD wear)
-STOP_AFTER_KNOWN_PAGES = 2        # stop sort=newest pagination after N consecutive pages with zero new URLs
+STOP_AFTER_KNOWN_PAGES = 1        # stop sort=newest pagination after N consecutive pages with zero new URLs
 BATCH_SIZE = 100                  # DuckDB write batch size
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 OUTPUT_DB = "hmo_properties.db"

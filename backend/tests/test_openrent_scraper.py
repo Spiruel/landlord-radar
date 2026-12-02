@@ -215,13 +215,41 @@ def test_parser_no_retry_on_404_and_backoff_on_429():
             return _FakeResponse(429, "Slow down", headers={"Retry-After": "12"}, url=url)
         return _FakeResponse(200, "<html><h1>5 Bed House, L15</h1></html>", url=url)
 
-    pacer2 = scraper_mod.AdaptivePacer(base_delay=2.0, min_delay=1.0, max_delay=60.0, sleep_fn=sleep_calls.append)
+    pacer2 = scraper_mod.AdaptivePacer(base_delay=3.0, min_delay=2.0, max_delay=10.0, cooldown_cap=45.0, jitter=0.0, sleep_fn=sleep_calls.append)
     parser2 = scraper_parser.PropertyParser("https://www.openrent.co.uk", session=_FakeSession(handler_429_then_ok), pacer=pacer2)
     html = parser2.fetch_property_page("https://www.openrent.co.uk/property-to-rent/foo/123")
     assert "5 Bed House" in html
     assert attempts["n"] == 2
-    assert pacer2.current_delay >= 12.0
+    assert pacer2.current_delay == 4.0  # modest bump, never locked at 60s
     assert 12.0 in sleep_calls
+    # Retry-After=60 hits one-off cooldown_cap (45s) while steady-state stays <= max_delay (10s)
+    pacer2.on_rate_limit(retry_after=60.0)
+    assert sleep_calls[-1] == 45.0
+    assert pacer2.current_delay <= 10.0
+    for _ in range(10):
+        pacer2.on_success()
+    assert pacer2.current_delay == 4.0 or pacer2.current_delay <= 5.0
+
+
+def test_pacer_no_double_sleep_and_429_decays():
+    sleep_calls: list[float] = []
+    attempts = {"n": 0}
+
+    def handler_429(url: str, kwargs: dict):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            return _FakeResponse(429, "Slow down", url=url)
+        return _FakeResponse(200, "<html><h1>5 Bed House, L15</h1></html>", url=url)
+
+    pacer = scraper_mod.AdaptivePacer(base_delay=3.0, min_delay=2.0, max_delay=10.0, cooldown_cap=45.0, jitter=0.0, sleep_fn=sleep_calls.append)
+    parser = scraper_parser.PropertyParser("https://www.openrent.co.uk", session=_FakeSession(handler_429), pacer=pacer)
+    parser.fetch_property_page("https://www.openrent.co.uk/property-to-rent/foo/123")
+    # Unspecified Retry-After uses progressive 20s cooldown; retry_wait_seconds adds 0s on 429
+    assert 20.0 in sleep_calls
+    assert pacer.current_delay == 4.0
+    for _ in range(10):
+        pacer.on_success()
+    assert pacer.current_delay == 3.0
 
 
 def test_is_likely_hmo_excludes_studio_and_small_flats():
@@ -285,6 +313,22 @@ def test_select_ordered_locations_tier_and_stalest_first():
         "Liverpool",
         "Redbridge",
         "Stockport",
+    ]
+
+    # Incremental omits city-wide target when council already has observed districts; full keeps both
+    city_plus_district = [
+        {"location": "Liverpool", "tier": "high_confidence", "council": "Liverpool", "district_licences": None, "priority_score": 8.7},
+        {"location": "L15", "tier": "high_confidence", "council": "Liverpool", "district_licences": 929, "priority_score": 8.7},
+        {"location": "Cheltenham", "tier": "high_confidence", "council": "Cheltenham", "district_licences": None, "priority_score": 4.5},
+    ]
+    assert [t["location"] for t in scraper_main.select_ordered_locations(city_plus_district, {}, mode="incremental")] == [
+        "L15",
+        "Cheltenham",
+    ]
+    assert [t["location"] for t in scraper_main.select_ordered_locations(city_plus_district, {}, mode="full")] == [
+        "Liverpool",
+        "L15",
+        "Cheltenham",
     ]
 
 
@@ -370,6 +414,35 @@ def test_scrape_location_dedup_fresh_ttl_skip_and_gone(tmp_path):
         assert counters["skipped"] == 1
         assert counters["gone"] == 1
         assert counters["deduped"] == 5
+
+    # Verify incremental passes seen_this_run into scrape_all early-stop known_urls and caps max_pages=5
+    recorded_kwargs: list[dict] = []
+
+    class _SpyScraper:
+        last_pages_scanned = 1
+
+        def __init__(self, **kwargs):
+            pass
+
+        def scrape_all(self, **kwargs):
+            recorded_kwargs.append(kwargs)
+            return []
+
+    seen_url = "https://www.openrent.co.uk/property-to-rent/liverpool/5-bed-l15/999001"
+    with scraper_storage.PropertyStore(db_path) as spy_store:
+        dummy_parser = types.SimpleNamespace(session=None, pacer=None)
+        scraper_main.scrape_location(
+            {"location": "L7", "tier": "high_confidence"},
+            dummy_parser,
+            spy_store,
+            {"saved": 0, "skipped": 0, "skipped_fresh": 0, "deduped": 0, "gone": 0, "errors": 0},
+            known_urls={},
+            seen_this_run={seen_url},
+            mode="incremental",
+            scraper_cls=_SpyScraper,
+        )
+    assert recorded_kwargs[0]["max_pages"] == scraper_config.INCREMENTAL_MAX_PAGES
+    assert seen_url in recorded_kwargs[0]["known_urls"]
 
     # Verify buffered crawl_state was flushed automatically on context exit
     with scraper_storage.PropertyStore(db_path) as verify_store:

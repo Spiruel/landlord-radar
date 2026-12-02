@@ -16,6 +16,7 @@ from config import (
     DEFAULT_PARAMS,
     DELTA_DIR,
     HEARTBEAT_FILE,
+    INCREMENTAL_MAX_PAGES,
     MAX_PAGES,
     OUTPUT_DB,
     REFRESH_DAYS,
@@ -86,6 +87,7 @@ def select_ordered_locations(
     *,
     tier_filter: str = "high_confidence",
     max_locations: int | None = None,
+    mode: str = "incremental",
 ) -> list[dict]:
     """Order scrape targets tier-first, uncrawled-first, stalest-first, then highest priority_score."""
     if tier_filter in ("high_confidence", "active_indexed"):
@@ -100,6 +102,17 @@ def select_ordered_locations(
         allowed = {"high_confidence", "active_indexed", "partial_indexed", "stale_indexed", "secondary"}
 
     filtered = [t for t in targets if t.get("tier", "secondary") in allowed]
+    if mode == "incremental":
+        councils_with_districts = {
+            t.get("council")
+            for t in filtered
+            if t.get("council") and t.get("district_licences") is not None
+        }
+        filtered = [
+            t
+            for t in filtered
+            if not (t.get("council") in councils_with_districts and t.get("district_licences") is None)
+        ]
 
     def _sort_key(item: tuple[int, dict]):
         idx, entry = item
@@ -134,6 +147,17 @@ def _needs_touch(last_seen, *, now: dt.datetime, touch_min_age_hours: int) -> bo
     if ts is None:
         return True
     return (now - ts) >= dt.timedelta(hours=touch_min_age_hours)
+
+
+class _CombinedKnown:
+    """Zero-copy membership view over known DB URLs + URLs already seen in this run."""
+
+    def __init__(self, known: dict, run_seen: set[str]):
+        self.known = known
+        self.run_seen = run_seen
+
+    def __contains__(self, url: object) -> bool:
+        return url in self.known or url in self.run_seen
 
 
 def scrape_location(
@@ -174,11 +198,13 @@ def scrape_location(
     known = known_urls if known_urls is not None else {}
     run_seen = seen_this_run if seen_this_run is not None else set()
     early_stop = known_pages_limit if mode == "incremental" and known_pages_limit > 0 else None
+    effective_max_pages = INCREMENTAL_MAX_PAGES if (mode == "incremental" and max_pages is None) else max_pages
+    early_stop_known = _CombinedKnown(known, run_seen) if early_stop else None
 
     try:
         listing_links = scraper.scrape_all(
-            max_pages=max_pages,
-            known_urls=known if early_stop else None,
+            max_pages=effective_max_pages,
+            known_urls=early_stop_known,
             stop_after_known_pages=early_stop,
             eligible_fn=is_likely_hmo,
             stop_check=stop_check,
@@ -367,6 +393,7 @@ def run_scraper(args: argparse.Namespace) -> dict:
                 crawl_state,
                 tier_filter=args.tier,
                 max_locations=args.max_locations,
+                mode=args.mode,
             )
             print(f"Loaded {len(known_urls)} known listing(s); queued {len(ordered)} location(s) (tier={args.tier}).")
             if ordered:

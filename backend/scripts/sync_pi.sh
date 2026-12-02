@@ -167,7 +167,7 @@ cmd_run() {
       echo \"Already running (PID \$(cat ${PIDFILE##*/})). Use stop first if you want to restart.\"
       exit 1
     fi
-    nohup env PYTHONUNBUFFERED=1 uv run main.py ${SCRAPER_ARGS} > ${LOGFILE##*/} 2>&1 < /dev/null &
+    nohup /usr/bin/flock -n ${PI_DIR}/${SCRAPER_DIR}/scraper.lock bash -lc \"export PATH=\\\"\\\$HOME/.local/bin:\\\$PATH\\\"; cd ${PI_DIR}/${SCRAPER_DIR} && exec env PYTHONUNBUFFERED=1 uv run main.py ${SCRAPER_ARGS} > ${LOGFILE##*/} 2>&1\" < /dev/null >/dev/null 2>&1 &
     disown
     echo \$! > ${PIDFILE##*/}
     echo \"Started, PID \$(cat ${PIDFILE##*/})\"
@@ -178,8 +178,14 @@ cmd_status() {
   check_reachable
   ssh "${SSH_OPTS[@]}" "$PI_TARGET" "bash -lc '
     cd ${PI_DIR}/${SCRAPER_DIR}
+    ACTIVE_PID=\"\"
     if [ -f ${PIDFILE##*/} ] && kill -0 \"\$(cat ${PIDFILE##*/})\" 2>/dev/null; then
-      echo \"Running, PID \$(cat ${PIDFILE##*/})\"
+      ACTIVE_PID=\"\$(cat ${PIDFILE##*/})\"
+    else
+      ACTIVE_PID=\"\$(pgrep -f \"[o]penrent_hmo_scraper/.venv/bin/python.*main.py\" | head -n 1 || true)\"
+    fi
+    if [ -n \"\$ACTIVE_PID\" ]; then
+      echo \"Running, PID \$ACTIVE_PID\"
     else
       echo \"Not running.\"
     fi
@@ -196,8 +202,14 @@ cmd_stop() {
   check_reachable
   ssh "${SSH_OPTS[@]}" "$PI_TARGET" "bash -lc '
     cd ${PI_DIR}/${SCRAPER_DIR}
+    STOP_PIDS=\"\"
     if [ -f ${PIDFILE##*/} ] && kill -0 \"\$(cat ${PIDFILE##*/})\" 2>/dev/null; then
-      kill \"\$(cat ${PIDFILE##*/})\" && echo \"Stopped.\"
+      STOP_PIDS=\"\$(cat ${PIDFILE##*/})\"
+    else
+      STOP_PIDS=\"\$(pgrep -f \"[o]penrent_hmo_scraper/.venv/bin/python.*main.py\" || true)\"
+    fi
+    if [ -n \"\$STOP_PIDS\" ]; then
+      kill \$STOP_PIDS && echo \"Stopped PID(s): \$STOP_PIDS\"
     else
       echo \"Not running.\"
     fi
@@ -208,8 +220,8 @@ cmd_cron() {
   echo "Setting up 6-hourly high-confidence incremental + weekly active full cron jobs on the Pi..."
   check_reachable
   ssh "${SSH_OPTS[@]}" "$PI_TARGET" "bash -lc '
-    CRON_INC=\"0 */6 * * * bash -lc \\\"cd ${PI_DIR}/${SCRAPER_DIR} && env PYTHONUNBUFFERED=1 uv run main.py --mode incremental --tier high_confidence --max-runtime-min 180 > ${LOGFILE##*/} 2>&1\\\"\"
-    CRON_FULL=\"0 2 * * 0 bash -lc \\\"cd ${PI_DIR}/${SCRAPER_DIR} && env PYTHONUNBUFFERED=1 uv run main.py --mode full --tier active > ${LOGFILE##*/} 2>&1\\\"\"
+    CRON_INC=\"0 */6 * * * /usr/bin/flock -n ${PI_DIR}/${SCRAPER_DIR}/scraper.lock bash -lc \\\"export PATH=\\\\\\\"\\\$HOME/.local/bin:\\\$PATH\\\\\\\"; cd ${PI_DIR}/${SCRAPER_DIR} && exec env PYTHONUNBUFFERED=1 uv run main.py --mode incremental --tier high_confidence --max-runtime-min 180 > ${LOGFILE##*/} 2>&1\\\"\"
+    CRON_FULL=\"0 2 * * 0 /usr/bin/flock -n ${PI_DIR}/${SCRAPER_DIR}/scraper.lock bash -lc \\\"export PATH=\\\\\\\"\\\$HOME/.local/bin:\\\$PATH\\\\\\\"; cd ${PI_DIR}/${SCRAPER_DIR} && exec env PYTHONUNBUFFERED=1 uv run main.py --mode full --tier active > ${LOGFILE##*/} 2>&1\\\"\"
     (crontab -l 2>/dev/null | grep -v \"uv run main.py\"; echo \"\$CRON_INC\"; echo \"\$CRON_FULL\") | crontab -
     echo \"Cron jobs installed (6-hourly high_confidence incremental + Sunday 02:00 active full).\"
     echo \"Current crontab:\"
