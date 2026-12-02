@@ -1587,6 +1587,8 @@ class CandidateSeed:
 SEED_WINDOW_HOUSES = 3  # houses either side of each seed, same side of the street
 SEED_MAX_DIST_M = 250.0  # seeds further than this from the advert pin are ignored
 SEED_MAX_CANDIDATES = 24
+WIDE_SWEEP_MAX_EXTRA_HOUSES = 48  # second-pass expansion along the same street when the +-3 seed window misses
+WIDE_SWEEP_MAX_EXTRA_PANOS = 24
 
 
 def _licences_has_scheme(conn: duckdb.DuckDBPyConnection) -> bool:
@@ -1764,6 +1766,39 @@ def seeded_candidate_houses(
     return ordered[:limit]
 
 
+def expanded_street_candidates(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    street_key: str,
+    postcode_outward: str,
+    pin_lat: float,
+    pin_lng: float,
+    exclude_uprns: set[str],
+    default_step: int = 2,
+    limit: int = WIDE_SWEEP_MAX_EXTRA_HOUSES,
+) -> list[dict[str, Any]]:
+    """Remaining numbered houses on the same street (nearest to the advert pin first),
+    used as a second-pass sweep when the initial +-3 seed window finds no clear match.
+    """
+    if not street_key or not postcode_outward or limit <= 0:
+        return []
+    houses = _street_houses(conn, street_key, postcode_outward)
+    rem: list[dict[str, Any]] = []
+    for h in houses:
+        uid = str(h["uprn"])
+        if uid in exclude_uprns:
+            continue
+        rem.append({
+            **h,
+            "uprn": uid,
+            "seeds": [],
+            "step": default_step,
+            "dist_m": _haversine_m(pin_lat, pin_lng, float(h["lat"]), float(h["lng"])),
+        })
+    rem.sort(key=lambda h: (h["dist_m"], h["door"]))
+    return rem[:limit]
+
+
 def sweep_street_houses(
     pano_graph: StreetViewPanoGraph,
     houses: list[dict[str, Any]],
@@ -1775,6 +1810,7 @@ def sweep_street_houses(
     client: requests.Session | None = None,
     max_pano_dist_m: float = 35.0,
     max_extra_panos: int = 4,
+    existing_views: list[SweepFrontage] | None = None,
 ) -> list[SweepFrontage]:
     """View each house from the nearest panorama, aimed at it, and score it against the advert photo.
 
@@ -1788,6 +1824,13 @@ def sweep_street_houses(
     frames them.
     """
     panos = [(pano_graph.panoid, pano_graph.lat, pano_graph.lng)] + [(n.panoid, n.lat, n.lng) for n in pano_graph.neighbors]
+    prior = list(existing_views or ())
+    if prior:
+        seen_panos = {p[0] for p in panos}
+        for ev in prior:
+            if ev.panoid and ev.panoid not in seen_panos:
+                seen_panos.add(ev.panoid)
+                panos.append((ev.panoid, ev.lat, ev.lng))
     extra = 0
     out: list[SweepFrontage] = []
     for h in houses:
@@ -1803,7 +1846,7 @@ def sweep_street_houses(
         if dist > max_pano_dist_m:
             continue
         heading = _compass_bearing_deg(plat, plng, hlat, hlng)
-        if any(o.panoid == pid and _angular_diff_deg(o.heading_deg, heading) < 3.0 for o in out):
+        if any(o.panoid == pid and _angular_diff_deg(o.heading_deg, heading) < 3.0 for o in (*prior, *out)):
             continue  # the same view as a house already compared: one building, not a rival
         save_path = cache_dir / f"sweep_house_{h['uprn']}.jpg"
         img = fetch_streetview_perspective(pid, heading_deg=heading, pitch_deg=pitch_deg, save_path=save_path, client=client)
@@ -2377,38 +2420,87 @@ def verify_listing_via_streetview(
         sweep_winner: SweepFrontage | None = None
         door_number_confirmed = False
         if street_sweep and has_exterior and best_ext_img is not None and not is_confirmed_frontage:
-            sweep = house_views
-            if trained is not None:
-                order = sorted(range(len(sweep)), key=lambda i: -trained["posterior"][i])
-                ranked = [sweep[i] for i in order]
-                winner = sweep[trained["confirmed"]] if trained["confirmed"] is not None else None
-                runner_up = ranked[1].similarity if len(ranked) > 1 else None
-            else:
-                winner, runner_up = pick_sweep_match(sweep, other_similarities=[])
-                ranked = sorted(sweep, key=lambda x: -x.similarity)
-            number_view = None
-            if door_pick is not None:
-                number_view = next((v for v in sweep if v.uprn == str(door_pick[1]["uprn"])), None) or next(
-                    (v for v in sweep if v.door == int(door_pick[0]["number"])
-                     and v.street_key == door_pick[1]["street_key"]), None)
-            if number_view is not None:
-                others = [v.similarity for v in sweep if v is not number_view and v.similarity == v.similarity]
-                best_other = max(others) if others else None
-                contradicted = number_view.similarity < REFUTE_MAX_SIMILARITY or (
-                    best_other is not None and number_view.similarity - best_other < REFUTE_MARGIN)
-                if not contradicted:
-                    winner, runner_up = number_view, best_other
-                    ranked = [number_view] + sorted((v for v in sweep if v is not number_view),
+            def _rank_sweep(
+                views: list[SweepFrontage],
+                trained_state: dict[str, Any] | None,
+            ) -> tuple[SweepFrontage | None, float | None, list[SweepFrontage], SweepFrontage | None]:
+                if trained_state is not None:
+                    order = sorted(range(len(views)), key=lambda i: -trained_state["posterior"][i])
+                    ranked_v = [views[i] for i in order]
+                    win_v = views[trained_state["confirmed"]] if trained_state["confirmed"] is not None else None
+                    ru_v = ranked_v[1].similarity if len(ranked_v) > 1 else None
+                else:
+                    win_v, ru_v = pick_sweep_match(views, other_similarities=[])
+                    ranked_v = sorted(views, key=lambda x: -x.similarity)
+                num_v = None
+                if door_pick is not None:
+                    num_v = next((v for v in views if v.uprn == str(door_pick[1]["uprn"])), None) or next(
+                        (v for v in views if v.door == int(door_pick[0]["number"])
+                         and v.street_key == door_pick[1]["street_key"]), None)
+                if num_v is not None:
+                    others = [v.similarity for v in views if v is not num_v and v.similarity == v.similarity]
+                    best_other = max(others) if others else None
+                    contradicted = num_v.similarity < REFUTE_MAX_SIMILARITY or (
+                        best_other is not None and num_v.similarity - best_other < REFUTE_MARGIN)
+                    if not contradicted:
+                        win_v, ru_v = num_v, best_other
+                        ranked_v = [num_v] + sorted((v for v in views if v is not num_v),
                                                     key=lambda x: -x.similarity)
+                return win_v, ru_v, ranked_v, num_v
+
+            sweep = house_views
+            winner, runner_up, ranked, number_view = _rank_sweep(sweep, trained)
+            widened_sweep = False
+            if winner is None and stored_street and stored_outward:
+                extra_houses = expanded_street_candidates(
+                    conn,
+                    street_key=stored_street,
+                    postcode_outward=stored_outward,
+                    pin_lat=pin_lat,
+                    pin_lng=pin_lng,
+                    exclude_uprns={str(h["uprn"]) for h in houses} | {str(v.uprn) for v in house_views if v.uprn},
+                    default_step=int(houses[0].get("step", 2)) if houses else 2,
+                )
+                if extra_houses:
+                    extra_views = sweep_street_houses(
+                        pano_graph, extra_houses, openrent_exterior_image=best_ext_img, pitch_deg=pitch,
+                        vision_model=model, cache_dir=listing_cache, client=http,
+                        max_extra_panos=WIDE_SWEEP_MAX_EXTRA_PANOS, existing_views=house_views,
+                    )
+                    if extra_views:
+                        widened_sweep = True
+                        house_views = house_views + extra_views
+                        house_views, trained_cal = apply_trained_scores(house_views, best_ext_img)
+                        if trained_cal is not None:
+                            trained = trained_decision(
+                                house_views, target_uprn=target_uprn, target_door=target_door, cal=trained_cal,
+                            )
+                        cluster_info = candidate_cluster_summary(conn, house_views)
+                        other_views = [
+                            v for v in house_views
+                            if not ((target_uprn and v.uprn == target_uprn) or (target_door is not None and v.door == target_door))
+                        ]
+                        hardest = max(other_views, key=lambda v: v.similarity, default=None)
+                        if hardest is not None:
+                            contrast_panoid = hardest.panoid
+                            contrast_address = hardest.address or (f"door {hardest.door}" if hardest.door is not None else None)
+                            if hardest.image_path and Path(hardest.image_path).exists():
+                                (listing_cache / "contrast_sv.jpg").write_bytes(Path(hardest.image_path).read_bytes())
+                            contrast_sim = hardest.similarity
+                            contrast_margin = round(target_sim - contrast_sim, 4) if target_sim is not None else None
+                        sweep = house_views
+                        winner, runner_up, ranked, number_view = _rank_sweep(sweep, trained)
+
             seed_desc = ", ".join(
                 f"{src} {', '.join(str(x.door) for x in seeds if x.source == src)}"
                 for src in dict.fromkeys(x.source for x in seeds)
             )
+            sweep_prefix = "STREET SWEEP (expanded along street)" if widened_sweep else "STREET SWEEP"
             sweep_note = (
-                (f"STREET SWEEP: compared the advert photo with {len(sweep)} houses: the doors the evidence "
+                (f"{sweep_prefix}: compared the advert photo with {len(sweep)} houses: the doors the evidence "
                  f"points at ({seed_desc}) and up to {SEED_WINDOW_HOUSES} either side"
                  if seeds else
-                 f"STREET SWEEP: compared the advert photo with {len(sweep)} houses on the street within "
+                 f"{sweep_prefix}: compared the advert photo with {len(sweep)} houses on the street within "
                  f"{sweep_radius_m:.0f} m")
                 + (f" (best {ranked[0].address or ranked[0].door} S={ranked[0].similarity:.3f}" if ranked else "")
                 + (f", next {ranked[1].address or ranked[1].door} S={ranked[1].similarity:.3f})" if len(ranked) > 1 else (")" if ranked else ""))

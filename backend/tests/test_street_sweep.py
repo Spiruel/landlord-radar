@@ -35,3 +35,42 @@ def test_first_suggested_house_counts_as_competition():
 def test_a_single_image_with_nothing_to_beat_is_not_a_match():
     winner, _ = pick_sweep_match([_f(0.95)], other_similarities=[])
     assert winner is None
+
+
+def test_expanded_street_candidates_returns_remaining_houses_nearest_pin_first():
+    import duckdb
+    from landlord_radar.streetview import expanded_street_candidates
+
+    conn = duckdb.connect()
+    try:
+        conn.execute(
+            "CREATE TABLE epc_records (uprn VARCHAR, street_key VARCHAR, primary_number INTEGER, "
+            "number_suffix VARCHAR, postcode_outward VARCHAR, address_raw VARCHAR, current_band VARCHAR, lodgement_date DATE)"
+        )
+        conn.execute("CREATE TABLE uprn_points (uprn VARCHAR, lat DOUBLE, lng DOUBLE)")
+        rows = [
+            ("u1", 10, 51.4840, -2.5550),
+            ("u2", 20, 51.4842, -2.5554),
+            ("u3", 48, 51.4843, -2.5557),  # already checked
+            ("u4", 5, 51.4846, -2.5565),
+        ]
+        for uid, door, lat, lng in rows:
+            conn.execute(
+                "INSERT INTO epc_records VALUES (?, 'barkleys hill', ?, NULL, 'BS16', ?, 'D', DATE '2022-01-01')",
+                [uid, door, f"{door} Barkleys Hill"],
+            )
+            conn.execute("INSERT INTO uprn_points VALUES (?, ?, ?)", [uid, lat, lng])
+
+        res = expanded_street_candidates(
+            conn,
+            street_key="barkleys hill",
+            postcode_outward="BS16",
+            pin_lat=51.48425,
+            pin_lng=-2.5555,
+            exclude_uprns={"u3"},
+            limit=2,
+        )
+        assert [r["uprn"] for r in res] == ["u2", "u1"]
+        assert "u3" not in [r["uprn"] for r in res]
+    finally:
+        conn.close()

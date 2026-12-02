@@ -1112,6 +1112,7 @@
 
     const tSim = simPct(sv.target_similarity);
     const cSim = simPct(sv.contrast_similarity);
+    const sweep = sv.sweep_summary && sv.sweep_summary.houses_checked > 1 ? sv.sweep_summary : null;
     let contrastLine = "";
     if (showPhotos && isSvConfirmed(p) && confirmBasis(p) === "number") {
       const photoLeads = sv.contrast_margin != null && sv.contrast_margin > 0;
@@ -1128,9 +1129,17 @@
       contrastLine = looksMoreLikeNeighbour
         ? `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)}, the house first suggested for this advert, and ${cSim} similar to ${esc(neighbour)}. It looks more like the neighbour than the suggested house, so ${esc(svAddr)} is ruled out.`
         : `The advert photo is only ${tSim} similar to Street View of ${esc(svAddr)}, the house first suggested for this advert (${cSim} for ${esc(neighbour)}). A photo has to be at least 55% similar before we even consider it a possible match, and 78% with a clear lead over the neighbour to confirm it, so ${esc(svAddr)} is ruled out.`;
-      contrastLine += ` We don't name another house instead, so the location stays at street level.`;
+      if (sweep) {
+        const bSim = simPct(sweep.best_similarity) || cSim;
+        const sSim = simPct(sweep.second_similarity);
+        contrastLine += ` We also compared the advert photo against ${sweep.houses_checked} candidate houses along the street${sweep.expanded_street ? " (expanding beyond the map pin)" : ""} and none matched clearly enough to confirm${bSim ? ` (closest was ${bSim}${sSim ? ` vs ${sSim} for the next closest` : ""})` : ""}, so we don't name another house and the location stays at street level.`;
+      } else {
+        contrastLine += ` We don't name another house instead, so the location stays at street level.`;
+      }
     } else if (showPhotos && isLookAlike) {
-      contrastLine = `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)} and ${cSim} similar to ${esc(neighbour)}. To confirm a house we need at least 78% similarity and a clear lead over the neighbour, so this isn't enough to say which house it is. The location stays at street level.`;
+      contrastLine = sweep
+        ? `We compared the advert photo against ${sweep.houses_checked} candidate houses along the street${sweep.expanded_street ? " (expanding beyond the map pin)" : ""} (${tSim} for ${esc(svAddr)} vs ${cSim} for ${esc(neighbour)}). To confirm a house we need at least 78% similarity and a clear lead over the next closest house, so this isn't enough to say which house it is. The location stays at street level.`
+        : `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)} and ${cSim} similar to ${esc(neighbour)}. To confirm a house we need at least 78% similarity and a clear lead over the neighbour, so this isn't enough to say which house it is. The location stays at street level.`;
     }
     const glowNote = sv.match_regions
       ? `<label class="sv-glow-toggle"><input type="checkbox"${isRuledOut ? "" : " checked"} onchange="this.closest('.expand-body').classList.toggle('sv-glow-off', !this.checked)"> Show matching regions</label>
@@ -1223,6 +1232,7 @@
         <div class="sv-metric-pill"><span>Camera Ray Offset</span><strong>${sv.ray_lateral_offset_m != null ? sv.ray_lateral_offset_m + " m" : "Street ray"}</strong></div>
         <div class="sv-metric-pill"><span>Frontage Match</span><strong>${sv.target_similarity != null ? (sv.target_similarity * 100).toFixed(1) + "%" : (sv.has_exterior_photo ? "N/A" : "Interior only")}</strong></div>
         <div class="sv-metric-pill"><span>Margin vs Neighbour</span><strong>${marginStr}</strong></div>
+        ${sweep ? `<div class="sv-metric-pill"><span>Houses Checked</span><strong>${sweep.houses_checked}</strong></div>` : ""}
         <div class="sv-metric-pill"><span>House Confidence</span><strong>${idDelta}</strong></div>
       </div>
     `;
@@ -1231,7 +1241,7 @@
     const summaryNote = sv.status === "refuted_wrong_uprn" && runShown
       ? `<div class="sv-summary-box"><strong>No single house matched:</strong> the photo didn't match the first house suggested for this advert, but Street View narrowed it to the next-door houses shown above. We don't name one of them, so the location stays at street level (<strong>${esc(dispAddr)}</strong>).</div>`
       : sv.status === "refuted_wrong_uprn"
-      ? `<div class="sv-summary-box"><strong>Candidate door ruled out:</strong> Street View matching ruled out the first candidate door, so the location stays at street level (<strong>${esc(dispAddr)}</strong>). ${(p.flag_kinds || []).some((k) => k.startsWith("no_licence_"))
+      ? `<div class="sv-summary-box"><strong>Candidate door ruled out:</strong> Street View matching ruled out the first candidate door${sweep ? ` and compared ${sweep.houses_checked} candidate houses along the street without a clear match` : ""}, so the location stays at street level (<strong>${esc(dispAddr)}</strong>). ${(p.flag_kinds || []).some((k) => k.startsWith("no_licence_"))
           ? "The licence alert still stands because no building on this street holds a matching HMO licence."
           : "The remaining alert is about the advert itself, so it doesn't depend on which house it is."}</div>`
       : "";

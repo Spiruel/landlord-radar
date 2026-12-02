@@ -1908,8 +1908,30 @@ def sanitise_public_payload(
             p["cluster_id"] = f"alias:{p['agent_name']}"
         if p.get("evidence"):
             p["evidence"] = [_scrub_text(str(item)) for item in p["evidence"]]
-        # The candidate list stays private; a door run that carries a finding is published
-        # with its houses' Street View photos, so the claim can be checked by eye.
+        # The candidate list stays private; export only a non-identifying sweep count/score summary
+        # alongside any door run that carries a finding.
+        raw_cluster = sv.get("candidate_cluster")
+        if isinstance(raw_cluster, str):
+            try:
+                raw_cluster = json.loads(raw_cluster)
+            except Exception:
+                raw_cluster = None
+        if isinstance(raw_cluster, dict) and raw_cluster.get("candidates"):
+            cands_sorted = sorted(
+                raw_cluster["candidates"],
+                key=lambda c: float(c.get("similarity") or -1.0),
+                reverse=True,
+            )
+            n_checked = int(raw_cluster.get("n_candidates") or len(cands_sorted))
+            sweep_summary: dict[str, Any] = {
+                "houses_checked": n_checked,
+                "expanded_street": "expanded along street" in str(sv.get("evidence_summary") or "").lower(),
+            }
+            if cands_sorted and cands_sorted[0].get("similarity") is not None:
+                sweep_summary["best_similarity"] = round(float(cands_sorted[0]["similarity"]), 4)
+            if len(cands_sorted) > 1 and cands_sorted[1].get("similarity") is not None:
+                sweep_summary["second_similarity"] = round(float(cands_sorted[1]["similarity"]), 4)
+            sv["sweep_summary"] = sweep_summary
         run_note = next((f.get("identity_note") for f in active_flags
                          if str(f.get("identity_note") or "").startswith("Street View narrows")), None)
         run = public_door_run(sv, run_note) if run_note and sv.get("candidate_cluster") else None

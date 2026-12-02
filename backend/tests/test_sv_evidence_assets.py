@@ -178,6 +178,46 @@ def test_sky_cut_row_cuts_only_mostly_sky_rows():
     assert sky_cut_row(m) == int(100 * MAX_CUT)
 
 
+def test_sanitise_public_payload_exports_sweep_summary_and_strips_candidate_cluster():
+    from landlord_radar.calibration import sanitise_public_payload
+
+    cluster = json.dumps({
+        "n_candidates": 4,
+        "candidates": [
+            {"door": 58, "address": "58 Test St", "uprn": "u1", "similarity": 0.6193},
+            {"door": 56, "address": "56 Test St", "uprn": "u2", "similarity": 0.5782},
+            {"door": 48, "address": "48 Test St", "uprn": "u3", "similarity": 0.5673},
+            {"door": 46, "address": "46 Test St", "uprn": "u4", "similarity": 0.4969},
+        ],
+    })
+    raw = {
+        "properties": [{
+            "listing_id": "openrent-999999",
+            "verdict_tier": "likely_illegal",
+            "p_calibrated": 0.80,
+            "p_statutory": 0.80,
+            "address": "Test St, BS16",
+            "full_postcode": "BS16 1AA",
+            "calibrated_flags": [{"kind": "no_licence_mandatory", "label": "No HMO Licence", "p_joint": 0.80}],
+            "sv_verification": {
+                "status": "refuted_wrong_uprn",
+                "has_exterior_photo": True,
+                "candidate_cluster": cluster,
+                "evidence_summary": "STREET SWEEP (expanded along street): compared the advert photo with 4 houses",
+            },
+        }],
+    }
+    pub = sanitise_public_payload(raw)
+    sv = pub["properties"][0]["sv_verification"]
+    assert "candidate_cluster" not in sv
+    assert sv["sweep_summary"] == {
+        "houses_checked": 4,
+        "expanded_street": True,
+        "best_similarity": 0.6193,
+        "second_similarity": 0.5782,
+    }
+
+
 def test_matching_regions_leave_sky_out(monkeypatch):
     import numpy as np
     import pytest
