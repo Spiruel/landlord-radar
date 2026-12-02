@@ -634,4 +634,59 @@ def test_classify_frontage_comparison_thresholds() -> None:
     assert partial_neg is False
 
 
+def test_classify_exterior_photo_huggingface_balanced_max_logit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Balanced 3-prompt groups take max logit per class before softmax so multiple phrasings do not inflate priors."""
+    from types import SimpleNamespace
+    import torch
+    from landlord_radar import streetview as sv
+
+    captured: dict[str, object] = {}
+
+    class _StubProcessor:
+        def __call__(self, *, text, images, return_tensors, padding):
+            captured["prompts"] = list(text)
+            return {"pixel_values": images}
+
+    class _StubModel:
+        def __init__(self) -> None:
+            self.logits: list[float] = [0.0] * 12
+
+        def __call__(self, **kwargs):
+            return SimpleNamespace(logits_per_image=torch.tensor([self.logits], dtype=torch.float32))
+
+    stub_model = _StubModel()
+    stub_proc = _StubProcessor()
+    monkeypatch.setattr(sv, "get_huggingface_clip_model", lambda: (stub_model, stub_proc))
+
+    img = _make_exterior_brick_house_image()
+
+    # 1. UK street-view house with front door/driveway (index 1) wins cleanly
+    stub_model.logits = [18.0, 28.0, 20.0, 21.0, 21.0, 19.0, 15.0, 14.0, 14.0, 12.0, 12.0, 12.0]
+    res = sv.classify_exterior_photo_huggingface(img)
+    assert res is not None
+    assert len(captured["prompts"]) == 12
+    front_prob, reason = res
+    assert front_prob > 0.80
+    assert "front_frontage=" in reason
+
+    # 2. Rear garden/patio wins -> capped at <= 0.15 with rear rejection reason
+    stub_model.logits = [20.0, 21.0, 19.0, 24.0, 29.0, 22.0, 16.0, 15.0, 15.0, 12.0, 12.0, 12.0]
+    front_prob, reason = sv.classify_exterior_photo_huggingface(img)
+    assert front_prob <= 0.15
+    assert "rejected back garden/rear photo" in reason
+
+    # 3. Graphic / floorplan / EPC wins -> capped at <= 0.05 with graphic rejection reason
+    stub_model.logits = [18.0, 19.0, 18.0, 17.0, 17.0, 17.0, 16.0, 16.0, 16.0, 28.0, 22.0, 20.0]
+    front_prob, reason = sv.classify_exterior_photo_huggingface(img)
+    assert front_prob <= 0.05
+    assert "rejected plan/chart/graphic" in reason
+
+    # 4. Kitchen/bathroom interior wins -> interior reason and front_prob < 0.10
+    stub_model.logits = [18.0, 19.0, 18.0, 17.0, 17.0, 17.0, 22.0, 29.0, 24.0, 12.0, 12.0, 12.0]
+    front_prob, reason = sv.classify_exterior_photo_huggingface(img)
+    assert front_prob < 0.10
+    assert "interior=" in reason
+
+
+
 

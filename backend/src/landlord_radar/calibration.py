@@ -106,7 +106,7 @@ RULE_CATALOG: dict[str, dict[str, str]] = {
         ),
     },
     "discriminatory_terms": {
-        "category": "statutory",
+        "category": "advisory",
         "family": "equality",
         "scope": "advert",
         "label": "Blanket Benefit Ban ('No DSS')",
@@ -993,14 +993,13 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                                  "so the record may be for a different home.")
 
         p_id_eff = round(_clamp(p_id_eff, 0.0, 1.0), 4)
-        p_joint_cal = round(_clamp(p_id_eff * p_breach * flag_freshness, 0.0, 0.98), 4)
-        if paused_reason:
-            p_joint_cal = 0.0  # a paused finding can't be checked, so it counts for nothing
+        is_advisory = category == "advisory" or kind == "discriminatory_terms"
+        p_joint_cal = 0.0 if (paused_reason or is_advisory) else round(_clamp(p_id_eff * p_breach * flag_freshness, 0.0, 0.98), 4)
 
         item = {
             "kind": kind,
             "label": meta["label"],
-            "category": category,
+            "category": "advisory" if is_advisory else category,
             "family": family,
             "scope": scope,
             "statute": statute,
@@ -1014,6 +1013,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             "status": "paused" if paused_reason else "active",
             "refuted_reason": refuted_reason or paused_reason,
             "ml_discovery": bool(entry.get("ml_discovery")),
+            **({"advisory_only": True} if is_advisory else {}),
         }
 
         if refuted_reason and (sv_status == "refuted_wrong_uprn" or exemption_code or refuted_by_matched_door):
@@ -1063,7 +1063,13 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             p["epc_link_text"] = f"GOV.UK EPC search for {pc} ↗" if pc else "GOV.UK EPC search ↗"
             p["epc_btn_text"] = f"Official EPC search ({pc}) ↗" if pc else "Official EPC search ↗"
 
-    # The Shadow HMO signature is judged after the conventional verdict, never alongside it.
+    # The Shadow HMO signature and advisory wording notes ('No DSS') never adjust
+    # property probabilities or tiers; extract them before scoring.
+    advisory_flags = [
+        f for f in active_flags if f.get("category") == "advisory" or f.get("kind") == "discriminatory_terms"
+    ]
+    if advisory_flags:
+        active_flags = [f for f in active_flags if f not in advisory_flags]
     shadow_flag = next((f for f in active_flags if f["kind"] == "shadow_hmo_indicator"), None)
     if shadow_flag is not None:
         active_flags.remove(shadow_flag)
@@ -1146,12 +1152,17 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             verdict_tier = "needs_review"
     p["shadow_hmo_role"] = shadow_role
     p["shadow_lead_reasons"] = lead_reasons
+    p["advisory_flags"] = advisory_flags
 
     p_indicative = _p_indicative()
     p_calibrated = round(max(p_statutory, p_indicative), 4)
     top_active = active_flags[0] if active_flags else None
     p_id_top_active = top_active["p_identity"] if top_active else 0.0
     p_br_top_active = top_active["p_breach"] if top_active else 0.0
+
+    # Only mention Blanket Benefit Ban ('No DSS') when already High Priority or above.
+    if verdict_tier in ("high_priority", "likely_illegal") and advisory_flags:
+        active_flags.extend(advisory_flags)
 
     p["raw_max_p_joint"] = max_p_joint
     p["raw_severity"] = prop.get("severity")
@@ -1390,8 +1401,8 @@ def apply_landlord_correlation_prior(
                 for f in active_flags:
                     if f.get("status") == "paused" or float(f.get("freshness_factor") or 0.0) <= 0.0:
                         continue
-                    if f.get("kind") == "shadow_hmo_indicator":
-                        # The model already sees the landlord's portfolio; don't count it twice.
+                    if f.get("kind") == "shadow_hmo_indicator" or f.get("category") == "advisory" or f.get("kind") == "discriminatory_terms":
+                        # Shadow model sees portfolio already; advisory notes ('No DSS') never alter scores.
                         continue
                     p_br0 = _clamp(float(f.get("p_breach") or 0.5), 0.02, 0.98)
                     o_post = (p_br0 / (1.0 - p_br0)) * lr
@@ -1402,7 +1413,7 @@ def apply_landlord_correlation_prior(
                         4,
                     )
 
-                active_flags.sort(key=lambda fl: (-fl["p_joint"], 0 if fl["category"] == "statutory" else 1))
+                active_flags.sort(key=lambda fl: (0 if fl.get("category") != "advisory" else 1, -fl["p_joint"], 0 if fl["category"] == "statutory" else 1))
                 statutory_by_family: dict[str, float] = {}
                 for f in active_flags:
                     if f["category"] == "statutory" and f["p_joint"] > 0:
@@ -1422,15 +1433,22 @@ def apply_landlord_correlation_prior(
                     4,
                 )
                 p_calibrated = round(max(p_statutory, p_indicative), 4)
-                top_active = active_flags[0] if active_flags else None
+                scored_active = [f for f in active_flags if f.get("category") != "advisory"]
+                top_active = scored_active[0] if scored_active else None
                 new_tier = _verdict_tier_for_property(
                     p_statutory=p_statutory,
                     p_indicative=p_indicative,
                     p_calibrated=p_calibrated,
-                    active_flags=active_flags,
+                    active_flags=scored_active,
                     street_alt=str(p.get("street_alternative_status") or "neutral"),
                     p_id_top_active=float(top_active["p_identity"]) if top_active else 0.0,
                 )
+
+                if new_tier not in ("high_priority", "likely_illegal"):
+                    active_flags = [f for f in active_flags if f.get("category") != "advisory"]
+                    p["calibrated_flags"] = active_flags
+                    p["flag_kinds"] = [f["kind"] for f in active_flags]
+                    p["n_distinct_flag_kinds"] = len(active_flags)
 
                 p["p_statutory"] = p_statutory
                 p["p_indicative"] = p_indicative

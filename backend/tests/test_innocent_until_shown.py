@@ -49,7 +49,10 @@ def test_soft_wording_isnt_lifted_to_a_finding():
     prop = _base_prop(flag_kinds=["discriminatory_terms"],
                       reasons_parsed=[{"kind": "discriminatory_terms", "qualifier": "arguable", "score": 0.20}])
     res = recalibrate_property(prop, "2026-11-17")
-    assert _flag(res, "discriminatory_terms")["p_breach"] <= 0.20
+    assert res["advisory_flags"][0]["p_breach"] <= 0.20
+    assert res["p_calibrated"] == 0.0
+    assert res["verdict_tier"] == "downgraded"
+    assert "discriminatory_terms" not in res["flag_kinds"]
 
 
 def test_landlords_other_homes_never_raise_a_finding():
@@ -91,7 +94,9 @@ def test_advert_wording_alone_never_reaches_likely_illegal():
                       reasons_parsed=[{"kind": "discriminatory_terms", "qualifier": "", "score": 0.80}],
                       flag_probs={"discriminatory_terms": {"p_identity": 1.0, "p_breach": 0.80}})
     res = recalibrate_property(prop, "2026-11-17")
-    assert res["verdict_tier"] != "likely_illegal"
+    assert res["verdict_tier"] not in ("likely_illegal", "high_priority")
+    assert res["p_calibrated"] == 0.0
+    assert "discriminatory_terms" not in res["flag_kinds"]
 
 
 def test_incomplete_register_scales_down_a_missing_mandatory_licence():

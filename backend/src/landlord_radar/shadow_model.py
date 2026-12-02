@@ -618,7 +618,7 @@ def train_evaluate_and_score_shadow_model(
             p_stat = float(rec.get("p_statutory") or 0.0)
             flag_kinds = rec.get("flag_kinds") or []
             has_stat = any(
-                k in ("no_licence_mandatory", "no_licence_additional", "no_licence_selective", "mees_breach", "lapsed_licence", "over_occupancy", "discriminatory_terms")
+                k in ("no_licence_mandatory", "no_licence_additional", "no_licence_selective", "mees_breach", "lapsed_licence", "over_occupancy")
                 for k in flag_kinds
             )
             has_hmo_or_mees = any(

@@ -957,36 +957,40 @@ def classify_exterior_photo_huggingface(
         import torch
 
         prompts = [
-            "a photo of the front exterior facade of a house or building",
-            "a photo of a back garden or backyard behind a house",
-            "a photo of a side alleyway or passage beside a house",
-            "a photo of an indoor room inside a house such as a bedroom, kitchen, living room, or bathroom",
+            # Front exterior (0..3)
+            "a photo of the front exterior facade of a house or building from the street",
+            "an outdoor street view of a terraced, semi-detached, or detached house exterior with a front door, windows, or driveway",
+            "an exterior photo of a residential house and its roof from outside",
+            # Rear garden / patio / alley (3..6)
+            "a photo of a back garden, lawn, or backyard behind a house",
+            "a photo of a back patio or decking with garden furniture behind a house",
+            "a photo of a narrow side alleyway or passage beside a house",
+            # Interior rooms (6..9)
+            "a photo of an indoor room inside a house such as a bedroom, living room, hallway, or dining room",
+            "a photo of an indoor kitchen with cabinets, worktops, oven, or sink",
+            "a photo of an indoor bathroom with a toilet, sink, shower, or bathtub",
+            # Graphics / floorplans / EPC charts (9..12)
             "a floorplan diagram or map",
             "an energy performance certificate chart with coloured rating bars",
-            "a document, chart, logo or graphic with text",
+            "a document, chart, logo, or graphic with text",
         ]
+        class_slices = [(0, 3), (3, 6), (6, 9), (9, 12)]
         inputs = processor(text=prompts, images=image.convert("RGB"), return_tensors="pt", padding=True)
         with torch.no_grad():
             outputs = model(**inputs)
-            logits = outputs.logits_per_image
-            # Scores come from the original five classes, so the chart and graphic
-            # classes below act only as a gate and don't shift real photos' scores.
-            gate = logits.softmax(dim=-1).cpu().numpy()[0]
-            probs = logits[:, :5].softmax(dim=-1).cpu().numpy()[0]
+            logits = outputs.logits_per_image[0]
+            # Take the max logit per class before softmax so multiple phrasings do not inflate any class prior.
+            class_logits = torch.stack([logits[s:e].max() for s, e in class_slices])
+            probs = class_logits.softmax(dim=-1).cpu().numpy()
             front_prob = float(probs[0])
-            garden_prob = float(probs[1])
-            alley_prob = float(probs[2])
-            interior_prob = float(probs[3])
-            # Floor plans, EPC charts and other graphics: landlords often put them last
-            # in the gallery, and their flat colour bars once passed as frontages.
-            doc_prob = float(probs[4])
-            graphic_prob = float(gate[4] + gate[5] + gate[6])
+            rear_or_garden_prob = float(probs[1])
+            interior_prob = float(probs[2])
+            graphic_prob = float(probs[3])
 
-            rear_or_garden_prob = garden_prob + alley_prob
-            if graphic_prob > float(gate[0]):
-                reason = f"HF CLIP zero-shot: rejected plan/chart/graphic (graphic={graphic_prob:.1%}, front={float(gate[0]):.1%})"
+            if graphic_prob > front_prob and graphic_prob >= max(rear_or_garden_prob, interior_prob):
+                reason = f"HF CLIP zero-shot: rejected plan/chart/graphic (graphic={graphic_prob:.1%}, front={front_prob:.1%})"
                 front_prob = min(front_prob, 0.05)
-            elif rear_or_garden_prob > front_prob:
+            elif rear_or_garden_prob > front_prob and rear_or_garden_prob >= interior_prob:
                 reason = (
                     f"HF CLIP zero-shot: rejected back garden/rear photo "
                     f"(garden={rear_or_garden_prob:.1%}, front={front_prob:.1%}, interior={interior_prob:.1%})"

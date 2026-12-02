@@ -396,7 +396,7 @@
         B("EPC band F or G, and the exemptions register checked", O("flag", "Cold home (MEES); the house is in doubt if the advert's own band disagrees")),
         B("EPC band F or G, exemptions register not checked", O("pause", "Paused")),
         B("More bedrooms than the EPC's habitable rooms, or rooms below the legal minimum size", O("lead", "Room count or size (supporting evidence)")),
-        B("“No DSS” style wording", O("hp", "Discrimination: about the advert, so at most High Priority")),
+        B("“No DSS” style wording", O("lead", "Indicator only: noted on adverts already High Priority or above; does not affect probabilities or tier")),
         B("Shadow-HMO model score", O("lead", "Never published on its own")),
       ] } },
       { title: "Score and publish", formula: "certainty = chance it's the right house × chance the breach is real × how current the register is", node: { q: "Each step above gives the doubt to the landlord. Then:", b: [
@@ -1278,11 +1278,14 @@
     const activeRulesHtml = (p.calibrated_flags || []).map((f) => {
       const meta = catalog[f.kind] || {};
       const isPaused = f.status === "paused";
-      const cls = isPaused ? "cleared" : (f.category === "indicative" ? "indicative" : "");
-      const chipCls = isPaused ? "missing" : (f.category === "statutory" ? "statutory" : "indicative");
+      const isAdvisory = Boolean(f.advisory_only || f.category === "advisory");
+      const cls = isPaused ? "cleared" : ((isAdvisory || f.category === "indicative") ? "indicative" : "");
+      const chipCls = (isPaused || isAdvisory) ? "missing" : (f.category === "statutory" ? "statutory" : "indicative");
       const badgeTxt = isPaused
         ? "Paused (old/missing register)"
-        : `${f.category === "statutory" ? "Likely Law Breach" : (f.shadow_lead ? "Model Lead" : "Warning Sign")} · ${pct(f.p_joint)} confident`;
+        : (isAdvisory
+          ? "Note · does not affect score"
+          : `${f.category === "statutory" ? "Likely Law Breach" : (f.shadow_lead ? "Model Lead" : "Warning Sign")} · ${pct(f.p_joint)} confident`);
       const ruleDesc = isPaused && f.refuted_reason
         ? f.refuted_reason
         : (f.shadow_lead
@@ -1301,7 +1304,7 @@
       `;
     }).join("");
 
-    const topFlag = (p.calibrated_flags || [])[0];
+    const topFlag = (p.calibrated_flags || []).find((f) => !f.advisory_only && f.category !== "advisory");
     const eqBarHtml = topFlag && !topFlag.shadow_lead ? `
       <div class="prob-eq-bar">
         <div class="prob-eq-step"><span>Right House</span><strong>${pct(topFlag.p_identity)}</strong></div>

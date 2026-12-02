@@ -567,3 +567,78 @@ def test_resolve_council_register_url_covers_metastreet_tascomi_and_verified_por
     assert resolve_council_register_url("Sheffield") == "https://www.sheffield.gov.uk/housing/houses-multiple-occupation/hmo"
     assert resolve_council_register_url("Camden") == "https://opendata.camden.gov.uk/Housing/HMO-Licensing-Register/x43g-c2rf/data_preview"
     assert resolve_council_register_url("Unresolved") is None
+
+
+def test_discriminatory_terms_never_adjusts_probabilities_and_only_mentioned_on_high_priority_plus():
+    # 1. Below High Priority: discriminatory_terms must not change p_calibrated/tier and must not be listed
+    low_base = _base_prop(
+        flag_kinds=["no_licence_mandatory"],
+        reasons_parsed=[{"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.38}],
+        flag_probs={"no_licence_mandatory": {"p_identity": 0.60, "p_breach": 0.6333}},
+        max_p_joint=0.38,
+        top_p_identity=0.60,
+        top_p_breach=0.6333,
+        street_alternative_status="neutral",
+        street_alternative_note=None,
+    )
+    low_with_dss = _base_prop(
+        flag_kinds=["no_licence_mandatory", "discriminatory_terms"],
+        reasons_parsed=[
+            {"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.38},
+            {"kind": "discriminatory_terms", "qualifier": "strong", "score": 0.80},
+        ],
+        flag_probs={
+            "no_licence_mandatory": {"p_identity": 0.60, "p_breach": 0.6333},
+            "discriminatory_terms": {"p_identity": 1.0, "p_breach": 0.80},
+        },
+        max_p_joint=0.38,
+        top_p_identity=0.60,
+        top_p_breach=0.6333,
+        street_alternative_status="neutral",
+        street_alternative_note=None,
+    )
+    res_low_base = recalibrate_property(low_base, "2026-11-17")
+    res_low_dss = recalibrate_property(low_with_dss, "2026-11-17")
+    assert res_low_base["verdict_tier"] == "needs_review"
+    assert res_low_dss["verdict_tier"] == "needs_review"
+    assert res_low_dss["p_calibrated"] == res_low_base["p_calibrated"]
+    assert res_low_dss["p_statutory"] == res_low_base["p_statutory"]
+    assert "discriminatory_terms" not in res_low_dss["flag_kinds"]
+    assert all(f["kind"] != "discriminatory_terms" for f in res_low_dss["calibrated_flags"])
+
+    # 2. Already High Priority / Likely Illegal: scores stay identical AND Blanket Benefit Ban is mentioned
+    high_base = _base_prop(
+        flag_kinds=["no_licence_mandatory"],
+        reasons_parsed=[{"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.85}],
+        flag_probs={"no_licence_mandatory": {"p_identity": 0.92, "p_breach": 0.9239}},
+        max_p_joint=0.85,
+        top_p_identity=0.92,
+        top_p_breach=0.9239,
+    )
+    high_with_dss = _base_prop(
+        flag_kinds=["no_licence_mandatory", "discriminatory_terms"],
+        reasons_parsed=[
+            {"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.85},
+            {"kind": "discriminatory_terms", "qualifier": "strong", "score": 0.80},
+        ],
+        flag_probs={
+            "no_licence_mandatory": {"p_identity": 0.92, "p_breach": 0.9239},
+            "discriminatory_terms": {"p_identity": 1.0, "p_breach": 0.80},
+        },
+        max_p_joint=0.85,
+        top_p_identity=0.92,
+        top_p_breach=0.9239,
+    )
+    res_high_base = recalibrate_property(high_base, "2026-11-17")
+    res_high_dss = recalibrate_property(high_with_dss, "2026-11-17")
+    assert res_high_base["verdict_tier"] in ("high_priority", "likely_illegal")
+    assert res_high_dss["verdict_tier"] == res_high_base["verdict_tier"]
+    assert res_high_dss["p_statutory"] == res_high_base["p_statutory"]
+    assert res_high_dss["p_calibrated"] == res_high_base["p_calibrated"]
+    assert res_high_dss["top_p_identity"] == res_high_base["top_p_identity"]
+    assert res_high_dss["top_p_breach"] == res_high_base["top_p_breach"]
+    assert "discriminatory_terms" in res_high_dss["flag_kinds"]
+    dss_flag = next(f for f in res_high_dss["calibrated_flags"] if f["kind"] == "discriminatory_terms")
+    assert dss_flag["advisory_only"] is True
+    assert dss_flag["category"] == "advisory"
+    assert dss_flag["p_joint"] == 0.0
