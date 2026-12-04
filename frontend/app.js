@@ -839,7 +839,9 @@
       .addTo(svRayLayer);
   }
 
-  function getFilteredProperties() {
+  // `ignoreSv` leaves out the two Street View toggles, so their counts can say how many
+  // of the properties the other filters show each toggle would keep.
+  function getFilteredProperties({ ignoreSv = false, sorted = true } = {}) {
     const props = (state.data && state.data.properties) || [];
     const q = state.search.trim().toLowerCase();
 
@@ -847,8 +849,8 @@
       if (state.tier !== "ALL" && p.verdict_tier !== state.tier) return false;
       if (state.council !== "ALL" && p.council !== state.council) return false;
       if (state.rule !== "ALL" && !(p.flag_kinds || []).includes(state.rule)) return false;
-      if (state.svOnly && !isSvMatched(p)) return false;
-      if (state.svCheckedOnly && !svWasCompared(p)) return false;
+      if (!ignoreSv && state.svOnly && !isSvMatched(p)) return false;
+      if (!ignoreSv && state.svCheckedOnly && !svWasCompared(p)) return false;
       if (state.savedOnly && !state.savedSet.has(p.listing_id)) return false;
       if (q) {
         const svAddr = p.sv_refutation_fixed ? "" : ((p.sv_verification && p.sv_verification.sv_reverse_address) || "");
@@ -857,6 +859,7 @@
       }
       return true;
     });
+    if (!sorted) return filtered;
 
     filtered.sort((a, b) => {
       if (state.sortBy === "sv_first") {
@@ -892,22 +895,24 @@
   function renderTierCounts() {
     const props = (state.data && state.data.properties) || [];
     const counts = { likely_illegal: 0, high_priority: 0 };
-    let svCompareCount = 0;
-    let svCheckedCount = 0;
     props.forEach((p) => {
       counts[p.verdict_tier] = (counts[p.verdict_tier] || 0) + 1;
-      if (isSvMatched(p)) svCompareCount += 1;
-      if (svWasCompared(p)) svCheckedCount += 1;
     });
     document.getElementById("cnt-all").textContent = props.length;
     const scanned = ((state.data && state.data.stats) || {}).total_listings_audited;
     document.getElementById("cnt-scanned").textContent = scanned ? Number(scanned).toLocaleString("en-GB") : "–";
     document.getElementById("cnt-illegal").textContent = (counts.definitely_illegal || 0) + (counts.likely_illegal || 0);
     document.getElementById("cnt-priority").textContent = counts.high_priority || 0;
+  }
+
+  // The toggle counts follow the tier, council, rule, search and saved filters, so
+  // "Confirmed house (n)" is how many the list will show when it's ticked.
+  function renderSvToggleCounts() {
+    const shown = getFilteredProperties({ ignoreSv: true, sorted: false });
     const svLbl = document.getElementById("lbl-sv-only");
-    if (svLbl) svLbl.textContent = `Confirmed house (${svCompareCount})`;
+    if (svLbl) svLbl.textContent = `Confirmed house (${shown.filter(isSvMatched).length})`;
     const svChkLbl = document.getElementById("lbl-sv-checked");
-    if (svChkLbl) svChkLbl.textContent = `Street View checked (${svCheckedCount})`;
+    if (svChkLbl) svChkLbl.textContent = `Street View checked (${shown.filter(svWasCompared).length})`;
   }
 
   function renderFreshnessPill() {
@@ -921,6 +926,7 @@
 
   function renderPropertiesView() {
     const list = getFilteredProperties();
+    renderSvToggleCounts();
     document.getElementById("filtered-count").textContent = `${list.length} ${list.length === 1 ? "property" : "properties"}`;
 
     const listEl = document.getElementById("property-list");
