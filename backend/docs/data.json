@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-04 20:08 UTC",
+  "generated_at": "2026-12-04 20:12 UTC",
   "run_id": "run-20261204T195309Z",
   "stats": {
     "total_listings_audited": 16872,
@@ -157,11 +157,11 @@
           "n_listings": 82
         },
         {
-          "council": "Doncaster",
+          "council": "Brent",
           "n_listings": 73
         },
         {
-          "council": "Brent",
+          "council": "Doncaster",
           "n_listings": 73
         },
         {
@@ -209,11 +209,11 @@
           "n_listings": 41
         },
         {
-          "council": "Ashfield",
+          "council": "Gateshead",
           "n_listings": 40
         },
         {
-          "council": "Gateshead",
+          "council": "Ashfield",
           "n_listings": 40
         },
         {
@@ -245,11 +245,11 @@
           "n_listings": 20
         },
         {
-          "council": "Epping Forest",
+          "council": "South Kesteven",
           "n_listings": 18
         },
         {
-          "council": "South Kesteven",
+          "council": "Epping Forest",
           "n_listings": 18
         },
         {
@@ -257,11 +257,11 @@
           "n_listings": 17
         },
         {
-          "council": "Newark and Sherwood",
+          "council": "Barnet",
           "n_listings": 17
         },
         {
-          "council": "Barnet",
+          "council": "Newark and Sherwood",
           "n_listings": 17
         },
         {
@@ -281,11 +281,11 @@
           "n_listings": 13
         },
         {
-          "council": "Bromley",
+          "council": "North Kesteven",
           "n_listings": 11
         },
         {
-          "council": "North Kesteven",
+          "council": "Bromley",
           "n_listings": 11
         },
         {
@@ -325,11 +325,11 @@
           "n_listings": 4
         },
         {
-          "council": "North Somerset",
+          "council": "North West Leicestershire",
           "n_listings": 4
         },
         {
-          "council": "North West Leicestershire",
+          "council": "North Somerset",
           "n_listings": 4
         },
         {
@@ -345,15 +345,11 @@
           "n_listings": 2
         },
         {
-          "council": "Harborough",
-          "n_listings": 1
-        },
-        {
           "council": "East Lindsey",
           "n_listings": 1
         },
         {
-          "council": "Newport",
+          "council": "Harborough",
           "n_listings": 1
         },
         {
@@ -361,7 +357,15 @@
           "n_listings": 1
         },
         {
-          "council": "Tewkesbury",
+          "council": "Newport",
+          "n_listings": 1
+        },
+        {
+          "council": "Harrow",
+          "n_listings": 1
+        },
+        {
+          "council": "High Peak",
           "n_listings": 1
         },
         {
@@ -373,11 +377,7 @@
           "n_listings": 1
         },
         {
-          "council": "Harrow",
-          "n_listings": 1
-        },
-        {
-          "council": "High Peak",
+          "council": "Tewkesbury",
           "n_listings": 1
         }
       ]
@@ -626,17 +626,17 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.97,
-          "p_breach": 0.66
+        "no_licence_mandatory": {
+          "p_identity": 1.0,
+          "p_breach": 0.92
         },
         "room_count_inflation": {
           "p_identity": 0.5,
           "p_breach": 0.35
         },
-        "no_licence_mandatory": {
-          "p_identity": 1.0,
-          "p_breach": 0.92
+        "no_licence_additional": {
+          "p_identity": 0.97,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.64); no_licence_mandatory (0.89); no_licence_mandatory [street-level] (0.92); room_count_inflation [street-level] (0.17)",
@@ -774,13 +774,13 @@
         }
       ],
       "flag_probs": {
-        "room_count_inflation": {
-          "p_identity": 0.5,
-          "p_breach": 0.35
-        },
         "no_licence_mandatory": {
           "p_identity": 1.0,
           "p_breach": 0.92
+        },
+        "room_count_inflation": {
+          "p_identity": 0.5,
+          "p_breach": 0.35
         }
       },
       "reasons_raw": "no_licence_mandatory (0.41); no_licence_mandatory [street-level] (0.92); room_count_inflation [street-level] (0.17); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -1374,13 +1374,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 1.0,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.97,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 1.0,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.64); no_licence_mandatory (0.89); no_licence_mandatory [street-level] (0.92); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -10233,17 +10233,17 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.413
+        "no_licence_mandatory": {
+          "p_identity": 0.5,
+          "p_breach": 0.55
         },
         "discriminatory_terms": {
           "p_identity": 1.0,
           "p_breach": 0.75
         },
-        "no_licence_mandatory": {
-          "p_identity": 0.5,
-          "p_breach": 0.55
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.413
         }
       },
       "reasons_raw": "discriminatory_terms (0.75); no_licence_additional (0.19); no_licence_mandatory (0.25); no_licence_mandatory [street-level] (0.28)",
@@ -17066,13 +17066,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.7868,
-          "p_breach": 0.792
-        },
         "no_licence_mandatory": {
           "p_identity": 0.6498,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.7868,
+          "p_breach": 0.792
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.62); no_licence_mandatory [provisional] (0.60); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -19432,13 +19432,13 @@
         }
       ],
       "flag_probs": {
-        "room_count_inflation": {
-          "p_identity": 0.5,
-          "p_breach": 0.35
-        },
         "no_licence_mandatory": {
           "p_identity": 0.6448,
           "p_breach": 0.92
+        },
+        "room_count_inflation": {
+          "p_identity": 0.5,
+          "p_breach": 0.35
         }
       },
       "reasons_raw": "no_licence_mandatory [provisional] (0.59); room_count_inflation [street-level] (0.17); shadow_hmo_indicator [55/100 High Risk] (0.68)",
@@ -19573,13 +19573,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.6448,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.5715,
           "p_breach": 0.792
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.6448,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.45); no_licence_mandatory [provisional] (0.59); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -19715,13 +19715,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.5672,
-          "p_breach": 0.792
-        },
         "no_licence_mandatory": {
           "p_identity": 0.6448,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.5672,
+          "p_breach": 0.792
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.55); no_licence_mandatory [provisional] (0.59); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -25890,6 +25890,10 @@
         }
       ],
       "flag_probs": {
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
+        },
         "shadow_hmo_indicator": {
           "p_identity": 0.85,
           "p_breach": 0.65
@@ -25897,10 +25901,6 @@
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
-        },
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator (0.55)",
@@ -28402,13 +28402,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.5001,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.6902,
           "p_breach": 0.792
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.5001,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.55); no_licence_mandatory [provisional] (0.46); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -29201,13 +29201,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.5789,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.6876,
           "p_breach": 0.792
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.5789,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.54); no_licence_mandatory [provisional] (0.53); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -29343,13 +29343,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.5834,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.3458,
           "p_breach": 0.792
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.5834,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.27); no_licence_mandatory [provisional] (0.54); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -30438,13 +30438,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.4775,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.6719,
           "p_breach": 0.792
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.4775,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.53); no_licence_mandatory [provisional] (0.44); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -38855,13 +38855,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.4775,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.5715,
           "p_breach": 0.792
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.4775,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.45); no_licence_mandatory [provisional] (0.44); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -40370,13 +40370,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.3619,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.5672,
           "p_breach": 0.792
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.3619,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.45); no_licence_mandatory [provisional] (0.33); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -42569,13 +42569,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.5563,
-          "p_breach": 0.792
-        },
         "no_licence_mandatory": {
           "p_identity": 0.3249,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.5563,
+          "p_breach": 0.792
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.44); no_licence_mandatory [provisional] (0.30); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -43661,13 +43661,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.3249,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.5395,
           "p_breach": 0.792
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.3249,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.43); no_licence_mandatory [provisional] (0.30); shadow_hmo_indicator [55/100 High Risk] (0.68)",
@@ -43901,13 +43901,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.5395,
-          "p_breach": 0.792
-        },
         "no_licence_mandatory": {
           "p_identity": 0.3249,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.5395,
+          "p_breach": 0.792
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.43); no_licence_mandatory [provisional] (0.30); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -45806,17 +45806,17 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
+        "no_licence_mandatory": {
           "p_identity": 0.45,
-          "p_breach": 0.66
+          "p_breach": 0.92
         },
         "room_count_inflation": {
           "p_identity": 0.5,
           "p_breach": 0.55
         },
-        "no_licence_mandatory": {
+        "no_licence_additional": {
           "p_identity": 0.45,
-          "p_breach": 0.92
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); room_count_inflation [street-level] (0.28); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -47894,13 +47894,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -48038,13 +48038,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -48290,13 +48290,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -48940,13 +48940,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -49468,13 +49468,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_additional [provisional] (0.26); no_licence_mandatory (0.41); no_licence_mandatory [provisional] (0.31); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -49940,13 +49940,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -50051,13 +50051,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -50532,13 +50532,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -50642,13 +50642,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -50934,13 +50934,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -51078,13 +51078,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -51391,13 +51391,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_additional [provisional] (0.24); no_licence_mandatory (0.41); no_licence_mandatory [provisional] (0.26); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -51539,13 +51539,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -51978,13 +51978,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -52642,13 +52642,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_additional [provisional] (0.24); no_licence_mandatory (0.41); no_licence_mandatory [provisional] (0.26); shadow_hmo_indicator [55/100 High Risk] (0.68)",
@@ -53039,13 +53039,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41)",
@@ -53239,13 +53239,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -53351,13 +53351,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_additional [provisional] (0.24); no_licence_mandatory (0.41); no_licence_mandatory [provisional] (0.27)",
@@ -53459,13 +53459,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -54132,13 +54132,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -54512,13 +54512,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); no_licence_mandatory [provisional] (0.21); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -96583,13 +96583,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.3819,
-          "p_breach": 0.92
-        },
         "room_count_inflation": {
           "p_identity": 0.5,
           "p_breach": 0.55
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.3819,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_mandatory [provisional] (0.35); room_count_inflation [street-level] (0.28)",
@@ -115400,13 +115400,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.365,
-          "p_breach": 0.792
-        },
         "no_licence_mandatory": {
           "p_identity": 0.2924,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.365,
+          "p_breach": 0.792
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.29); no_licence_mandatory [provisional] (0.27); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -115725,13 +115725,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.365,
-          "p_breach": 0.792
-        },
         "no_licence_mandatory": {
           "p_identity": 0.2924,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.365,
+          "p_breach": 0.792
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.29); no_licence_mandatory [provisional] (0.27); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -115834,13 +115834,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.2924,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.365,
           "p_breach": 0.792
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.2924,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.29); no_licence_mandatory [provisional] (0.27); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -115942,13 +115942,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.365,
-          "p_breach": 0.792
-        },
         "no_licence_mandatory": {
           "p_identity": 0.2924,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.365,
+          "p_breach": 0.792
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.29); no_licence_mandatory [provisional] (0.27); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -116084,13 +116084,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.2924,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.365,
           "p_breach": 0.792
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.2924,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.29); no_licence_mandatory [provisional] (0.27); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -124660,8 +124660,8 @@
       ],
       "scheme_counts": {
         "additional": 3012,
-        "selective": 4378,
-        "mandatory": 3982
+        "mandatory": 3982,
+        "selective": 4378
       },
       "expected_hmos": 13349,
       "completeness": {
@@ -124805,8 +124805,8 @@
         "selective"
       ],
       "scheme_counts": {
-        "selective": 1260,
         "mandatory": 200,
+        "selective": 1260,
         "additional": 2713
       },
       "expected_hmos": 6038,
@@ -125044,8 +125044,8 @@
       ],
       "scheme_counts": {
         "additional": 1333,
-        "mandatory": 2118,
-        "selective": 35238
+        "selective": 35238,
+        "mandatory": 2118
       },
       "expected_hmos": 6200,
       "completeness": {
