@@ -1914,6 +1914,8 @@ def sanitise_public_payload(
     *,
     keep_tiers: tuple[str, ...] = ("definitely_illegal", "likely_illegal", "high_priority"),
     total_ew_authorities: int = TOTAL_EW_HOUSING_AUTHORITIES,
+    name_map: dict[str, str] | None = None,
+    used_aliases: set[str] | None = None,
 ) -> dict[str, Any]:
     """Produce a public frontend payload:
     1. Removes all FOI / WhatDoTheyKnow fields.
@@ -1939,8 +1941,10 @@ def sanitise_public_payload(
     )
 
     # Build consistent pseudonym table across every name seen in properties/landlords/clusters.
-    name_map: dict[str, str] = {}
-    used_aliases: set[str] = set()
+    # Pass name_map/used_aliases in to keep using the same table afterwards (the register
+    # tables published alongside, webapp.export_register_tables).
+    name_map = {} if name_map is None else name_map
+    used_aliases = set() if used_aliases is None else used_aliases
     for p in all_props:
         anonymise_landlord_name(p.get("agent_name"), name_map, used_aliases)
     for l in data.get("landlords") or []:

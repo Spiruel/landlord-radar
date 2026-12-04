@@ -5922,6 +5922,75 @@ def export_static_site(
     return index_path
 
 
+REGISTER_TABLE_COLUMNS = ("licence_ref", "address", "postcode", "scheme", "max_persons", "max_households",
+                          "issued", "expires", "status", "holder")
+
+
+def export_register_tables(
+    store_path: str | Path,
+    out_dir: Path,
+    pub: dict[str, Any],
+    name_map: dict[str, str],
+    used_aliases: set[str],
+) -> None:
+    """Write our copy of each council's register as registers/<council>.json for the
+    site's register viewer, loaded only when opened. Columnar (one list of rows) to keep
+    it small; licence holders get the same pseudonyms as the rest of the public data.
+    Sets `table_path` on each register in `pub`."""
+    from landlord_radar.calibration import anonymise_landlord_name
+
+    try:
+        conn = duckdb.connect(str(store_path), read_only=True)
+    except duckdb.Error as exc:  # another process holds the store: keep the last tables
+        print(f"Register tables not refreshed: {exc}")
+        return
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: set[str] = set()
+    try:
+        for reg in pub.get("registers") or []:
+            council = str(reg.get("council") or "")
+            rows = conn.execute(
+                """
+                SELECT licence_id, address_raw,
+                       CASE WHEN postcode_inward IS NOT NULL THEN postcode_outward || ' ' || postcode_inward
+                            ELSE postcode_outward END,
+                       scheme, max_persons, max_households, issued, expires, status, licence_holder
+                FROM licences WHERE council = ?
+                ORDER BY street_key NULLS LAST, primary_number NULLS LAST, address_raw
+                """,
+                [council],
+            ).fetchall()
+            if not rows:
+                continue
+            synthetic = re.compile(rf"{re.escape(council)}-\d+")
+            table = []
+            for ref, addr, pc, scheme, persons, households, issued, expires, status, holder in rows:
+                table.append([
+                    None if synthetic.fullmatch(str(ref)) else ref,
+                    addr, pc, scheme, persons, households,
+                    issued.isoformat() if issued is not None else None,
+                    expires.isoformat() if expires is not None else None,
+                    status,
+                    anonymise_landlord_name(str(holder).strip(), name_map, used_aliases) if holder else None,
+                ])
+            slug = re.sub(r"[^a-z0-9]+", "-", council.lower()).strip("-")
+            path = out_dir / f"{slug}.json"
+            path.write_text(json.dumps({
+                "council": council,
+                "snapshot_date": reg.get("snapshot_date"),
+                "source_url": reg.get("source_url"),
+                "columns": list(REGISTER_TABLE_COLUMNS),
+                "rows": table,
+            }, separators=(",", ":"), default=str), encoding="utf-8")
+            reg["table_path"] = f"registers/{slug}.json"
+            written.add(path.name)
+    finally:
+        conn.close()
+    for old in out_dir.glob("*.json"):  # councils no longer published
+        if old.name not in written:
+            old.unlink()
+
+
 def publish_site_from_store(
     store_path: str | Path,
     docs_dir: str | Path,
@@ -5940,7 +6009,10 @@ def publish_site_from_store(
     docs, public = Path(docs_dir), Path(public_path)
     export_static_site(store_path, docs, streetview_cache_dir=streetview_cache_dir, scraper_db=scraper_db)
     raw = json.loads((docs / "data.json").read_text(encoding="utf-8"))
-    pub = sanitise_public_payload(recalibrate_payload(raw))
+    name_map: dict[str, str] = {}
+    used_aliases: set[str] = set()
+    pub = sanitise_public_payload(recalibrate_payload(raw), name_map=name_map, used_aliases=used_aliases)
+    export_register_tables(store_path, public.parent / "registers", pub, name_map, used_aliases)
     # Glow overlays marking where the advert photo and Street View look alike.
     from landlord_radar.similarity_map import add_match_regions
 

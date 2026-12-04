@@ -988,6 +988,7 @@
       }
       const card = document.createElement("div");
       card.className = "prop-card held-back";
+      card.dataset.id = h.listing_id;
       card.innerHTML = `
         <div class="card-top">
           <div>
@@ -1624,7 +1625,7 @@
           ${rows ? `<div class="register-copy-scroll"><table class="prob-table">
             <thead><tr><th>Address</th><th>Scheme</th><th>Licence</th>${refCol ? "<th>Ref</th>" : ""}${holderCol ? "<th>Holder</th>" : ""}</tr></thead>
             <tbody>${rows}</tbody></table></div>` : ""}
-          ${sources ? `<div class="card-sub" style="margin-top:6px;">${sources}</div>` : ""}
+          <div class="card-sub" style="margin-top:6px;">${reg.table_path ? `<button type="button" class="btn btn-xs" onclick="window.__openRegister(${jsArg(p.council)}, ${jsArg(street)})">View the whole register</button> ` : ""}${sources}</div>
         </div>
       </details>`;
   }
@@ -2185,6 +2186,7 @@
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
             <span class="chip ${stale ? "stale" : "fresh"}">${stale ? "Paused (>180d)" : "Active"}</span>
             ${r.register_url ? `<a class="btn btn-xs" href="${esc(r.register_url)}" target="_blank" rel="noopener">Register ↗</a>` : ""}
+            ${r.table_path ? `<button type="button" class="btn btn-xs" onclick="window.__openRegister(${jsArg(r.council)}, '')">Our copy</button>` : ""}
             <button type="button" class="btn btn-xs" onclick="window.__filterCouncil(${jsArg(r.council)})">Filter</button>
           </div>
         </div>
@@ -2586,6 +2588,280 @@
     document.getElementById("btn-email-report").href = `mailto:?subject=${encodeURIComponent("Suspected Unlicensed Rental: " + (p.determined_address || p.address))}&body=${encodeURIComponent(txt)}`;
     document.getElementById("modal-report").classList.add("open");
   };
+
+  // ---- Probability scatter: Right house (p_identity) against Rule breached (p_breach) ----
+  // The two stay separate axes (CLAUDE.md invariant 1); the faint curves only mark where
+  // their product, the ranking score, crosses 50% and 80%.
+  const SCATTER_COLOURS = { likely_illegal: "#b91c1c", high_priority: "#d97706", flagged: "#64748b" };
+  const scatter = { points: [], hover: null, box: null };
+
+  function topFlag(flags) {
+    let best = null;
+    (flags || []).forEach((f) => {
+      if (f.p_identity == null || f.p_breach == null) return;
+      if (!best || (f.p_joint || 0) > (best.p_joint || 0)) best = f;
+    });
+    return best;
+  }
+
+  function scatterPoints() {
+    const pts = [];
+    ((state.data && state.data.held_back) || []).forEach((h) => {
+      const f = topFlag(h.calibrated_flags);
+      if (f) pts.push({ x: f.p_identity, y: f.p_breach, cls: "flagged", id: h.listing_id, held: true, addr: h.address, label: f.label || f.kind, council: h.council });
+    });
+    ((state.data && state.data.properties) || []).forEach((p) => {
+      const f = topFlag(p.calibrated_flags);
+      const cls = p.verdict_tier === "likely_illegal" ? "likely_illegal" : "high_priority";
+      if (f) pts.push({ x: f.p_identity, y: f.p_breach, cls, id: p.listing_id, held: false, addr: p.determined_address || p.address, label: f.label || f.kind, council: p.council });
+    });
+    // Grey first so the alerts are drawn on top.
+    const order = { flagged: 0, high_priority: 1, likely_illegal: 2 };
+    return pts.sort((a, b) => order[a.cls] - order[b.cls]);
+  }
+
+  function drawScatter() {
+    const canvas = document.getElementById("scatter-canvas");
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const css = getComputedStyle(document.documentElement);
+    const ink = css.getPropertyValue("--text-1").trim() || "#374151";
+    const grid = css.getPropertyValue("--border").trim() || "#e5e7eb";
+    const m = { l: 52, r: 14, t: 12, b: 42 };
+    const pw = w - m.l - m.r, ph = h - m.t - m.b;
+    scatter.box = { m, pw, ph };
+    const X = (v) => m.l + v * pw, Y = (v) => m.t + (1 - v) * ph;
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 10; i += 2) {
+      const v = i / 10;
+      ctx.strokeStyle = grid;
+      ctx.beginPath(); ctx.moveTo(X(v), m.t); ctx.lineTo(X(v), m.t + ph); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(m.l, Y(v)); ctx.lineTo(m.l + pw, Y(v)); ctx.stroke();
+      ctx.fillStyle = ink;
+      ctx.textAlign = "center"; ctx.fillText(`${i * 10}%`, X(v), m.t + ph + 14);
+      ctx.textAlign = "right"; ctx.fillText(`${i * 10}%`, m.l - 6, Y(v) + 4);
+    }
+    ctx.textAlign = "center";
+    ctx.fillText("Right house (identity)", m.l + pw / 2, h - 6);
+    ctx.save(); ctx.translate(13, m.t + ph / 2); ctx.rotate(-Math.PI / 2);
+    ctx.fillText("Rule breached (if it is that house)", 0, 0); ctx.restore();
+    // Where the product of the two crosses 50% and 80%.
+    ctx.setLineDash([4, 4]);
+    [0.5, 0.8].forEach((k) => {
+      ctx.strokeStyle = ink; ctx.globalAlpha = 0.35;
+      ctx.beginPath();
+      for (let x = k; x <= 1.0001; x += 0.01) {
+        const y = k / x;
+        if (x === k) ctx.moveTo(X(x), Y(y)); else ctx.lineTo(X(x), Y(y));
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 0.7; ctx.fillStyle = ink; ctx.textAlign = "left";
+      ctx.fillText(`both: ${Math.round(k * 100)}%`, X(1) - 62, Y(k) - 4);
+    });
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    scatter.points.forEach((pt) => {
+      pt.px = X(pt.x); pt.py = Y(pt.y);
+      const r = pt.cls === "flagged" ? 3 : 4.5;
+      ctx.beginPath(); ctx.arc(pt.px, pt.py, r, 0, Math.PI * 2);
+      ctx.fillStyle = SCATTER_COLOURS[pt.cls];
+      ctx.globalAlpha = pt.cls === "flagged" ? 0.45 : 0.9;
+      ctx.fill();
+      if (pt.cls !== "flagged") { ctx.globalAlpha = 1; ctx.strokeStyle = "#fff"; ctx.stroke(); }
+    });
+    ctx.globalAlpha = 1;
+    if (scatter.hover) {
+      ctx.beginPath(); ctx.arc(scatter.hover.px, scatter.hover.py, 7, 0, Math.PI * 2);
+      ctx.strokeStyle = ink; ctx.lineWidth = 2; ctx.stroke();
+    }
+  }
+
+  function nearestScatterPoint(e) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    let best = null, bestD = 81; // within 9px
+    // Alerts last in the array: prefer them on ties by scanning backwards.
+    for (let i = scatter.points.length - 1; i >= 0; i--) {
+      const pt = scatter.points[i];
+      const d = (pt.px - mx) ** 2 + (pt.py - my) ** 2;
+      if (d < bestD) { bestD = d; best = pt; }
+    }
+    return { pt: best, mx, my };
+  }
+
+  function openScatterModal() {
+    scatter.points = scatterPoints();
+    const counts = { likely_illegal: 0, high_priority: 0, flagged: 0 };
+    scatter.points.forEach((pt) => { counts[pt.cls] += 1; });
+    const nHeld = ((state.data && state.data.held_back) || []).length;
+    const scanned = state.data && state.data.stats && state.data.stats.total_listings_audited;
+    document.getElementById("scatter-note").textContent =
+      `Each dot is one flagged advert, placed by its strongest finding: how sure we are it's the right house (across) and how sure we are a rule is broken if it is (up). `
+      + `Adverts that tripped no rule have no probabilities, so the rest of the ${scanned ? Number(scanned).toLocaleString("en-GB") + " " : ""}adverts scanned aren't shown`
+      + (nHeld > counts.flagged ? `, nor are ${(nHeld - counts.flagged).toLocaleString("en-GB")} flagged adverts whose findings were all struck out` : "")
+      + `. Hover for the address; click to open it.`;
+    document.getElementById("scatter-legend").innerHTML = [
+      ["likely_illegal", "Likely Illegal"], ["high_priority", "High Priority"], ["flagged", "Flagged, not an alert"],
+    ].map(([k, l]) => `<span><i style="background:${SCATTER_COLOURS[k]}"></i>${l} (${counts[k].toLocaleString("en-GB")})</span>`).join("");
+    scatter.hover = null;
+    document.getElementById("scatter-tip").classList.add("hidden");
+    document.getElementById("modal-scatter").classList.add("open");
+    drawScatter();
+  }
+
+  function openHeldBack(id) {
+    const h = ((state.data && state.data.held_back) || []).find((x) => x.listing_id === id);
+    if (!h) return;
+    state.tier = "flagged";
+    document.querySelectorAll(".tier-pill").forEach((b) => b.classList.toggle("active", b.dataset.tier === "flagged"));
+    switchView("properties");
+    renderPropertiesView();
+    const [reasonLabel, reasonText] = HELD_BACK_REASONS[h.reason] || ["Held back", ""];
+    renderHeldBackSummary(h, reasonLabel, reasonText);
+    const card = document.querySelector(`.prop-card.held-back[data-id="${CSS.escape(id)}"]`);
+    if (card) { card.classList.add("selected"); card.scrollIntoView({ block: "nearest" }); }
+    const marker = markerById[id];
+    if (marker && mapIsVisible()) {
+      map.setView(marker.getLatLng(), Math.max(map.getZoom(), 16));
+      marker.openPopup();
+    }
+    if (window.innerWidth <= 860) setMobileTab("dossier");
+  }
+
+  (function bindScatter() {
+    const canvas = document.getElementById("scatter-canvas");
+    const tip = document.getElementById("scatter-tip");
+    canvas.addEventListener("mousemove", (e) => {
+      const { pt, mx, my } = nearestScatterPoint(e);
+      if (pt !== scatter.hover) { scatter.hover = pt; drawScatter(); }
+      canvas.style.cursor = pt ? "pointer" : "crosshair";
+      if (!pt) { tip.classList.add("hidden"); return; }
+      const tierText = { likely_illegal: "Likely Illegal", high_priority: "High Priority", flagged: "Flagged, not an alert" }[pt.cls];
+      tip.innerHTML = `<strong>${esc(pt.addr)}</strong><br>${esc(pt.council || "")} · ${esc(tierText)}<br>${esc(pt.label)}: right house ${pct(pt.x)}, rule breached ${pct(pt.y)}`;
+      tip.classList.remove("hidden");
+      const left = Math.min(mx + 12, canvas.clientWidth - tip.offsetWidth - 4);
+      const top = my > canvas.clientHeight / 2 ? my - tip.offsetHeight - 10 : my + 12;
+      tip.style.left = `${Math.max(4, left)}px`;
+      tip.style.top = `${top}px`;
+    });
+    canvas.addEventListener("mouseleave", () => { scatter.hover = null; tip.classList.add("hidden"); drawScatter(); });
+    canvas.addEventListener("click", (e) => {
+      const { pt } = nearestScatterPoint(e);
+      if (!pt) return;
+      document.getElementById("modal-scatter").classList.remove("open");
+      if (pt.held) { openHeldBack(pt.id); return; }
+      if (state.tier === "flagged") {
+        state.tier = "ALL";
+        document.querySelectorAll(".tier-pill").forEach((b) => b.classList.toggle("active", b.dataset.tier === "ALL"));
+      }
+      switchView("properties");
+      selectProperty(pt.id, true, true);
+    });
+    window.addEventListener("resize", () => {
+      if (document.getElementById("modal-scatter").classList.contains("open")) drawScatter();
+    });
+    document.getElementById("btn-scanned").addEventListener("click", openScatterModal);
+  })();
+
+  // ---- Register viewer: our whole copy of one council's register, loaded on demand ----
+  const REGISTER_PAGE = 100;
+  const REGISTER_LABELS = {
+    licence_ref: "Ref", address: "Address", postcode: "Postcode", scheme: "Scheme", max_persons: "Max people",
+    max_households: "Max households", issued: "Issued", expires: "Expires", status: "Status", holder: "Holder",
+  };
+  const registerView = { cache: {}, table: null, cols: [], shown: [], keep: [], page: 0, haystack: [] };
+
+  function renderRegisterRows() {
+    const q = document.getElementById("register-search").value.trim().toLowerCase();
+    const scheme = document.getElementById("register-scheme").value;
+    const t = registerView.table;
+    const iScheme = t.columns.indexOf("scheme");
+    const terms = q.split(/\s+/).filter(Boolean);
+    registerView.shown = [];
+    t.rows.forEach((row, i) => {
+      if (scheme && row[iScheme] !== scheme) return;
+      const hay = registerView.haystack[i];
+      if (terms.every((term) => hay.includes(term))) registerView.shown.push(row);
+    });
+    const n = registerView.shown.length;
+    const pages = Math.max(1, Math.ceil(n / REGISTER_PAGE));
+    registerView.page = Math.min(registerView.page, pages - 1);
+    const start = registerView.page * REGISTER_PAGE;
+    const slice = registerView.shown.slice(start, start + REGISTER_PAGE);
+    const keep = registerView.keep;
+    const dateCols = new Set([t.columns.indexOf("issued"), t.columns.indexOf("expires")]);
+    document.getElementById("register-body").innerHTML = slice.map((row) => `<tr>${keep.map((ci) => {
+      const v = row[ci];
+      return `<td>${v == null || v === "" ? "" : esc(dateCols.has(ci) ? fmtDate(v) : String(v))}</td>`;
+    }).join("")}</tr>`).join("") || `<tr><td colspan="${keep.length}">No licences match.</td></tr>`;
+    document.getElementById("register-count").textContent =
+      `${n.toLocaleString("en-GB")} of ${t.rows.length.toLocaleString("en-GB")} licences${n ? ` · showing ${(start + 1).toLocaleString("en-GB")}–${(start + slice.length).toLocaleString("en-GB")}` : ""}`;
+    document.getElementById("register-page").textContent = `Page ${registerView.page + 1} of ${pages.toLocaleString("en-GB")}`;
+    document.getElementById("register-prev").disabled = registerView.page === 0;
+    document.getElementById("register-next").disabled = registerView.page >= pages - 1;
+  }
+
+  window.__openRegister = (council, query) => {
+    const reg = ((state.data && state.data.registers) || []).find((r) => r.council === council);
+    if (!reg || !reg.table_path) return;
+    const modal = document.getElementById("modal-register");
+    document.getElementById("register-title").textContent = `Our copy of the ${council} register`;
+    const links = [
+      reg.source_url ? `<a href="${esc(reg.source_url)}" target="_blank" rel="noopener">Source: ${esc(registerSourceLabel(reg.source_url))} ↗</a>` : "",
+      reg.register_url ? `<a href="${esc(reg.register_url)}" target="_blank" rel="noopener">Live register ↗</a>` : "",
+    ].filter(Boolean).join(" · ");
+    document.getElementById("register-note").innerHTML =
+      `Copy dated ${esc(fmtDate(reg.snapshot_date))}. Licence holders are shown under pseudonyms. A licence granted since then won't be here: check the live register.${links ? ` ${links}` : ""}`;
+    document.getElementById("register-search").value = query || "";
+    document.getElementById("register-body").innerHTML = `<tr><td>Loading…</td></tr>`;
+    document.getElementById("register-head").innerHTML = "";
+    document.getElementById("register-count").textContent = "";
+    modal.classList.add("open");
+    const ready = (t) => {
+      registerView.table = t;
+      registerView.page = 0;
+      // Hide columns this council's register leaves empty.
+      registerView.keep = t.columns.map((_, ci) => ci).filter((ci) => t.rows.some((r) => r[ci] != null && r[ci] !== ""));
+      registerView.haystack = t.rows.map((r) => r.filter((v) => v != null).join(" ").toLowerCase());
+      document.getElementById("register-head").innerHTML =
+        `<tr>${registerView.keep.map((ci) => `<th>${esc(REGISTER_LABELS[t.columns[ci]] || t.columns[ci])}</th>`).join("")}</tr>`;
+      const iScheme = t.columns.indexOf("scheme");
+      const schemes = [...new Set(t.rows.map((r) => r[iScheme]).filter(Boolean))].sort();
+      document.getElementById("register-scheme").innerHTML =
+        `<option value="">All schemes</option>${schemes.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join("")}`;
+      renderRegisterRows();
+    };
+    if (registerView.cache[reg.table_path]) { ready(registerView.cache[reg.table_path]); return; }
+    fetch(`./${reg.table_path}`)
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+      .then((t) => { registerView.cache[reg.table_path] = t; ready(t); })
+      .catch(() => { document.getElementById("register-body").innerHTML = `<tr><td>Couldn't load this register.</td></tr>`; });
+  };
+
+  (function bindRegisterViewer() {
+    let timer = null;
+    document.getElementById("register-search").addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { registerView.page = 0; if (registerView.table) renderRegisterRows(); }, 120);
+    });
+    document.getElementById("register-scheme").addEventListener("change", () => { registerView.page = 0; if (registerView.table) renderRegisterRows(); });
+    document.getElementById("register-prev").addEventListener("click", () => { registerView.page -= 1; renderRegisterRows(); document.querySelector(".register-table-wrap").scrollTop = 0; });
+    document.getElementById("register-next").addEventListener("click", () => { registerView.page += 1; renderRegisterRows(); document.querySelector(".register-table-wrap").scrollTop = 0; });
+  })();
+
+  // Close buttons and backdrop clicks for the two modals above.
+  ["modal-scatter", "modal-register"].forEach((id) => {
+    const el = document.getElementById(id);
+    el.addEventListener("click", (e) => { if (e.target === el || e.target.closest("[data-close-modal]")) el.classList.remove("open"); });
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") ["modal-scatter", "modal-register"].forEach((id) => document.getElementById(id).classList.remove("open"));
+  });
 
   document.querySelectorAll(".nav-tab").forEach((btn) => {
     btn.addEventListener("click", () => switchView(btn.dataset.view));

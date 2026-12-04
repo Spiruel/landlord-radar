@@ -57,10 +57,10 @@
             <span>Flagged</span>
             <strong id="cnt-flagged">–</strong>
           </button>
-          <div class="tier-stat" title="Every advert checked in the latest run, flagged or not">
+          <button type="button" class="tier-stat tier-stat-btn" id="btn-scanned" title="Every advert checked in the latest run. Click for a chart of the flagged ones by the two probabilities">
             <span>Adverts Scanned</span>
             <strong id="cnt-scanned">–</strong>
-          </div>
+          </button>
         </div>
 
         <div class="filters-box">
@@ -331,6 +331,42 @@
     </div>
 
     <!-- REPORT DRAFT MODAL -->
+    <div id="modal-scatter" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="scatter-title">
+      <div class="modal-card modal-wide">
+        <div class="modal-head">
+          <h2 id="scatter-title">Every flagged advert, by its two probabilities</h2>
+          <button type="button" class="btn btn-sm" data-close-modal>Close</button>
+        </div>
+        <p class="modal-note" id="scatter-note"></p>
+        <div class="scatter-wrap">
+          <canvas id="scatter-canvas"></canvas>
+          <div class="scatter-tip hidden" id="scatter-tip"></div>
+        </div>
+        <div class="scatter-legend" id="scatter-legend"></div>
+      </div>
+    </div>
+
+    <div id="modal-register" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="register-title">
+      <div class="modal-card modal-wide">
+        <div class="modal-head">
+          <h2 id="register-title">Register</h2>
+          <button type="button" class="btn btn-sm" data-close-modal>Close</button>
+        </div>
+        <p class="modal-note" id="register-note"></p>
+        <div class="register-controls">
+          <input type="search" id="register-search" class="input-ctrl" placeholder="Search address, postcode, licence ref or holder…">
+          <select id="register-scheme" class="input-ctrl"><option value="">All schemes</option></select>
+        </div>
+        <div class="register-count card-sub" id="register-count"></div>
+        <div class="register-table-wrap"><table class="prob-table register-table"><thead id="register-head"></thead><tbody id="register-body"></tbody></table></div>
+        <div class="register-pager">
+          <button type="button" class="btn btn-sm" id="register-prev">← Previous</button>
+          <span class="card-sub" id="register-page"></span>
+          <button type="button" class="btn btn-sm" id="register-next">Next →</button>
+        </div>
+      </div>
+    </div>
+
     <div id="modal-report" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="report-title">
       <div class="modal-card">
         <div class="modal-head">

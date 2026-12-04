@@ -1940,3 +1940,20 @@ a {
 .legal-route li { margin: 3px 0; }
 
 .verdict-callout.held-back-callout { background: rgba(148, 163, 184, 0.12); border-color: rgba(148, 163, 184, 0.5); }
+
+.tier-stat-btn { cursor: pointer; font-family: inherit; background: transparent; }
+.tier-stat-btn:hover { border-color: var(--accent-border); color: var(--text-1); }
+.scatter-wrap { position: relative; width: 100%; }
+#scatter-canvas { width: 100%; height: min(60vh, 520px); display: block; cursor: crosshair; }
+.scatter-tip { position: absolute; pointer-events: none; background: var(--bg-1); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 0.74rem; box-shadow: 0 6px 18px rgba(0,0,0,0.15); max-width: 260px; z-index: 5; }
+.scatter-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.76rem; margin-top: 8px; color: var(--text-1); }
+.scatter-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+.register-controls { display: flex; gap: 8px; margin: 6px 0; }
+.register-controls #register-search { flex: 1 1 auto; min-width: 0; width: auto; }
+.register-controls #register-scheme { flex: 0 0 auto; width: auto; }
+.register-table-wrap { max-height: 56vh; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+.register-table { width: 100%; font-size: 0.74rem; }
+.register-table thead th { position: sticky; top: 0; background: var(--bg-2); z-index: 1; }
+.register-table td { vertical-align: top; }
+.register-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
+.register-count { margin: 4px 0; }
