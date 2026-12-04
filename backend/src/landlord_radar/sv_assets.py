@@ -129,3 +129,31 @@ def copy_published_assets(pub: dict[str, Any], src_root: Path, dst_root: Path) -
             shutil.copy2(src, dst)
             n += 1
     return n
+
+
+_ASSET_REL_RE = re.compile(r"sv_assets/[^\"'\\\s)]+")
+
+
+def prune_unreferenced_assets(root: Path, *ref_files: Path) -> int:
+    """Delete images under root/sv_assets that none of ref_files mentions; return how many.
+
+    Copying only ever adds images, so photos for listings that have dropped out of the
+    data (relisted, recalibrated below the bar, refuted) would otherwise pile up in git.
+    Directories left empty are removed too.
+    """
+    assets = Path(root) / "sv_assets"
+    if not assets.is_dir():
+        return 0
+    keep: set[str] = set()
+    for f in ref_files:
+        if Path(f).exists():
+            keep |= set(_ASSET_REL_RE.findall(Path(f).read_text(encoding="utf-8")))
+    n = 0
+    for img in assets.rglob("*"):
+        if img.is_file() and img.relative_to(root).as_posix() not in keep:
+            img.unlink()
+            n += 1
+    for d in sorted((d for d in assets.rglob("*") if d.is_dir()), key=lambda d: len(d.parts), reverse=True):
+        if not any(d.iterdir()):
+            d.rmdir()
+    return n

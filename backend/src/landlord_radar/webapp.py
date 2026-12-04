@@ -26,7 +26,7 @@ import duckdb
 import pandas as pd
 
 from landlord_radar.address_checks import pin_agrees
-from landlord_radar.sv_assets import copy_published_assets, publish_evidence_assets
+from landlord_radar.sv_assets import copy_published_assets, prune_unreferenced_assets, publish_evidence_assets
 from landlord_radar.view_set import door_licence_size, door_licence_status, refresh_candidate_licences, view_set
 
 from fasthtml.common import (
@@ -5818,4 +5818,6 @@ def publish_site_from_store(
     public.parent.mkdir(parents=True, exist_ok=True)
     public.write_text(json.dumps(pub, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     copy_published_assets(pub, docs, public.parent)
+    prune_unreferenced_assets(public.parent, public)
+    prune_unreferenced_assets(docs, docs / "data.json", docs / "index.html", public)
     return pub

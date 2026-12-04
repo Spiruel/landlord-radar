@@ -235,3 +235,19 @@ def test_matching_regions_leave_sky_out(monkeypatch):
     img = Image.new("RGB", (80, 60))
     m = sm.match_regions(img, img)
     assert m["pairs"] and all(i >= 16 and j >= 16 for i, j, _, _ in m["pairs"])
+
+
+def test_prune_keeps_only_referenced_assets(tmp_path):
+    from landlord_radar.sv_assets import prune_unreferenced_assets
+
+    _jpg(tmp_path / "sv_assets" / "L1" / "target_sv.jpg")
+    _jpg(tmp_path / "sv_assets" / "L1" / "contrast_sv.jpg")
+    _jpg(tmp_path / "sv_assets" / "L2" / "target_sv.jpg")
+    refs = tmp_path / "data.json"
+    refs.write_text(json.dumps({"properties": [{"sv_verification": {"sv_target_img_rel": "sv_assets/L1/target_sv.jpg"}}]}))
+    other = tmp_path / "glow.json"
+    other.write_text('{"advert": "sv_assets/L1/contrast_sv.jpg"}')
+    assert prune_unreferenced_assets(tmp_path, refs, other) == 1
+    assert (tmp_path / "sv_assets" / "L1" / "target_sv.jpg").exists()
+    assert (tmp_path / "sv_assets" / "L1" / "contrast_sv.jpg").exists()
+    assert not (tmp_path / "sv_assets" / "L2").exists()
