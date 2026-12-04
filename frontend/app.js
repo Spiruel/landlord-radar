@@ -1083,26 +1083,27 @@
       ${buildStreetViewSectionHtml({ ...h, flag_kinds: h.findings || [] }, h.address)}
 
       <div class="section-block">
-        <span class="section-label">What Would Make This Legal</span>
-        ${whatWouldMakeItLegalHtml(h)}
-      </div>
-
-      <div class="section-block">
-        <span class="section-label">When This Was Checked</span>
-        <div class="freshness-box">
-          <div class="freshness-grid">
-            ${dates.map(([l, v]) => `<div><div class="freshness-label">${esc(l)}</div><div class="freshness-val">${esc(v)}</div></div>`).join("")}
-          </div>
-        </div>
-      </div>
-
-      <div class="section-block">
         <span class="section-label">Check It Yourself</span>
         <div class="verify-grid">
           ${h.url ? `<a class="verify-link" href="${esc(h.url)}" target="_blank" rel="noopener"><strong>OpenRent Advert ↗</strong><span>See original advert, photos &amp; rent</span></a>` : ""}
           ${regLink ? `<a class="verify-link" href="${esc(regLink)}" target="_blank" rel="noopener"><strong>${esc(h.council || "Council")} Register ↗</strong><span>Check for a licence</span></a>` : ""}
         </div>
       </div>
+
+      <details class="expand-box">
+        <summary><span>Full Check Notes</span><span></span></summary>
+        <div class="expand-body">
+          <span class="section-label">What Would Make This Legal</span>
+          ${whatWouldMakeItLegalHtml(h)}
+          <span class="section-label">When This Was Checked</span>
+          <div class="freshness-box">
+            <div class="freshness-grid">
+              ${dates.map(([l, v]) => `<div><div class="freshness-label">${esc(l)}</div><div class="freshness-val">${esc(v)}</div></div>`).join("")}
+            </div>
+          </div>
+          <div style="font-size:0.68rem;color:var(--text-2);">ID: <code>${esc(h.listing_id)}</code></div>
+        </div>
+      </details>
     `;
   }
 
@@ -1863,22 +1864,7 @@
         ${fttHtml}
       </div>
 
-      <div class="section-block">
-        <span class="section-label">What Would Make This Legal</span>
-        ${legalDefencesHtml}
-      </div>
-
       ${svSectionHtml}
-
-      <div class="section-block">
-        <span class="section-label">When This Was Checked</span>
-        <div class="freshness-box">
-          <div class="freshness-grid">
-            ${evidenceDateLines.map(([label, val]) => `<div><div class="freshness-label">${esc(label)}</div><div class="freshness-val">${esc(val)}</div></div>`).join("")}
-          </div>
-          ${caveatHtml}
-        </div>
-      </div>
 
       <div class="section-block">
         <span class="section-label">Check It Yourself</span>
@@ -1918,6 +1904,15 @@
           <span></span>
         </summary>
         <div class="expand-body">
+          <span class="section-label">What Would Make This Legal</span>
+          ${legalDefencesHtml}
+          <span class="section-label">When This Was Checked</span>
+          <div class="freshness-box">
+            <div class="freshness-grid">
+              ${evidenceDateLines.map(([label, val]) => `<div><div class="freshness-label">${esc(label)}</div><div class="freshness-val">${esc(val)}</div></div>`).join("")}
+            </div>
+            ${caveatHtml}
+          </div>
           ${p.evasion_signals && p.evasion_signals.length ? `<div><strong>Hidden-HMO clues (${p.evasion_score}/100${p.shadow_hmo_role === "not_counted" ? ", not counted" : ""}):</strong><ul class="ev-list">${p.evasion_signals.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
           ${evListHtml ? `<div><strong>Full check notes:</strong><ul class="ev-list">${evListHtml}</ul></div>` : ""}
           <div style="font-size:0.68rem;color:var(--text-2);">ID: <code>${esc(p.listing_id)}</code> · Coords: ${p.lat}, ${p.lng} · Pin accuracy: ±${p.uncertainty_radius_m || "?"}m</div>
