@@ -1,6 +1,6 @@
 // Read text in images with Apple's on-device Vision OCR (macOS only, no download).
 //
-//   swiftc -O tools/ocr_text.swift -o data/bin/ocr_text
+//   tools/build_ocr.sh      (swiftc -O tools/ocr_text.swift -o data/bin/ocr_text, with an SDK fallback)
 //   printf '%s\n' a.jpg b.jpg | data/bin/ocr_text > out.jsonl
 //
 // Reads image paths from stdin, one per line. Writes one JSON object per image:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Find house numbers shown in advert photos and match them to doors near the advert's pin.
 
-    swiftc -O -sdk <macOS SDK> tools/ocr_text.swift -o data/bin/ocr_text   # once (macOS)
+    tools/build_ocr.sh   # once (macOS)
     uv run python scripts/harvest_door_numbers.py [--limit N]
 
 For every listing with saved gallery photos (data/streetview_cache/<listing>/openrent_photo_*.jpg):
@@ -55,7 +55,7 @@ def main() -> int:
     ap.add_argument("--min-exterior", type=float, default=0.35)
     args = ap.parse_args()
     if not ocr_available():
-        raise SystemExit(f"Build the OCR tool first: swiftc -O tools/ocr_text.swift -o {OCR_BIN}")
+        raise SystemExit(f"Build the OCR tool first: tools/build_ocr.sh")
     conn = duckdb.connect(str(ROOT / "data" / "landlord_radar.duckdb"), read_only=True)
     pin = pins(conn)
     model = LocalFrontageVisionModel()
