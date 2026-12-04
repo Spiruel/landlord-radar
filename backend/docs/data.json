@@ -1,11 +1,11 @@
 {
-  "generated_at": "2026-12-04 12:10 UTC",
+  "generated_at": "2026-12-04 13:24 UTC",
   "run_id": "run-20261204T110731Z",
   "stats": {
     "total_listings_audited": 16853,
     "total_licences_indexed": 112720,
     "flagged_properties": 992,
-    "strong_breaches": 97,
+    "strong_breaches": 96,
     "multi_breach_properties": 815,
     "repeat_landlords": 134,
     "sv_verified_count": 206,
@@ -248,13 +248,13 @@
         }
       ],
       "flag_probs": {
-        "room_count_inflation": {
-          "p_identity": 0.5,
-          "p_breach": 0.35
-        },
         "no_licence_mandatory": {
           "p_identity": 1.0,
           "p_breach": 0.92
+        },
+        "room_count_inflation": {
+          "p_identity": 0.5,
+          "p_breach": 0.35
         },
         "no_licence_additional": {
           "p_identity": 0.97,
@@ -396,13 +396,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 1.0,
-          "p_breach": 0.92
-        },
         "room_count_inflation": {
           "p_identity": 0.5,
           "p_breach": 0.35
+        },
+        "no_licence_mandatory": {
+          "p_identity": 1.0,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_mandatory (0.41); no_licence_mandatory [street-level] (0.92); room_count_inflation [street-level] (0.17); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -9833,13 +9833,13 @@
           "p_identity": 0.5,
           "p_breach": 0.55
         },
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.413
-        },
         "discriminatory_terms": {
           "p_identity": 1.0,
           "p_breach": 0.75
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.413
         }
       },
       "reasons_raw": "discriminatory_terms (0.75); no_licence_additional (0.19); no_licence_mandatory (0.25); no_licence_mandatory [street-level] (0.28)",
@@ -18847,13 +18847,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.6448,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.7257,
           "p_breach": 0.792
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.6448,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.57); no_licence_mandatory [provisional] (0.59); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -18989,13 +18989,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.6448,
-          "p_breach": 0.92
-        },
         "room_count_inflation": {
           "p_identity": 0.5,
           "p_breach": 0.35
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.6448,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_mandatory [provisional] (0.59); room_count_inflation [street-level] (0.17); shadow_hmo_indicator [55/100 High Risk] (0.68)",
@@ -22030,13 +22030,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.5362,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.7257,
           "p_breach": 0.792
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.5362,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.57); no_licence_mandatory [provisional] (0.49); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -32310,13 +32310,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.6366,
-          "p_breach": 0.792
-        },
         "no_licence_mandatory": {
           "p_identity": 0.4775,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.6366,
+          "p_breach": 0.792
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.50); no_licence_mandatory [provisional] (0.44); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -36315,13 +36315,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.5872,
-          "p_breach": 0.792
-        },
         "no_licence_mandatory": {
           "p_identity": 0.4775,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.5872,
+          "p_breach": 0.792
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.47); no_licence_mandatory [provisional] (0.44); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -36457,13 +36457,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.5872,
-          "p_breach": 0.792
-        },
         "no_licence_mandatory": {
           "p_identity": 0.4287,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.5872,
+          "p_breach": 0.792
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.47); no_licence_mandatory [provisional] (0.39); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -38584,13 +38584,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.4775,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.5715,
           "p_breach": 0.792
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.4775,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.45); no_licence_mandatory [provisional] (0.44); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -40686,13 +40686,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.3619,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.565,
           "p_breach": 0.792
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.3619,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.45); no_licence_mandatory [provisional] (0.33); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -40829,13 +40829,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.565,
-          "p_breach": 0.792
-        },
         "no_licence_mandatory": {
           "p_identity": 0.3619,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.565,
+          "p_breach": 0.792
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.45); no_licence_mandatory [provisional] (0.33); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -42142,13 +42142,13 @@
         }
       ],
       "flag_probs": {
-        "room_count_inflation": {
-          "p_identity": 0.5,
-          "p_breach": 0.35
-        },
         "no_licence_additional": {
           "p_identity": 0.5563,
           "p_breach": 0.792
+        },
+        "room_count_inflation": {
+          "p_identity": 0.5,
+          "p_breach": 0.35
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.44); room_count_inflation [street-level] (0.17)",
@@ -42847,6 +42847,10 @@
         }
       ],
       "flag_probs": {
+        "no_licence_additional": {
+          "p_identity": 0.5395,
+          "p_breach": 0.792
+        },
         "no_licence_mandatory": {
           "p_identity": 0.3055,
           "p_breach": 0.92
@@ -42854,10 +42858,6 @@
         "room_count_inflation": {
           "p_identity": 0.5,
           "p_breach": 0.35
-        },
-        "no_licence_additional": {
-          "p_identity": 0.5395,
-          "p_breach": 0.792
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.43); no_licence_mandatory [provisional] (0.28); room_count_inflation [street-level] (0.17); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -43477,13 +43477,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.3055,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.5395,
           "p_breach": 0.792
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.3055,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.43); no_licence_mandatory [provisional] (0.28); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -45230,13 +45230,13 @@
         }
       ],
       "flag_probs": {
-        "room_count_inflation": {
-          "p_identity": 0.5,
-          "p_breach": 0.55
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "room_count_inflation": {
+          "p_identity": 0.5,
+          "p_breach": 0.55
         },
         "no_licence_additional": {
           "p_identity": 0.45,
@@ -45385,6 +45385,10 @@
         }
       ],
       "flag_probs": {
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
+        },
         "room_count_inflation": {
           "p_identity": 0.5,
           "p_breach": 0.35
@@ -45392,10 +45396,6 @@
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
-        },
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); room_count_inflation [street-level] (0.17); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -46618,13 +46618,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -46946,13 +46946,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -47055,13 +47055,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -47203,13 +47203,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -47598,13 +47598,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -48462,13 +48462,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -48610,13 +48610,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -49098,13 +49098,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -49570,13 +49570,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -50199,13 +50199,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -51055,13 +51055,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -51164,13 +51164,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -53006,13 +53006,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.45,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.45,
           "p_breach": 0.66
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.45,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -53273,13 +53273,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [85/100 High Risk] (0.82)",
@@ -53641,13 +53641,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.45,
-          "p_breach": 0.66
-        },
         "no_licence_mandatory": {
           "p_identity": 0.45,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.45,
+          "p_breach": 0.66
         }
       },
       "reasons_raw": "no_licence_additional (0.30); no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -67043,9 +67043,9 @@
     {
       "listing_id": "openrent-3095243",
       "address": "Arlington Road, BS4",
-      "determined_address": "Arlington Road, BS4",
-      "determined_postcode": "BS4",
-      "determined_postcode_type": "street_district",
+      "determined_address": "17 Arlington Road",
+      "determined_postcode": "BS4 4AF",
+      "determined_postcode_type": "exact_door",
       "postcode_outward": "BS4",
       "target_postcode": "BS4 4AF",
       "street_key": "arlington rd",
@@ -67060,10 +67060,10 @@
       "cluster_id": "listing:8433",
       "lat": 51.45062,
       "lng": -2.550734,
-      "max_p_joint": 0.8952,
-      "top_p_identity": 0.973,
+      "max_p_joint": 0.8464,
+      "top_p_identity": 0.92,
       "top_p_breach": 0.92,
-      "severity": "strong",
+      "severity": "review",
       "n_distinct_flag_kinds": 2,
       "flag_kinds": [
         "no_licence_mandatory",
@@ -67075,11 +67075,11 @@
       ],
       "refuted_flags": [],
       "is_mees_refuted": false,
-      "street_alternative_status": "stronger_match",
-      "street_alternative_label": "Stronger Match (Zero Compliant Addresses on Street - Worth Follow-Up)",
-      "street_alternative_note": "Checked all 36 building(s) on arlington rd. 0 buildings could clear any of the flagged criteria (no_licence_mandatory). Because no address on the street could remove this potential breach, the match is even stronger and worth a follow-up.",
+      "street_alternative_status": "exempt_sv_confirmed",
+      "street_alternative_label": "Street View Confirmed (Exempt from Ambiguity Discount)",
+      "street_alternative_note": "Street View check has confirmed the exact building address (17 Arlington Rd). Exempt from street-level alternative ambiguity discounting.",
       "street_over_licence": null,
-      "is_sv_confirmed": false,
+      "is_sv_confirmed": true,
       "reasons_parsed": [
         {
           "kind": "no_licence_mandatory",
@@ -67100,7 +67100,6 @@
       },
       "reasons_raw": "no_licence_mandatory (0.41); shadow_hmo_indicator [60/100 High Risk] (0.70)",
       "evidence": [
-        "CONFIRMATION: Checked all 36 building(s) on arlington rd. 0 buildings could clear any of the flagged criteria (no_licence_mandatory). Because no address on the street could remove this potential breach, the match is even stronger and worth a follow-up.",
         "Advertised for 6 occupants in an apparent 6-household share, meeting the England-wide mandatory threshold of 5+ occupants in 2+ households.",
         "Listing gives street but not building. This is a street-level base rate, not evidence about a specific property; the address must be resolved before any conclusion is drawn. Evaluated against first sighting on 2026-11-23 (advert remained live until 2026-12-03).",
         "Licences on this street in register: 22 (18 could hold this let's licence).",
@@ -67110,16 +67109,16 @@
       "evasion_level": "High",
       "evasion_signals": [
         "Price distortion (\u00a3104/bed/mo in 6-bed home)",
-        "Floor area compression (6.5m\u00b2/bed vs 13.5m\u00b2 median)"
+        "Floor area compression (4.8m\u00b2/bed vs 13.5m\u00b2 median)"
       ],
       "has_closer_non_epc_uprn": false,
       "closer_uprn_dist_m": null,
       "is_provisional": false,
-      "uncertainty_radius_m": 34.4,
+      "uncertainty_radius_m": 7.0,
       "streetview_url": "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=51.450594%2C-2.550971&heading=81.19&pitch=1.00",
       "sv_verification": {
         "listing_id": "openrent-3095243",
-        "status": "ambiguous_terrace",
+        "status": "confirmed_match",
         "openrent_sv_lat": 51.450594,
         "openrent_sv_lng": -2.550971,
         "openrent_sv_heading": 81.19,
@@ -67134,41 +67133,84 @@
         "exterior_photo_url": "https://imagescdn.openrent.co.uk/listings/3095243/3095243StreetViewPhoto4c307a9e-489a-43eb-a0cc-80e3a7256cd7.JPG",
         "exterior_confidence": 0.7431,
         "target_similarity": 0.9053,
-        "contrast_panoid": "kzhhZ_s9Sqb0sfw76E7XJA",
-        "contrast_address": "17 Arlington Road",
-        "contrast_similarity": 0.7165,
-        "contrast_margin": 0.1888,
+        "contrast_panoid": "o7f9ehqB-dDzTmX7Dfbtww",
+        "contrast_address": "16, Arlington Road",
+        "contrast_similarity": 0.6418,
+        "contrast_margin": 0.2635,
         "p_identity_before": 0.45,
-        "p_identity_after": 0.45,
-        "evidence_summary": "Target building door: '17 Arlington Rd' (door 17) | Exact SV Door EPC Lookup (17 Arlington Rd, BS4): Band C/D (rooms=7, area=29.0m\u00b2) | Camera ray (81\u00b0) hits UPRN 110284 (forward 16.5m, lateral 2.8m, pin dist 7.5m, has_epc=False) | LocalVision exterior photo (conf=0.74): S(OpenRent, TargetSV)=0.905 vs Contrast '17 Arlington Road' S=0.717 (margin=+0.189) | STREET SWEEP (expanded along street): compared the advert photo with 38 houses: the doors the evidence points at (pin_nearest 17, 21) and up to 3 either side (best 17 Arlington Road S=0.717, next 39 ARLINGTON ROAD, ST ANNES, BRISTOL S=0.673) | PARTIAL FRONTAGE MATCH (TERRACE/ANGLE UNCERTAINTY): OpenRent exterior photo resembles target Street View frontage more than neighbour control, but falls below the strict 0.78 confirmation threshold.",
-        "verified_at": "2026-12-02T12:42:52.828968+00:00",
-        "match_source": null,
+        "p_identity_after": 0.92,
+        "evidence_summary": "Target building door: '17 Arlington Rd' (door 17) | Exact SV Door EPC Lookup (17 Arlington Rd, BS4): Band C/D (rooms=7, area=29.0m\u00b2) | Camera ray (81\u00b0) hits UPRN 110284 (forward 16.5m, lateral 2.8m, pin dist 7.5m, has_epc=False) | LocalVision exterior photo (conf=0.74): S(OpenRent, TargetSV)=0.905 vs Contrast '16, Arlington Road' S=0.642 (margin=+0.264) | CONFIRMED TARGET FRONTAGE: OpenRent exterior photo matches Street View target frontage with high structural fidelity and positive discriminative margin over down-street contrast house.",
+        "verified_at": "2026-12-04T13:23:59.574882+00:00",
+        "match_source": "pin_target",
         "door_licensed": false,
         "door_epc_bands": "C/D",
-        "candidate_cluster": "{\"temperature\": 0.22, \"n_candidates\": 38, \"candidates\": [{\"door\": 17, \"address\": \"17 Arlington Road\", \"uprn\": \"110387\", \"street_key\": \"arlington rd\", \"similarity\": 0.7165, \"posterior\": 0.0447, \"licensed\": false, \"epc_band\": \"C\"}, {\"door\": 39, \"address\": \"39 ARLINGTON ROAD, ST ANNES, BRISTOL\", \"uprn\": \"111190\", \"street_key\": \"arlington rd\", \"similarity\": 0.6735, \"posterior\": 0.0368, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 11, \"address\": \"11, Arlington Road\", \"uprn\": \"110205\", \"street_key\": \"arlington rd\", \"similarity\": 0.6677, \"posterior\": 0.0358, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 7, \"address\": \"7 Arlington Road\", \"uprn\": \"110094\", \"street_key\": \"arlington rd\", \"similarity\": 0.6588, \"posterior\": 0.0344, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 3, \"address\": \"3 Arlington Road\", \"uprn\": \"109987\", \"street_key\": \"arlington rd\", \"similarity\": 0.6469, \"posterior\": 0.0326, \"licensed\": false, \"epc_band\": \"F\"}, {\"door\": 16, \"address\": \"16, Arlington Road\", \"uprn\": \"110680\", \"street_key\": \"arlington rd\", \"similarity\": 0.6418, \"posterior\": 0.0318, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 8, \"address\": \"8, Arlington Road\", \"uprn\": \"110563\", \"street_key\": \"arlington rd\", \"similarity\": 0.6379, \"posterior\": 0.0313, \"licensed\": false, \"epc_band\": \"E\"}, {\"door\": 2, \"address\": \"2 Arlington Road\", \"uprn\": \"110385\", \"street_key\": \"arlington rd\", \"similarity\": 0.6359, \"posterior\": 0.031, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 29, \"address\": \"29, Arlington Road\", \"uprn\": \"110655\", \"street_key\": \"arlington rd\", \"similarity\": 0.6339, \"posterior\": 0.0307, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 21, \"address\": \"21 Arlington Road\", \"uprn\": \"110497\", \"street_key\": \"arlington rd\", \"similarity\": 0.6291, \"posterior\": 0.03, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 10, \"address\": \"10, Arlington Road\", \"uprn\": \"110585\", \"street_key\": \"arlington rd\", \"similarity\": 0.6267, \"posterior\": 0.0297, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 59, \"address\": \"59 Arlington Road\", \"uprn\": \"111408\", \"street_key\": \"arlington rd\", \"similarity\": 0.6261, \"posterior\": 0.0296, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 43, \"address\": \"43, Arlington Road\", \"uprn\": \"111231\", \"street_key\": \"arlington rd\", \"similarity\": 0.6241, \"posterior\": 0.0294, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 36, \"address\": \"36, Arlington Road\", \"uprn\": \"111136\", \"street_key\": \"arlington rd\", \"similarity\": 0.623, \"posterior\": 0.0292, \"licensed\": false, \"epc_band\": \"E\"}, {\"door\": 27, \"address\": \"27, Arlington Road\", \"uprn\": \"110632\", \"street_key\": \"arlington rd\", \"similarity\": 0.6151, \"posterior\": 0.0282, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 41, \"address\": \"41, Arlington Road\", \"uprn\": \"111207\", \"street_key\": \"arlington rd\", \"similarity\": 0.6124, \"posterior\": 0.0278, \"licensed\": false, \"epc_band\": \"E\"}, {\"door\": 6, \"address\": \"6 Arlington Road\", \"uprn\": \"110493\", \"street_key\": \"arlington rd\", \"similarity\": 0.6104, \"posterior\": 0.0276, \"licensed\": false, \"epc_band\": \"C\"}, {\"door\": 47, \"address\": \"47, Arlington Road\", \"uprn\": \"111297\", \"street_key\": \"arlington rd\", \"similarity\": 0.6037, \"posterior\": 0.0268, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 5, \"address\": \"5, Arlington Road\", \"uprn\": \"110046\", \"street_key\": \"arlington rd\", \"similarity\": 0.5998, \"posterior\": 0.0263, \"licensed\": false, \"epc_band\": \"F\"}, {\"door\": 40, \"address\": \"40, Arlington Road\", \"uprn\": \"111169\", \"street_key\": \"arlington rd\", \"similarity\": 0.5991, \"posterior\": 0.0262, \"licensed\": false, \"epc_band\": \"E\"}, {\"door\": 1, \"address\": \"1, Arlington Road\", \"uprn\": \"109949\", \"street_key\": \"arlington rd\", \"similarity\": 0.5948, \"posterior\": 0.0257, \"licensed\": false, \"epc_band\": \"E\"}, {\"door\": 14, \"address\": \"14, Arlington Road\", \"uprn\": \"110652\", \"street_key\": \"arlington rd\", \"similarity\": 0.5923, \"posterior\": 0.0254, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 28, \"address\": \"28 Arlington Road\", \"uprn\": \"110902\", \"street_key\": \"arlington rd\", \"similarity\": 0.5923, \"posterior\": 0.0254, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 56, \"address\": \"56b, Arlington Road\", \"uprn\": \"319393\", \"street_key\": \"arlington rd\", \"similarity\": 0.5895, \"posterior\": 0.0251, \"licensed\": false, \"epc_band\": \"C\"}, {\"door\": 42, \"address\": \"42, Arlington Road\", \"uprn\": \"111201\", \"street_key\": \"arlington rd\", \"similarity\": 0.5848, \"posterior\": 0.0246, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 56, \"address\": \"56a, Arlington Road\", \"uprn\": \"319392\", \"street_key\": \"arlington rd\", \"similarity\": 0.5685, \"posterior\": 0.0228, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 26, \"address\": \"26, Arlington Road\", \"uprn\": \"110859\", \"street_key\": \"arlington rd\", \"similarity\": 0.5661, \"posterior\": 0.0226, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 49, \"address\": \"49 Arlington Road\", \"uprn\": \"111321\", \"street_key\": \"arlington rd\", \"similarity\": 0.5656, \"posterior\": 0.0225, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 53, \"address\": \"53 Arlington Road\", \"uprn\": \"111360\", \"street_key\": \"arlington rd\", \"similarity\": 0.5648, \"posterior\": 0.0224, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 35, \"address\": \"35 Arlington Road\", \"uprn\": \"111140\", \"street_key\": \"arlington rd\", \"similarity\": 0.553, \"posterior\": 0.0213, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 48, \"address\": \"48 Arlington Road\", \"uprn\": \"111313\", \"street_key\": \"arlington rd\", \"similarity\": 0.5443, \"posterior\": 0.0204, \"licensed\": false, \"epc_band\": \"C\"}, {\"door\": 50, \"address\": \"50 Arlington Road\", \"uprn\": \"111338\", \"street_key\": \"arlington rd\", \"similarity\": 0.5406, \"posterior\": 0.0201, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 33, \"address\": \"33, Arlington Road\", \"uprn\": \"111124\", \"street_key\": \"arlington rd\", \"similarity\": 0.5376, \"posterior\": 0.0198, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 23, \"address\": \"23, Arlington Road\", \"uprn\": \"110559\", \"street_key\": \"arlington rd\", \"similarity\": 0.5325, \"posterior\": 0.0194, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 56, \"address\": \"56c, Arlington Road\", \"uprn\": \"319394\", \"street_key\": \"arlington rd\", \"similarity\": 0.5204, \"posterior\": 0.0183, \"licensed\": false, \"epc_band\": \"C\"}, {\"door\": 51, \"address\": \"51 Arlington Road\", \"uprn\": \"111343\", \"street_key\": \"arlington rd\", \"similarity\": 0.5169, \"posterior\": 0.018, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 60, \"address\": \"60, Arlington Road\", \"uprn\": \"111469\", \"street_key\": \"arlington rd\", \"similarity\": 0.5145, \"posterior\": 0.0178, \"licensed\": false, \"epc_band\": \"E\"}, {\"door\": 31, \"address\": \"31, Arlington Road\", \"uprn\": \"110687\", \"street_key\": \"arlington rd\", \"similarity\": 0.3467, \"posterior\": 0.0083, \"licensed\": false, \"epc_band\": \"D\"}], \"cluster\": {\"doors\": [6, 7, 8], \"addresses\": [\"6 Arlington Road\", \"7 Arlington Road\", \"8, Arlington Road\"], \"street_key\": \"arlington rd\", \"mass\": 0.0933, \"any_licensed\": false, \"all_below_e\": false}}",
+        "candidate_cluster": "{\"temperature\": 0.22, \"n_candidates\": 6, \"candidates\": [{\"door\": 17, \"address\": \"17 Arlington Road\", \"uprn\": \"110387\", \"street_key\": \"arlington rd\", \"similarity\": 0.7165, \"posterior\": 0.249, \"licensed\": false, \"epc_band\": \"C\"}, {\"door\": 16, \"address\": \"16, Arlington Road\", \"uprn\": \"110680\", \"street_key\": \"arlington rd\", \"similarity\": 0.6418, \"posterior\": 0.1773, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 21, \"address\": \"21 Arlington Road\", \"uprn\": \"110497\", \"street_key\": \"arlington rd\", \"similarity\": 0.6291, \"posterior\": 0.1673, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 27, \"address\": \"27, Arlington Road\", \"uprn\": \"110632\", \"street_key\": \"arlington rd\", \"similarity\": 0.6151, \"posterior\": 0.157, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 14, \"address\": \"14, Arlington Road\", \"uprn\": \"110652\", \"street_key\": \"arlington rd\", \"similarity\": 0.5923, \"posterior\": 0.1416, \"licensed\": false, \"epc_band\": \"D\"}, {\"door\": 23, \"address\": \"23, Arlington Road\", \"uprn\": \"110559\", \"street_key\": \"arlington rd\", \"similarity\": 0.5325, \"posterior\": 0.1079, \"licensed\": false, \"epc_band\": \"D\"}], \"cluster\": {\"doors\": [16, 17], \"addresses\": [\"16, Arlington Road\", \"17 Arlington Road\"], \"street_key\": \"arlington rd\", \"mass\": 0.4263, \"any_licensed\": false, \"all_below_e\": false}}",
         "sv_lat": 51.450594,
         "sv_lng": -2.550971,
         "sv_heading": 81.19,
+        "view_set": {
+          "step": 2,
+          "houses": [
+            {
+              "door": 15,
+              "role": "lower",
+              "address": null,
+              "street_key": "arlington rd",
+              "uprn": "110312",
+              "licensed": false,
+              "epc_band": null,
+              "vision_share": null,
+              "dist_m": 5.3,
+              "door_inferred": true,
+              "on_record": false
+            },
+            {
+              "door": 17,
+              "role": "match",
+              "address": "17 Arlington Road",
+              "street_key": "arlington rd",
+              "uprn": "110387",
+              "licensed": false,
+              "epc_band": "C",
+              "vision_share": 0.249,
+              "dist_m": 0.0,
+              "door_inferred": false,
+              "on_record": true
+            },
+            {
+              "door": 19,
+              "role": "higher",
+              "address": null,
+              "street_key": "arlington rd",
+              "uprn": "110444",
+              "licensed": false,
+              "epc_band": null,
+              "vision_share": null,
+              "dist_m": 4.1,
+              "door_inferred": true,
+              "on_record": false
+            }
+          ]
+        },
         "openrent_img_rel": "sv_assets/openrent-3095243/openrent_exterior.jpg",
         "sv_target_img_rel": "sv_assets/openrent-3095243/target_sv.jpg",
         "sv_contrast_img_rel": "sv_assets/openrent-3095243/contrast_sv.jpg",
         "run_img_rels": {
-          "110493": "sv_assets/openrent-3095243/house_110493.jpg",
-          "110094": "sv_assets/openrent-3095243/house_110094.jpg",
-          "110563": "sv_assets/openrent-3095243/house_110563.jpg"
+          "110680": "sv_assets/openrent-3095243/house_110680.jpg",
+          "110387": "sv_assets/openrent-3095243/house_110387.jpg"
         }
       },
-      "epc_match_rank": 1,
-      "epc_match_label": "Street Level Sample",
-      "epc_lmk_key": "0340-2729-9650-2396-4251",
-      "epc_current_band": "D",
-      "epc_address": "28 Arlington Road",
+      "epc_match_rank": 2,
+      "epc_match_label": "Confirmed Door Match",
+      "epc_lmk_key": "0370-2334-2490-2796-8451",
+      "epc_current_band": "C",
+      "epc_address": "17 Arlington Road",
       "epc_postcode": "BS4 4AF",
       "full_postcode": "BS4 4AF",
-      "epc_url": "https://find-energy-certificate.service.gov.uk/energy-certificate/0340-2729-9650-2396-4251",
+      "epc_url": "https://find-energy-certificate.service.gov.uk/energy-certificate/0370-2334-2490-2796-8451",
       "epc_search_url": "https://find-energy-certificate.service.gov.uk/find-a-certificate/search-by-postcode?postcode=BS4+4AF",
-      "epc_link_text": "Sample Street EPC on Arlington Road, BS4 (BS4 4AF) \u2197",
-      "epc_btn_text": "Sample Street EPC (BS4 4AF) \u2197",
+      "epc_link_text": "Official GOV.UK EPC for 17 Arlington Road (BS4 4AF) \u2197",
+      "epc_btn_text": "Official EPC (BS4 4AF) \u2197",
       "hmo_exemption_code": null,
       "hmo_exemption_reason": null,
       "shadow_model_prob": 0.3134,
@@ -89761,7 +89803,7 @@
               "role": "higher",
               "address": "10, Henry Road, West Bridgford",
               "street_key": "henry rd",
-              "uprn": "3040017309",
+              "uprn": "3040016597",
               "licensed": false,
               "epc_band": "F",
               "vision_share": 0.0504,
@@ -95806,13 +95848,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.3819,
-          "p_breach": 0.92
-        },
         "room_count_inflation": {
           "p_identity": 0.5,
           "p_breach": 0.55
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.3819,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_mandatory [provisional] (0.35); room_count_inflation [street-level] (0.28)",
@@ -98997,13 +99039,13 @@
         }
       ],
       "flag_probs": {
-        "room_count_inflation": {
-          "p_identity": 0.5,
-          "p_breach": 0.35
-        },
         "no_licence_mandatory": {
           "p_identity": 0.3437,
           "p_breach": 0.92
+        },
+        "room_count_inflation": {
+          "p_identity": 0.5,
+          "p_breach": 0.35
         }
       },
       "reasons_raw": "no_licence_mandatory [provisional] (0.32); room_count_inflation [street-level] (0.17); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -105274,13 +105316,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.3785,
-          "p_breach": 0.792
-        },
         "room_count_inflation": {
           "p_identity": 0.5,
           "p_breach": 0.55
+        },
+        "no_licence_additional": {
+          "p_identity": 0.3785,
+          "p_breach": 0.792
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.30); room_count_inflation [street-level] (0.28); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -114426,13 +114468,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.365,
-          "p_breach": 0.792
-        },
         "no_licence_mandatory": {
           "p_identity": 0.2924,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.365,
+          "p_breach": 0.792
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.29); no_licence_mandatory [provisional] (0.27); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -114752,13 +114794,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_mandatory": {
-          "p_identity": 0.2924,
-          "p_breach": 0.92
-        },
         "no_licence_additional": {
           "p_identity": 0.365,
           "p_breach": 0.792
+        },
+        "no_licence_mandatory": {
+          "p_identity": 0.2924,
+          "p_breach": 0.92
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.29); no_licence_mandatory [provisional] (0.27); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -115361,13 +115403,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.365,
-          "p_breach": 0.792
-        },
         "no_licence_mandatory": {
           "p_identity": 0.2924,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.365,
+          "p_breach": 0.792
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.29); no_licence_mandatory [provisional] (0.27); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -115469,13 +115511,13 @@
         }
       ],
       "flag_probs": {
-        "no_licence_additional": {
-          "p_identity": 0.365,
-          "p_breach": 0.792
-        },
         "no_licence_mandatory": {
           "p_identity": 0.2924,
           "p_breach": 0.92
+        },
+        "no_licence_additional": {
+          "p_identity": 0.365,
+          "p_breach": 0.792
         }
       },
       "reasons_raw": "no_licence_additional [provisional] (0.29); no_licence_mandatory [provisional] (0.27); shadow_hmo_indicator [60/100 High Risk] (0.70)",
@@ -120885,38 +120927,6 @@
       ]
     },
     {
-      "agent_name": "Daniel W.",
-      "cluster_id": "listing:8433",
-      "n_properties": 2,
-      "n_streets": 2,
-      "n_strong": 1,
-      "councils": [
-        "Bristol, City of",
-        "Liverpool"
-      ],
-      "is_multi_council": true,
-      "flag_kinds": [
-        "no_licence_mandatory",
-        "shadow_hmo_indicator"
-      ],
-      "max_p_joint": 0.8952,
-      "centroid_lat": 52.436919,
-      "centroid_lng": -2.733542,
-      "total_rent_pcm": 1205.0,
-      "avg_rent_pcm": 602.0,
-      "annual_rent_roll": 14460.0,
-      "max_span_km": 220.7,
-      "avg_bedrooms": 7.0,
-      "rent_per_bed": 86.0,
-      "room_inflation_pct": 0.0,
-      "shadow_hmo_pct": 100.0,
-      "mees_breach_pct": 0.0,
-      "listing_ids": [
-        "openrent-3095243",
-        "openrent-3128698"
-      ]
-    },
-    {
       "agent_name": "Josh D.",
       "cluster_id": "listing:7984",
       "n_properties": 2,
@@ -121009,6 +121019,38 @@
       "listing_ids": [
         "openrent-3056843",
         "openrent-2993656"
+      ]
+    },
+    {
+      "agent_name": "Daniel W.",
+      "cluster_id": "listing:8433",
+      "n_properties": 2,
+      "n_streets": 2,
+      "n_strong": 0,
+      "councils": [
+        "Bristol, City of",
+        "Liverpool"
+      ],
+      "is_multi_council": true,
+      "flag_kinds": [
+        "no_licence_mandatory",
+        "shadow_hmo_indicator"
+      ],
+      "max_p_joint": 0.8464,
+      "centroid_lat": 52.436919,
+      "centroid_lng": -2.733542,
+      "total_rent_pcm": 1205.0,
+      "avg_rent_pcm": 602.0,
+      "annual_rent_roll": 14460.0,
+      "max_span_km": 220.7,
+      "avg_bedrooms": 7.0,
+      "rent_per_bed": 86.0,
+      "room_inflation_pct": 0.0,
+      "shadow_hmo_pct": 100.0,
+      "mees_breach_pct": 0.0,
+      "listing_ids": [
+        "openrent-3095243",
+        "openrent-3128698"
       ]
     },
     {
@@ -123784,8 +123826,8 @@
       ],
       "scheme_counts": {
         "additional": 3012,
-        "mandatory": 3982,
-        "selective": 4378
+        "selective": 4378,
+        "mandatory": 3982
       },
       "expected_hmos": 13349,
       "completeness": {
