@@ -1134,7 +1134,7 @@
       const looksMoreLikeNeighbour = sv.contrast_margin != null && sv.contrast_margin < -0.02;
       contrastLine = looksMoreLikeNeighbour
         ? `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)}, the house first suggested for this advert, and ${cSim} similar to ${esc(neighbour)}. It looks more like the neighbour than the suggested house, so ${esc(svAddr)} is ruled out.`
-        : `The advert photo is only ${tSim} similar to Street View of ${esc(svAddr)}, the house first suggested for this advert (${cSim} for ${esc(neighbour)}). A photo has to be at least 55% similar before we even consider it a possible match, and 78% with a clear lead over the neighbour to confirm it, so ${esc(svAddr)} is ruled out.`;
+        : `The advert photo is only ${tSim} similar to Street View of ${esc(svAddr)}, the house first suggested for this advert (${cSim} for ${esc(neighbour)}). A photo has to be at least 55% similar before we even consider it a possible match, and at least 82% with a lead of at least 20 points over the most similar other house to confirm it, so ${esc(svAddr)} is ruled out.`;
       if (sweep) {
         const bSim = simPct(sweep.best_similarity) || cSim;
         const sSim = simPct(sweep.second_similarity);
@@ -1144,8 +1144,8 @@
       }
     } else if (showPhotos && isLookAlike) {
       contrastLine = sweep
-        ? `We compared the advert photo against ${sweep.houses_checked} candidate houses along the street${sweep.expanded_street ? " (expanding beyond the map pin)" : ""} (${tSim} for ${esc(svAddr)} vs ${cSim} for ${esc(neighbour)}). To confirm a house we need at least 78% similarity and a clear lead over the next closest house, so this isn't enough to say which house it is. The location stays at street level.`
-        : `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)} and ${cSim} similar to ${esc(neighbour)}. To confirm a house we need at least 78% similarity and a clear lead over the neighbour, so this isn't enough to say which house it is. The location stays at street level.`;
+        ? `We compared the advert photo against ${sweep.houses_checked} candidate houses along the street${sweep.expanded_street ? " (expanding beyond the map pin)" : ""} (${tSim} for ${esc(svAddr)} vs ${cSim} for ${esc(neighbour)}). To confirm a house we need at least 82% similarity and a lead of at least 20 points over the next closest house, so this isn't enough to say which house it is. The location stays at street level.`
+        : `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)} and ${cSim} similar to ${esc(neighbour)}. To confirm a house we need at least 82% similarity and a lead of at least 20 points over the neighbour, so this isn't enough to say which house it is. The location stays at street level.`;
     }
     const glowNote = sv.match_regions
       ? `<label class="sv-glow-toggle"><input type="checkbox"${isRuledOut ? "" : " checked"} onchange="this.closest('.expand-body').classList.toggle('sv-glow-off', !this.checked)"> Show matching regions</label>

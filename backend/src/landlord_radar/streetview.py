@@ -2804,7 +2804,8 @@ def verify_listing_via_streetview(
             p_after = p_identity_before
             ev_parts.append(
                 "PARTIAL FRONTAGE MATCH (TERRACE/ANGLE UNCERTAINTY): OpenRent exterior photo resembles "
-                "target Street View frontage more than neighbour control, but falls below the strict 0.78 confirmation threshold."
+                f"target Street View frontage more than neighbour control, but falls below the confirmation rule "
+                f"(S>={CONFIRM_MIN_SIMILARITY:.2f} and margin>={CONFIRM_MIN_MARGIN:.2f})."
             )
         elif top_ray is not None and top_ray.lateral_offset_m <= 5.0 and top_ray.dist_from_pin_m <= 8.0:
             status = "confirmed_match" if is_confirmed_frontage else "ray_confirmed_no_exterior_photo"
