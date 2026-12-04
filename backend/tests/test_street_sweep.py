@@ -74,3 +74,24 @@ def test_expanded_street_candidates_returns_remaining_houses_nearest_pin_first()
         assert "u3" not in [r["uprn"] for r in res]
     finally:
         conn.close()
+
+
+def test_same_door_under_another_uprn_is_not_its_own_neighbour():
+    """openrent-3095243: the ray hit UPRN 110284 (no EPC, door from Street View's label), the
+    sweep viewed 17 Arlington Road as UPRN 110387. That view is the suggested house, not the
+    most similar neighbour; with it excluded the real neighbour (39) gives margin 0.232."""
+    from landlord_radar.streetview import is_confirmed_frontage_match, is_suggested_house
+
+    def v(door, uprn, sim, street="arlington rd"):
+        return SweepFrontage(panoid="p", lat=0.0, lng=0.0, heading_deg=0.0, similarity=sim, orb_inliers=0,
+                             image_path=None, door=door, uprn=uprn, street_key=street)
+
+    views = [v(17, "110387", 0.7165), v(39, "111190", 0.6735), v(11, "110205", 0.6677), v(17, "9", 0.99, "other rd")]
+    kw = dict(target_uprn="110284", target_door=17, target_street="arlington rd")
+    others = [x for x in views if not is_suggested_house(x, **kw)]
+    assert [x.uprn for x in others] == ["111190", "110205", "9"]  # same door on another street stays a neighbour
+    assert is_suggested_house(v(5, "110284", 0.5), **kw)  # same UPRN always counts
+    others = [x for x in others if x.street_key == "arlington rd"]
+    margin = 0.9053 - max(x.similarity for x in others)
+    assert is_confirmed_frontage_match(0.9053, margin)
+    assert not is_confirmed_frontage_match(0.9053, 0.9053 - 0.7165)  # the old, self-beaten margin

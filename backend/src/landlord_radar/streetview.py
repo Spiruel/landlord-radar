@@ -2044,6 +2044,24 @@ REFUTE_MAX_SIMILARITY = 0.55
 REFUTE_MARGIN = -0.15
 
 
+def is_suggested_house(
+    v: SweepFrontage, *, target_uprn: str | None, target_door: int | None, target_street: str | None,
+) -> bool:
+    """Whether a swept view is of the suggested house itself, so it can't be its own neighbour.
+
+    The address data can hold one house under two UPRNs (the camera ray's building and the
+    EPC-addressed one, a few metres apart). Matching on street and door as well as UPRN stops
+    the second record competing as "the most similar neighbour" (openrent-3095243: 17
+    Arlington Rd beaten by 17 Arlington Road, i.e. by itself). This only removes the house
+    from the comparison set; confirming it still needs the photo match.
+    """
+    if target_uprn and v.uprn == target_uprn:
+        return True
+    if target_door is None or v.door != target_door:
+        return False
+    return target_street is None or v.street_key is None or v.street_key == target_street
+
+
 def is_confirmed_frontage_match(similarity: float, margin: float | None, orb_inliers: int = 0) -> bool:
     """The calibrated rule for calling a frontage the advertised house.
 
@@ -2348,6 +2366,16 @@ def verify_listing_via_streetview(
             # house, aimed at it). The comparison is the *most similar* other house.
             target_door = top_ray.epc_primary_number if top_ray is not None else None
             target_uprn = top_ray.uprn if top_ray is not None else None
+            # The suggested house's door for keeping it out of the neighbour list. When the
+            # ray's building has no EPC the door shown as the target is Street View's own
+            # (reverse geocode); it is used here only to exclude, never to pick the house.
+            self_door, self_street = target_door, None
+            if self_door is None and pano_graph.inferred_door_number is not None:
+                self_door = int(pano_graph.inferred_door_number)
+                self_street = (
+                    normalise_address(pano_graph.reverse_address).street_key
+                    if pano_graph.reverse_address else stored_street
+                ) or stored_street
             # Candidates: the houses the evidence points at (the door Street View faces,
             # the nearest certificates, Google's door, EPC band, MEES certificate,
             # licensed doors) and a few either side of each, instead of every house
@@ -2377,7 +2405,7 @@ def verify_listing_via_streetview(
                                            cal=trained_cal)
             other_views = [
                 v for v in house_views
-                if not ((target_uprn and v.uprn == target_uprn) or (target_door is not None and v.door == target_door))
+                if not is_suggested_house(v, target_uprn=target_uprn, target_door=self_door, target_street=self_street)
             ]
             if not other_views:
                 # No numbered houses known on this street: fall back to panoramas down the street.
@@ -2478,7 +2506,8 @@ def verify_listing_via_streetview(
                         cluster_info = candidate_cluster_summary(conn, house_views)
                         other_views = [
                             v for v in house_views
-                            if not ((target_uprn and v.uprn == target_uprn) or (target_door is not None and v.door == target_door))
+                            if not is_suggested_house(v, target_uprn=target_uprn, target_door=self_door,
+                                                      target_street=self_street)
                         ]
                         hardest = max(other_views, key=lambda v: v.similarity, default=None)
                         if hardest is not None:
