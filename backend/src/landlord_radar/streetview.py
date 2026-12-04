@@ -2796,7 +2796,8 @@ def verify_listing_via_streetview(
             p_after = round(max(0.15, p_identity_before * 0.45), 4)
             ev_parts.append(
                 "REFUTED EPC IMPUTATION: Street View camera ray & pin align with closer "
-                f"building {top_ray.uprn if top_ray else ''} ({pano_graph.reverse_address or 'unlinked door'}), "
+                f"building {top_ray.uprn if top_ray else ''} "
+                f"({(top_ray.epc_address if top_ray else None) or 'unlinked door'}), "
                 "not the nearest Band F/G EPC neighbour."
             )
         elif is_partial_terrace_match:
