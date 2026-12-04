@@ -8,8 +8,8 @@ A resilient, rate-limit-aware Python scraper to collect HMO (House in Multiple O
   - Targets are tiered into `high_confidence` (fresh, >=75% complete, ceiling >=0.65), `partial_indexed` (fresh, lower completeness), `stale_indexed` (>180 days by `currency_date`), and `secondary` (unindexed). Default runs focus on `high_confidence` councils and their highest-density postcode districts.
 - **3-tier listing prioritisation:** Within each location, scrapes explicit `room`/`share`/`bedsit`/`hmo` listings first, then `5+` bedroom mandatory-HMO houses, then `3–4` bed properties (excluding studios and 1–2 bed properties).
 - **Incremental fast-path & early pagination stop:** Uses DuckDB (`crawl_state` + `properties.last_seen`) to stop `sort=newest` pagination after consecutive pages of already-known listings (`--known-pages 2`) and skips re-fetching known listings seen within `--refresh-days 7` while bumping their `last_seen`.
-- **Stalest-first scheduling & runtime budget:** Orders uncrawled and stalest targets first within each tier (breaking ties by `priority_score`), with optional `--max-runtime-min` and `--max-locations` caps.
-- **Shared HTTP session & adaptive pacing:** Reuses a single `requests.Session` (HTTP keep-alive) and an `AdaptivePacer` (baseline `2s` delay, backs off on 429/5xx, fails fast on 404/410) with explicit socket timeouts and `lxml` HTML parsing.
+- **Stalest-first scheduling & runtime budget:** Orders uncrawled and stalest targets first within each tier (breaking ties by `priority_score`), with optional `--max-runtime-min` and `--max-locations` caps. `crawl_state.last_crawled_at` is the last *completed* crawl: a location cut off by the runtime cap (`stopped`) or failed by 429s (`error`) keeps its previous time, so the next run picks up where this one stopped instead of sending it to the back of the queue.
+- **Shared HTTP session & adaptive pacing:** Reuses a single `requests.Session` (HTTP keep-alive) and an `AdaptivePacer` (baseline `REQUEST_DELAY` 5.5s, never decaying below `MIN_REQUEST_DELAY` 4.5s; backs off on 429/5xx, fails fast on 404/410). At 3s about 30% of requests drew a 429 and the 20s+ cooldowns cost more than the slower pace with explicit socket timeouts and `lxml` HTML parsing.
 - **Batched DuckDB writes & Parquet deltas:** Buffers upserts in `PropertyStore` batches, handles `SIGTERM`/`SIGINT` cleanly, exports per-run Parquet deltas (`deltas/delta_*.parquet`) for fast incremental pulls (`scripts/sync_pi.sh pull-deltas`), and writes `heartbeat.json`.
 
 ## Setup
@@ -42,3 +42,5 @@ cd .. && uv run python scripts/sync_scraper_targets.py
 ./scripts/sync_pi.sh cron                # install 6-hourly high_confidence incremental + Sunday 02:00 active full cron
 ./scripts/sync_pi.sh pull-deltas         # rsync only new Parquet deltas and merge into local DB
 ```
+
+To take a scrape all the way to the live site, use `backend/scripts/update_site.sh` (see `backend/CLAUDE.md`, "Routine update").

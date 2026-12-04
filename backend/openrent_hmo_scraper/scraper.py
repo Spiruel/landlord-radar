@@ -56,7 +56,7 @@ except ImportError:  # Allow running backend pytest without workspace member's v
 
         return decorator
 
-from config import BASE_URL, DEFAULT_PARAMS, MAX_PAGES, REQUEST_DELAY, SEARCH_PATH, USER_AGENT
+from config import BASE_URL, DEFAULT_PARAMS, MAX_PAGES, MIN_REQUEST_DELAY, REQUEST_DELAY, SEARCH_PATH, USER_AGENT
 
 
 NON_RETRYABLE_STATUS_CODES = frozenset({400, 403, 404, 410})
@@ -114,7 +114,7 @@ class AdaptivePacer:
     def __init__(
         self,
         base_delay: float = REQUEST_DELAY,
-        min_delay: float = 2.0,
+        min_delay: float = MIN_REQUEST_DELAY,
         max_delay: float = 10.0,
         cooldown_cap: float = 45.0,
         jitter: float = 0.5,

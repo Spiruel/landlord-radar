@@ -525,3 +525,36 @@ registers:
     assert all(e["tier"] != "secondary" for e in loaded)
     assert loaded[0]["register_completeness"] is not None
     assert loaded[0]["priority_score"] > 0
+
+
+def test_incomplete_crawl_keeps_last_completed_time_and_goes_first(tmp_path):
+    """A location cut off by the runtime cap or a 429 is retried first next run, not last."""
+    t_old, t_new = dt.datetime(2026, 12, 1, 6, 0), dt.datetime(2026, 12, 4, 9, 0)
+    db = tmp_path / "s.db"
+    with scraper_storage.PropertyStore(db) as store:
+        for loc in ("A", "B", "C"):
+            store.record_crawl_state(loc, "high_confidence", last_status="ok", crawled_at=t_old)
+    with scraper_storage.PropertyStore(db) as store:
+        store.record_crawl_state("A", "high_confidence", last_status="ok", crawled_at=t_new)
+        store.record_crawl_state("B", "high_confidence", last_status="stopped", crawled_at=t_new)
+        store.record_crawl_state("C", "high_confidence", last_status="error", crawled_at=t_new)
+        store.record_crawl_state("D", "high_confidence", last_status="error", crawled_at=t_new)
+        pending = store.get_crawl_state()
+        assert pending["B"]["last_crawled_at"] == t_old and pending["D"]["last_crawled_at"] is None
+    with scraper_storage.PropertyStore(db) as store:
+        state = store.get_crawl_state()
+    assert state["A"]["last_crawled_at"] == t_new
+    assert state["B"]["last_crawled_at"] == t_old and state["B"]["last_status"] == "stopped"
+    assert state["C"]["last_crawled_at"] == t_old and state["C"]["last_status"] == "error"
+    assert state["D"]["last_crawled_at"] is None
+    targets = [{"location": loc, "tier": "high_confidence"} for loc in "ABCD"]
+    order = [t["location"] for t in scraper_main.select_ordered_locations(targets, state)]
+    assert order == ["D", "B", "C", "A"]
+
+
+def test_pacer_default_floor_stays_near_base_delay():
+    pacer = scraper_mod.AdaptivePacer(jitter=0.0, sleep_fn=lambda s: None)
+    assert pacer.base_delay == scraper_config.REQUEST_DELAY
+    for _ in range(500):
+        pacer.on_success()
+    assert pacer.current_delay == scraper_config.MIN_REQUEST_DELAY

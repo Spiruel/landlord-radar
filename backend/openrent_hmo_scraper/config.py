@@ -57,7 +57,9 @@ DEFAULT_PARAMS = {
     "availability": "",           # optional availability filter
     "sort": "newest",             # sorting
 }
-REQUEST_DELAY = 3.0               # baseline seconds between requests (stays below OpenRent 429 burst threshold)
+REQUEST_DELAY = 5.5               # baseline seconds between requests. At 3.0s ~30% of requests hit 429 (Pi log,
+                                  # 2026-12-04) and the 20s+ cooldowns cost more time than the slower pace does.
+MIN_REQUEST_DELAY = 4.5           # floor the pacer may decay to after long success streaks (was a hardcoded 2.0s)
 MAX_PAGES = None                  # max pages to scrape in full mode (set None for all)
 INCREMENTAL_MAX_PAGES = 5         # cap search pages per target in incremental mode
 REFRESH_DAYS = 7                  # skip re-fetching known listings seen more recently than this in incremental mode

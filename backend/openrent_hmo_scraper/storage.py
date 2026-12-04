@@ -133,7 +133,10 @@ UPSERT_CRAWL_STATE_SQL = '''
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (location) DO UPDATE SET
         tier=excluded.tier,
-        last_crawled_at=excluded.last_crawled_at,
+        -- An 'error' or 'stopped' crawl did not finish the location: keep the last
+        -- completed crawl's time so the stalest-first queue retries it next run.
+        last_crawled_at=CASE WHEN excluded.last_status = 'ok'
+                             THEN excluded.last_crawled_at ELSE crawl_state.last_crawled_at END,
         last_full_crawled_at=COALESCE(excluded.last_full_crawled_at, crawl_state.last_full_crawled_at),
         pages_scanned=excluded.pages_scanned,
         listings_found=excluded.listings_found,
@@ -259,7 +262,7 @@ class PropertyStore:
             out[loc] = {
                 "location": loc,
                 "tier": tier,
-                "last_crawled_at": ts,
+                "last_crawled_at": ts if ts is not None else prev.get("last_crawled_at"),
                 "last_full_crawled_at": full_ts if full_ts is not None else prev.get("last_full_crawled_at"),
                 "pages_scanned": pages_scanned,
                 "listings_found": listings_found,
@@ -280,9 +283,17 @@ class PropertyStore:
         last_status: str = "ok",
         crawled_at: datetime.datetime | None = None,
     ) -> None:
-        """Buffer the outcome of crawling a location; written on next flush() or close()."""
+        """Buffer the outcome of crawling a location; written on next flush() or close().
+
+        last_crawled_at records the last *completed* crawl: a location that errored or was
+        cut off by --max-runtime-min keeps its previous time (NULL if it never finished),
+        so select_ordered_locations puts it at the front of the next run rather than the back.
+        """
         ts = crawled_at or datetime.datetime.now()
-        full_ts = ts if full_crawl else None
+        complete = last_status == "ok"
+        full_ts = ts if (full_crawl and complete) else None
+        if not complete:
+            ts = None
         self._pending_crawl_state[location] = (
             location,
             tier,
