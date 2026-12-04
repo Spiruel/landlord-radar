@@ -337,7 +337,7 @@
           <line x1="8" y1="68" x2="${w - 8}" y2="68" stroke="var(--border-strong)" stroke-width="1.4" stroke-dasharray="4 3"/>
           ${houses}
         </svg>
-        <div class="street-svg-caption">${esc(summary)}</div>
+        ${st === "stronger_match" ? "" : `<div class="street-svg-caption">${esc(summary)}</div>`}
       </div>
     `;
   }
@@ -1407,6 +1407,129 @@
     `;
   }
 
+  // Every lawful route out of each finding, with the statute that provides it. A finding
+  // is wrong for this property if any route applies.
+  function whatWouldMakeItLegalHtml(p) {
+    const catalog = (state.data && state.data.rule_catalog) || {};
+    const council = esc(p.council || "the council");
+    const snap = p.register_snapshot_date ? fmtDate(p.register_snapshot_date) : "our register copy";
+    const licensed = (scheme) => `${/^[aeiou]/i.test(scheme) ? "An" : "A"} ${scheme} licence for this address from ${council}. None is in our copy of the register (dated ${snap}; see <em>Our copy of the register</em> below), so it would have to be one granted since, or one filed under an address we couldn't match.`;
+    const dulyMade = `A licence application "duly made" to ${council} before the advert ran. That is a defence while it is decided (Housing Act 2004 ss.72(4)(b), 95(3)(b)).`;
+    const ten = `A Temporary Exemption Notice from ${council} while the landlord takes steps to stop it needing a licence: up to 3 months, renewable once (ss.62, 86).`;
+    const routes = {
+      no_licence_mandatory: [
+        licensed("mandatory HMO"),
+        dulyMade,
+        "Fewer than 5 people living there. The mandatory scheme covers 5 or more people forming 2 or more households (Licensing of HMOs (Prescribed Description) (England) Order 2018). The advert's bedroom count suggests 5+, but bedrooms are not people.",
+        "One household: a family (couples, parents, children, grandparents, siblings, including step- and foster relations) or a resident landlord with up to 2 lodgers is not an HMO (s.258; Sch. 14 para 6).",
+        "An exempt building: managed by a university or college under an approved code, owned by a council or housing association, or one of the other Schedule 14 exemptions.",
+        ten,
+      ],
+      no_licence_additional: [
+        licensed("additional HMO"),
+        dulyMade,
+        "Fewer than 3 people, or all one household (s.254, s.258). Additional licensing covers smaller HMOs: usually 3–4 people from 2+ households.",
+        `Outside the designation area. We place the property by postcode district, which can be wider than ${council}'s designated wards: check the scheme map.`,
+        "An exempt building under Schedule 14, as for mandatory licensing.",
+        ten,
+      ],
+      no_licence_selective: [
+        licensed("selective"),
+        "An HMO licence instead: a house licensed as an HMO doesn't also need a selective licence (s.85).",
+        dulyMade,
+        `Outside the designation area, or an exempt tenancy (for example a social landlord's or a business tenancy) under ${council}'s scheme.`,
+        ten,
+      ],
+      lapsed_licence: [
+        `A renewed licence from ${council} or a renewal application made before the old licence expired (s.72(4)(b)).`,
+        "No longer let as an HMO since the licence lapsed.",
+      ],
+      over_occupancy: [
+        "Fewer occupiers than the licence's cap, or a licence varied to allow more (s.69). The advert's numbers may count rooms, not people.",
+      ],
+      mees_breach: [
+        "A newer EPC at Band E or better. The certificate we matched may be out of date.",
+        "A valid exemption on the PRS Exemptions Register: all relevant improvements made or the £3,500 cost cap reached, wall insulation that would harm the building, consent refused by a third party, devaluation over 5%, or a new landlord's 6-month exemption (2015 Regs, Part 3).",
+        "A tenancy the rules don't cover: not an assured, regulated or agricultural tenancy, or a home not legally required to have an EPC.",
+      ],
+      room_count_inflation: [
+        "Rooms that meet the minimum sizes: 6.51 m² for one adult, 10.22 m² for two, 4.64 m² for a child under 10 (Licensing of HMOs (Mandatory Conditions of Licences) (England) Regs 2018).",
+        "An extension or conversion since the EPC that added rooms, with building-control sign-off. The EPC's room count would then be out of date.",
+        "Rooms advertised that aren't let as bedrooms.",
+      ],
+      undersized_room_indicator: [
+        "Rooms that meet the 6.51 m² minimum for one adult despite the low rent. A cheap room is a warning sign, not a measurement.",
+      ],
+      discriminatory_terms: [
+        "Affordability checked case by case rather than a blanket refusal of tenants on benefits (Equality Act 2010, s.19; indirect discrimination can be justified only as a proportionate means to a legitimate aim).",
+      ],
+    };
+    const kinds = Array.from(new Set((p.calibrated_flags || [])
+      .filter((f) => f.status !== "paused" && !f.shadow_lead && f.kind !== "shadow_hmo_indicator")
+      .map((f) => f.kind)));
+    const groups = kinds.filter((k) => routes[k]).map((k) => `
+      <div class="legal-route">
+        <strong>${esc((catalog[k] && catalog[k].label) || k)}: legal if any of these hold</strong>
+        <ul>${routes[k].map((r) => `<li>${r}</li>`).join("")}</ul>
+      </div>`).join("");
+    const shadow = (p.calibrated_flags || []).some((f) => f.shadow_lead)
+      ? `<div class="legal-route"><strong>Shadow HMO model lead</strong><ul><li>Let to a single household, or to fewer people than the advert implies. The model reads only the advert, so it can't see either.</li></ul></div>`
+      : "";
+    return `<div class="legal-defences-box">${groups || shadow
+      ? groups + shadow
+      : "<div>A written exemption or an updated official record issued after the dates below.</div>"}</div>`;
+  }
+
+  function registerSourceLabel(url) {
+    const u = String(url || "");
+    if (/whatdotheyknow\.com/i.test(u)) return "WhatDoTheyKnow FOI response";
+    if (/metastreet|tascomi/i.test(u)) return "Council's online register";
+    return "Council's published register";
+  }
+
+  // Our copy of the council's register for this street: what the check was made against.
+  function registerCopyHtml(p, regLookup) {
+    const ex = p.register_extract;
+    const reg = ((state.data && state.data.registers) || []).find((r) => r.council === p.council);
+    if (!ex || !reg) return "";
+    const street = titleCaseStreet(ex.street_key || "");
+    const shown = ex.licences || [];
+    const holderCol = shown.some((l) => l.holder);
+    const refCol = shown.some((l) => l.licence_ref);
+    const rows = shown.map((l) => `
+      <tr>
+        <td>${esc(l.address || "")}</td>
+        <td>${esc(l.scheme || "")}${l.max_persons ? `<div class="card-sub">max ${l.max_persons} people${l.max_households ? `, ${l.max_households} households` : ""}</div>` : ""}</td>
+        <td>${l.expires ? `to ${esc(fmtDate(l.expires))}` : (l.issued ? `from ${esc(fmtDate(l.issued))}` : "")}${l.status ? `<div class="card-sub">${esc(l.status)}</div>` : ""}</td>
+        ${refCol ? `<td>${esc(l.licence_ref || "–")}</td>` : ""}
+        ${holderCol ? `<td>${esc(l.holder || "–")}</td>` : ""}
+      </tr>`).join("");
+    const sources = [
+      reg.source_url ? `<a href="${esc(reg.source_url)}" target="_blank" rel="noopener">Source: ${esc(registerSourceLabel(reg.source_url))} ↗</a>` : "",
+      regLookup ? `<a href="${esc(regLookup.url)}" target="_blank" rel="noopener">Live register ↗</a>` : "",
+    ].filter(Boolean).join(" · ");
+    return `
+      <details class="expand-box register-copy">
+        <summary>
+          <span>Our copy of the ${esc(p.council)} register: ${street ? esc(street) : "this street"}</span>
+          <span class="chip">${ex.n_licences} licence${ex.n_licences === 1 ? "" : "s"}</span>
+        </summary>
+        <div class="expand-body">
+          <div class="card-sub">Copy dated ${esc(fmtDate(reg.snapshot_date))}. ${ex.n_licences
+            ? `Every licence on ${street ? esc(street) : "the street"} in it${ex.n_licences > shown.length ? ` (first ${shown.length} shown)` : ""}. Licence holders are shown under pseudonyms.`
+            : `It has no licence on ${street ? esc(street) : "this street"}.`} A licence granted since the copy was taken won't be here: check the live register.</div>
+          ${rows ? `<div class="register-copy-scroll"><table class="prob-table">
+            <thead><tr><th>Address</th><th>Scheme</th><th>Licence</th>${refCol ? "<th>Ref</th>" : ""}${holderCol ? "<th>Holder</th>" : ""}</tr></thead>
+            <tbody>${rows}</tbody></table></div>` : ""}
+          ${sources ? `<div class="card-sub" style="margin-top:6px;">${sources}</div>` : ""}
+        </div>
+      </details>`;
+  }
+
+  function titleCaseStreet(s) {
+    return String(s).replace(/\b([a-z])/g, (m) => m.toUpperCase());
+  }
+
   function renderDossier(p) {
     const panel = document.getElementById("dossier-panel");
     const tier = p.verdict_tier || "high_priority";
@@ -1423,6 +1546,7 @@
     const svDateStr = svWasCompared(p) && sv.verified_at ? `${fmtDate(sv.verified_at)} (${daysBetween(sv.verified_at)}d ago)` : null;
 
     // 1. How This Was Worked Out (plain-English active issue cards + street-check SVG + landlord prior + ML discovery)
+    const scoredFlags = (p.calibrated_flags || []).filter((f) => f.status !== "paused" && !f.advisory_only && f.category !== "advisory");
     const activeRulesHtml = (p.calibrated_flags || []).map((f) => {
       const meta = catalog[f.kind] || {};
       const isPaused = f.status === "paused";
@@ -1433,7 +1557,7 @@
         ? "Paused (old/missing register)"
         : (isAdvisory
           ? "Note · does not affect score"
-          : `${f.category === "statutory" ? "Likely Law Breach" : (f.shadow_lead ? "Model Lead" : "Warning Sign")} · ${pct(f.p_joint)} confident`);
+          : `${f.category === "statutory" ? "Likely Law Breach" : (f.shadow_lead ? "Model Lead" : "Warning Sign")}${scoredFlags.length > 1 ? ` · ${pct(f.p_joint)}` : ""}`);
       const ruleDesc = isPaused && f.refuted_reason
         ? f.refuted_reason
         : (f.shadow_lead
@@ -1447,20 +1571,11 @@
           </div>
           <div class="rule-desc">${esc(ruleDesc)}</div>
           ${f.identity_note && !isPaused ? `<div class="rule-desc rule-identity-note">${esc(f.identity_note)}</div>` : ""}
+          ${!isPaused && !isAdvisory && !f.shadow_lead && f.p_breach != null ? `<div class="rule-breakdown">${f.scope === "advert" ? "" : `Right house <strong>${pct(f.p_identity)}</strong> · `}Rule breached <strong>${pct(f.p_breach)}</strong> · Register freshness <strong>${pct(f.freshness_factor)}</strong></div>` : ""}
           ${f.statute && f.kind !== "shadow_hmo_indicator" ? `<div class="rule-statute">Rule: ${esc(f.statute)}</div>` : ""}
         </div>
       `;
     }).join("");
-
-    const topFlag = (p.calibrated_flags || []).find((f) => !f.advisory_only && f.category !== "advisory");
-    const eqBarHtml = topFlag && !topFlag.shadow_lead ? `
-      <div class="prob-eq-bar">
-        <div class="prob-eq-step"><span>Right House</span><strong>${pct(topFlag.p_identity)}</strong></div>
-        <div class="prob-eq-step"><span>Rule Breach</span><strong>${pct(topFlag.p_breach)}</strong></div>
-        <div class="prob-eq-step"><span>Freshness</span><strong>${pct(topFlag.freshness_factor)}</strong></div>
-        <div class="prob-eq-step"><span>Overall Conf.</span><strong>${pct(p.p_calibrated)}</strong></div>
-      </div>
-    ` : "";
 
     const streetSvgHtml = buildStreetCheckSvg(p);
 
@@ -1540,30 +1655,7 @@
       </div>
     ` : "";
 
-    // Build explicit rule-specific falsification conditions ("What Could Still Make This Legal?")
-    const activeKinds = p.flag_kinds || [];
-    const legalDefences = [];
-    if (activeKinds.some((k) => k.startsWith("no_licence_"))) {
-      const snapLabel = p.register_snapshot_date ? fmtDate(p.register_snapshot_date) : "the register snapshot date";
-      legalDefences.push(`A pending ("duly made") HMO licence application submitted to ${esc(p.council)} or a new licence granted after ${snapLabel} (Housing Act 2004 s.72(4)(b)).`);
-      legalDefences.push("Let on a single joint AST to a single family household (parents, children, siblings) rather than 3+ unrelated sharers (Housing Act 2004 s.254).");
-      legalDefences.push("Exempt Schedule 14 accommodation such as an accredited purpose-built student hall (PBSA) or registered social landlord (Housing Act 2004 Sch. 14).");
-    }
-    if (activeKinds.includes("mees_breach")) {
-      legalDefences.push("A newer Energy Performance Certificate rated Band E or above lodged since the evidence date, or an active PRS MEES exemption registered on GOV.UK.");
-    }
-    if (activeKinds.includes("room_count_inflation") || activeKinds.includes("shadow_hmo_indicator")) {
-      legalDefences.push("Unrecorded internal conversion/extension increasing habitable room sizes above 6.51 m² with building-control sign-off, or bona fide single-household occupation.");
-    }
-    if (!legalDefences.length) {
-      legalDefences.push("Written exemption or updated official record issued after the verification date shown below.");
-    }
-    const legalDefencesHtml = `
-      <div class="legal-defences-box">
-        <strong>What Could Still Make This Legal? (Falsification Conditions)</strong>
-        <ul>${legalDefences.map((item) => `<li>${item}</li>`).join("")}</ul>
-      </div>
-    `;
+    const legalDefencesHtml = whatWouldMakeItLegalHtml(p);
 
     // 2. Street View Verification Section (Prominent, matching original webapp)
     const svSectionHtml = buildStreetViewSectionHtml(p, dispAddr);
@@ -1578,27 +1670,21 @@
       missing: "No register loaded for this area",
     }[p.register_status] || "Unknown";
 
-    const classifiedVerb = tier === "likely_illegal" || tier === "definitely_illegal"
-      ? `Classified as ${tierLabel} on`
-      : "Flagged High Priority on";
-
     const advertDays = p.advert_last_seen ? daysBetween(p.advert_last_seen) : null;
+    // [label, value]: every date once, here only.
     const evidenceDateLines = [
-      p.advert_last_seen
-        ? `Advert last seen on OpenRent ${fmtDate(p.advert_last_seen)} (${advertDays === 0 ? "today" : advertDays + " days ago"})`
-        : null,
-      `${classifiedVerb} ${fmtDate(p.detected_at)} (${detectedDays} days ago)`,
-      `Evidence & rules checked ${fmtDate(p.detected_at)}`,
-      p.register_snapshot_date ? `Council register from ${fmtDate(p.register_snapshot_date)}` : "No council register",
-      svDateStr && isSvMatched(p) ? `${confirmBasis(p) === "number" ? "House number match checked on Street View" : "Street View match confirmed"} ${fmtDate(sv.verified_at)}` : null,
+      p.advert_last_seen ? ["Advert last seen on OpenRent", `${fmtDate(p.advert_last_seen)} (${advertDays === 0 ? "today" : advertDays + "d ago"})`] : null,
+      [tier === "likely_illegal" || tier === "definitely_illegal" ? `Classified ${tierLabel}` : "Flagged High Priority", `${fmtDate(p.detected_at)} (${detectedDays}d ago)`],
+      ["Council register copy", p.register_snapshot_date ? `${fmtDate(p.register_snapshot_date)} (${regDaysToday}d old) · ${regStatusLabel}` : "None loaded for this area"],
+      svDateStr ? [isSvMatched(p) ? (confirmBasis(p) === "number" ? "House number checked on Street View" : "Street View match confirmed") : "Street View photo check", svDateStr] : null,
     ].filter(Boolean);
 
     const caveatSince = p.advert_last_seen || p.detected_at;
     const caveatDays = p.advert_last_seen ? advertDays : detectedDays;
     const caveatHtml = caveatDays > 0
-      ? `<div class="freshness-caveat"><strong>Check for changes since ${fmtDate(caveatSince)}:</strong> ${p.advert_last_seen
-          ? `this advert was last seen on OpenRent ${caveatDays} days ago and may no longer be listed. The finding describes the property as advertised on that date.`
-          : `${caveatDays} days have passed since this evidence was checked.`} A landlord may have registered an HMO licence or EPC exemption since — use <strong>Check It Yourself</strong> below to confirm live records.</div>`
+      ? `<div class="freshness-caveat"><strong>Things may have changed since ${fmtDate(caveatSince)}.</strong> ${p.advert_last_seen
+          ? "The advert may no longer be listed; the finding describes the property as advertised then."
+          : ""} A licence or EPC exemption may have been registered since: use <strong>Check It Yourself</strong> below to confirm live records.</div>`
       : "";
 
     // 4. Check It Yourself
@@ -1649,17 +1735,6 @@
           </a>
         `;
 
-    // 5. Detailed scores table
-    const probRows = (p.calibrated_flags || []).map((f) => `
-      <tr>
-        <td>${esc(f.label)}</td>
-        <td>${f.scope === "advert" ? "n/a (advert)" : pct(f.p_identity)}</td>
-        <td>${pct(f.p_breach)}</td>
-        <td>${pct(f.freshness_factor)}</td>
-        <td><strong>${pct(f.p_joint)}</strong></td>
-      </tr>
-    `).join("");
-
     const evListHtml = (p.evidence || []).map((e) => `<li>${esc(e)}</li>`).join("");
 
     const monthly = Number(p.rent_pcm) || 0;
@@ -1669,7 +1744,7 @@
       <div class="dossier-header">
         <div>
           <h2>${esc(dispAddr)}</h2>
-          <div class="dossier-subtitle">${esc(p.council)} · Postcode <strong>${esc(fullPc || p.determined_postcode || p.postcode_outward || "N/A")}</strong> · ${p.bedrooms || "?"} beds · ${monthly ? "£" + Math.round(monthly) + "/mo" : "Rent N/A"}</div>
+          <div class="dossier-subtitle">${esc(p.council)} · Postcode <strong>${esc(fullPc || p.determined_postcode || p.postcode_outward || "N/A")}</strong> · ${p.bedrooms || "?"} beds · ${monthly ? "£" + Math.round(monthly) + "/mo" : "Rent N/A"} · Landlord <strong>${esc(p.agent_name)}</strong></div>
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0;">
           <button type="button" class="btn btn-sm ${isSaved ? "active" : ""}" onclick="window.__toggleSave(${jsArg(p.listing_id)})">${isSaved ? "★ Saved" : "☆ Save"}</button>
@@ -1683,7 +1758,6 @@
           <span>${pct(p.p_calibrated)} confident</span>
         </div>
         <p>${esc((state.data.tier_meta && state.data.tier_meta[tier] && state.data.tier_meta[tier].detail) || "")}</p>
-        <div class="verdict-date-note">${evidenceDateLines.map((l) => `<div>${esc(l)}</div>`).join("")}</div>
       </div>
 
       <div class="section-block">
@@ -1700,13 +1774,16 @@
       <div class="section-block">
         <span class="section-label">How This Was Worked Out</span>
         ${activeRulesHtml}
-        ${eqBarHtml}
         ${streetSvgHtml}
         ${landlordPriorHtml}
         ${mlBoxHtml}
         ${simHtml}
         ${faHtml}
         ${fttHtml}
+      </div>
+
+      <div class="section-block">
+        <span class="section-label">What Would Make This Legal</span>
         ${legalDefencesHtml}
       </div>
 
@@ -1716,22 +1793,7 @@
         <span class="section-label">When This Was Checked</span>
         <div class="freshness-box">
           <div class="freshness-grid">
-            <div>
-              <div class="freshness-label">${tier === "likely_illegal" ? "Classified Illegal On" : "Flagged High Priority On"}</div>
-              <div class="freshness-val">${fmtDate(p.detected_at)} (${detectedDays}d ago)</div>
-            </div>
-            <div>
-              <div class="freshness-label">Council Register Date</div>
-              <div class="freshness-val">${p.register_snapshot_date ? `${fmtDate(p.register_snapshot_date)} (${regDaysToday}d old today)` : "Not indexed"}</div>
-            </div>
-            <div>
-              <div class="freshness-label">Evidence Freshness</div>
-              <div class="freshness-val">${esc(regStatusLabel)}</div>
-            </div>
-            <div>
-              <div class="freshness-label">Landlord</div>
-              <div class="freshness-val">${esc(p.agent_name)}</div>
-            </div>
+            ${evidenceDateLines.map(([label, val]) => `<div><div class="freshness-label">${esc(label)}</div><div class="freshness-val">${esc(val)}</div></div>`).join("")}
           </div>
           ${caveatHtml}
         </div>
@@ -1766,21 +1828,15 @@
             </a>
           ` : ""}
         </div>
+        ${registerCopyHtml(p, regLookup)}
       </div>
 
       <details class="expand-box">
         <summary>
-          <span>Detailed Evidence &amp; Scores</span>
-          <span class="chip">${pct(p.p_calibrated)} overall</span>
+          <span>Full Check Notes</span>
+          <span></span>
         </summary>
         <div class="expand-body">
-          ${p.street_alternative_note ? `<div><strong>Street-wide house check:</strong> ${esc(p.street_alternative_note)}</div>` : ""}
-          ${probRows ? `
-            <table class="prob-table">
-              <thead><tr><th>Issue</th><th>Right House</th><th>Breach Odds</th><th>Freshness</th><th>Combined</th></tr></thead>
-              <tbody>${probRows}</tbody>
-            </table>
-          ` : ""}
           ${p.evasion_signals && p.evasion_signals.length ? `<div><strong>Hidden-HMO clues (${p.evasion_score}/100${p.shadow_hmo_role === "not_counted" ? ", not counted" : ""}):</strong><ul class="ev-list">${p.evasion_signals.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
           ${evListHtml ? `<div><strong>Full check notes:</strong><ul class="ev-list">${evListHtml}</ul></div>` : ""}
           <div style="font-size:0.68rem;color:var(--text-2);">ID: <code>${esc(p.listing_id)}</code> · Coords: ${p.lat}, ${p.lng} · Pin accuracy: ±${p.uncertainty_radius_m || "?"}m</div>

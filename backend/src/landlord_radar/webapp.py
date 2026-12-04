@@ -1411,6 +1411,11 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             "url": str(r["prefilled_url"] or ""),
         })
 
+    attach_register_extracts(conn, properties_list)
+    sources = register_sources()
+    for reg in registers_list:
+        reg["source_url"] = sources.get(reg["council"])
+
     total_listings = int(conn.execute("SELECT count(DISTINCT listing_id) FROM listings").fetchone()[0])
     total_licences = int(conn.execute("SELECT count(*) FROM licences").fetchone()[0])
     strong_props = sum(1 for p in properties_list if p["severity"] == "strong")
@@ -5763,6 +5768,68 @@ class _CouncilResolver:
         if c is None and street_key:
             c = self.street(str(street_key), ow)
         return c
+
+
+REGISTER_EXTRACT_MAX = 30
+
+
+def register_sources(manifest_path: Path | None = None) -> dict[str, str]:
+    """{council: where our copy of its register came from} (a WhatDoTheyKnow response or
+    the council's own download), from data/registers_manifest.yaml."""
+    import yaml
+
+    path = manifest_path or Path(__file__).resolve().parents[2] / "data" / "registers_manifest.yaml"
+    try:
+        rows = (yaml.safe_load(path.read_text()) or {}).get("registers") or []
+    except OSError:
+        return {}
+    return {str(r["council"]): str(r["wdtk_source"]) for r in rows if r.get("council") and r.get("wdtk_source")}
+
+
+def attach_register_extracts(conn: duckdb.DuckDBPyConnection, properties: list[dict[str, Any]]) -> None:
+    """Give each property the licences in our copy of its council's register on the same
+    street (`register_extract`), so a reader can see what the register holds rather than
+    only being sent to the live one. Licence holders are pseudonymised on publishing."""
+    pairs = {(p.get("council"), p.get("street_key")) for p in properties if p.get("council") and p.get("street_key")}
+    if not pairs:
+        return
+    conn.register("_extract_pairs", pd.DataFrame(list(pairs), columns=["council", "street_key"]))
+    try:
+        rows = conn.execute(
+            """
+            SELECT l.council, l.street_key, l.licence_id, l.address_raw, l.primary_number, l.scheme,
+                   l.max_persons, l.max_households, l.issued, l.expires, l.status, l.licence_holder,
+                   l.snapshot_date
+            FROM licences l JOIN _extract_pairs p ON p.council = l.council AND p.street_key = l.street_key
+            ORDER BY l.council, l.street_key, l.primary_number NULLS LAST, l.address_raw
+            """
+        ).fetchall()
+    finally:
+        conn.unregister("_extract_pairs")
+    by_street: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for (council, street, lic_id, addr, _num, scheme, persons, households, issued, expires, status,
+         holder, snap) in rows:
+        # Registers without reference numbers get row-index ids ("Nottingham-7"): not a licence number.
+        ref = None if re.fullmatch(rf"{re.escape(str(council))}-\d+", str(lic_id)) else str(lic_id)
+        by_street.setdefault((council, street), []).append({k: v for k, v in {
+            "licence_ref": ref,
+            "address": addr,
+            "scheme": scheme,
+            "max_persons": persons,
+            "max_households": households,
+            "issued": issued.isoformat() if issued is not None else None,
+            "expires": expires.isoformat() if expires is not None else None,
+            "status": status,
+            "holder": holder,
+            "snapshot_date": snap.isoformat() if snap is not None else None,
+        }.items() if v is not None})
+    for p in properties:
+        found = by_street.get((p.get("council"), p.get("street_key")), [])
+        p["register_extract"] = {
+            "street_key": p.get("street_key"),
+            "n_licences": len(found),
+            "licences": found[:REGISTER_EXTRACT_MAX],
+        }
 
 
 def scrape_coverage_by_council(conn: duckdb.DuckDBPyConnection, resolver: _CouncilResolver) -> dict[str, Any]:

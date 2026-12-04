@@ -1946,6 +1946,11 @@ def sanitise_public_payload(
             p["full_postcode"] = full_pc
 
         p["agent_name"] = anonymise_landlord_name(p.get("agent_name"), name_map, used_aliases)
+        # Our copy of the register on this street: holders get the same pseudonyms as
+        # landlords, so a landlord who holds a licence here shows up under one name.
+        for lic in (p.get("register_extract") or {}).get("licences") or []:
+            if lic.get("holder"):
+                lic["holder"] = anonymise_landlord_name(str(lic["holder"]).strip(), name_map, used_aliases)
         raw_cid = str(p.get("cluster_id") or "")
         if raw_cid.startswith("agent:") or any(rn in raw_cid for rn in scrub_names):
             p["cluster_id"] = f"alias:{p['agent_name']}"

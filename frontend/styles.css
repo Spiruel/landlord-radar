@@ -1929,3 +1929,12 @@ a {
 .verdict-badge.verdict-held-back { background: rgba(148, 163, 184, 0.18); color: var(--text-1); border: 1px solid rgba(148, 163, 184, 0.45); }
 .prop-card.held-back { border-left-color: #94a3b8; }
 .held-back-note { padding: 8px 12px; line-height: 1.45; }
+
+.register-copy { margin-top: 10px; }
+.register-copy-scroll { max-height: 320px; overflow: auto; margin-top: 6px; }
+.register-copy table td { vertical-align: top; }
+
+.rule-breakdown { font-size: 0.72rem; color: var(--text-2); margin-top: 4px; }
+.legal-route + .legal-route { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.legal-route ul { margin: 4px 0 0; padding-left: 18px; }
+.legal-route li { margin: 3px 0; }
