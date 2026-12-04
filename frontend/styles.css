@@ -1564,6 +1564,11 @@ a {
   height: 100%;
 }
 
+.coverage-bar-scraped {
+  background: var(--accent);
+  height: 100%;
+}
+
 .coverage-bar-seg {
   border-right: 1px solid rgba(255, 255, 255, 0.28);
   flex-shrink: 0;

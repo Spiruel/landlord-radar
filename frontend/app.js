@@ -1877,6 +1877,10 @@
     const staleSegments = [];
     const segLookup = {};
 
+    const scrape = (state.data && state.data.stats && state.data.stats.scrape_coverage) || null;
+    const scrapedByCouncil = {};
+    ((scrape && scrape.by_council) || []).forEach((c) => { scrapedByCouncil[c.council] = Number(c.n_listings || 0); });
+
     const regHtml = regs.map((r) => {
       const ageToday = daysBetween(r.snapshot_date);
       const stale = ageToday != null && ageToday > 180;
@@ -1928,7 +1932,7 @@
         <div class="row-card">
           <div>
             <strong>${esc(r.council)}</strong>
-            <div class="card-sub">Export date: ${fmtDate(r.snapshot_date)} (${ageToday}d old today) · ${hmoLicences.toLocaleString("en-GB")} HMO licences${selNote}${shareStr}</div>
+            <div class="card-sub">Export date: ${fmtDate(r.snapshot_date)} (${ageToday}d old today) · ${hmoLicences.toLocaleString("en-GB")} HMO licences${selNote}${shareStr}${scrape ? ` · ${(scrapedByCouncil[r.council] || 0).toLocaleString("en-GB")} OpenRent adverts scraped` : ""}</div>
             ${completenessLine(r.completeness)}
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -2000,6 +2004,7 @@
           ? `Weighted by expected HMOs per authority (${esc(hmoSource)}) and adjusted for measured register completeness. Hover over any bar segment to inspect that authority. Green: ${activeToday} active registers (~${activeEffHmos.toLocaleString("en-GB")} HMOs, ${activeEffPct}%) · Grey: known partial register shortfall (~${partialGapHmos.toLocaleString("en-GB")} HMOs, ${partialGapPct}%) · Red: ${staleToday} stale &gt;180d (~${staleEffHmos.toLocaleString("en-GB")} HMOs, ${staleEffPct}%) · Unfilled: ${totalEw - regs.length} authorities not yet indexed (~${unfilledHmos.toLocaleString("en-GB")} HMOs, ${unfilledPct}%).`
           : `Green: ${activeToday} active registers within 180 days · Red: ${staleToday} stale registers paused today (&gt;180 days) · Unfilled (${totalEw - regs.length} authorities): not yet indexed.`}
       </div>
+      ${scrapeCoverageHtml(scrape, regs)}
     `;
 
     const wrap = document.getElementById("coverage-bar-wrap");
@@ -2043,17 +2048,7 @@
             <span>${seg.licences.toLocaleString("en-GB")} HMO licences indexed${officialPart} · Exported ${fmtDate(seg.snapshotDate)} (${seg.ageToday}d old)</span>
           </div>
         `;
-        pop.classList.remove("hidden");
-        const wrapRect = wrap.getBoundingClientRect();
-        const segRect = segEl.getBoundingClientRect();
-        const left = Math.max(
-          0,
-          Math.min(
-            segRect.left - wrapRect.left + segRect.width / 2 - pop.offsetWidth / 2,
-            Math.max(0, wrapRect.width - pop.offsetWidth),
-          ),
-        );
-        pop.style.left = `${left.toFixed(1)}px`;
+        placeBarPopover(wrap, pop, segEl);
       };
       const onHover = (e) => {
         const segEl = e.target.closest && e.target.closest(".coverage-bar-seg");
@@ -2071,7 +2066,92 @@
       });
     }
 
+    bindScrapeCoveragePopover(scrape, regs);
     document.getElementById("registers-list").innerHTML = regHtml || `<div class="loading-state">No HMO registers indexed.</div>`;
+  }
+
+  function placeBarPopover(wrap, pop, segEl) {
+    pop.classList.remove("hidden");
+    const wrapRect = wrap.getBoundingClientRect();
+    const segRect = segEl.getBoundingClientRect();
+    const left = Math.max(
+      0,
+      Math.min(
+        segRect.left - wrapRect.left + segRect.width / 2 - pop.offsetWidth / 2,
+        Math.max(0, wrapRect.width - pop.offsetWidth),
+      ),
+    );
+    pop.style.left = `${left.toFixed(1)}px`;
+  }
+
+  // Where the OpenRent scraper's adverts land, one segment per council, sized by adverts
+  // scraped. Blue: the council's register is indexed, so its adverts can be checked.
+  // Grey: no register yet. The empty end is adverts whose council couldn't be placed.
+  function scrapeCoverageHtml(scrape, regs) {
+    if (!scrape || !scrape.total_listings) return "";
+    const total = Number(scrape.total_listings);
+    const indexed = new Set(regs.map((r) => r.council));
+    const segs = (scrape.by_council || []).filter((c) => c.n_listings > 0);
+    const withReg = segs.filter((c) => indexed.has(c.council));
+    const noReg = segs.filter((c) => !indexed.has(c.council));
+    const sum = (list) => list.reduce((a, c) => a + Number(c.n_listings), 0);
+    const nWith = sum(withReg);
+    const nNo = sum(noReg);
+    const nUnres = Number(scrape.unresolved_listings || 0);
+    const pct = (n) => ((n / total) * 100).toFixed(1);
+    const seg = (c, cls) =>
+      `<div class="${cls} coverage-bar-seg" data-council="${esc(c.council)}" tabindex="0" style="width:${((c.n_listings / total) * 100).toFixed(3)}%"></div>`;
+    const bar = withReg.map((c) => seg(c, "coverage-bar-scraped")).join("") + noReg.map((c) => seg(c, "coverage-bar-partial")).join("");
+    return `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;">
+        <strong>OpenRent Scraping Coverage by Council: ${pct(nWith)}% of ${total.toLocaleString("en-GB")} adverts in councils with an indexed register</strong>
+        <span class="card-sub">${segs.length} councils · ${withReg.length} with a register</span>
+      </div>
+      <div class="coverage-bar-wrap" id="scrape-bar-wrap">
+        <div class="coverage-bar-track" aria-label="OpenRent adverts scraped, by council">${bar}</div>
+        <div class="coverage-popover hidden" id="scrape-popover" role="tooltip"></div>
+      </div>
+      <div class="card-sub">
+        Each segment is one council, sized by the adverts scraped there. Hover over a segment to inspect it.
+        Blue: ${withReg.length} councils with an indexed register (${nWith.toLocaleString("en-GB")} adverts, ${pct(nWith)}%) ·
+        Grey: ${noReg.length} councils with no register yet (${nNo.toLocaleString("en-GB")}, ${pct(nNo)}%) ·
+        Unfilled: council not placed from the advert's postcode or street (${nUnres.toLocaleString("en-GB")}, ${pct(nUnres)}%).
+      </div>
+    `;
+  }
+
+  function bindScrapeCoveragePopover(scrape, regs) {
+    const wrap = document.getElementById("scrape-bar-wrap");
+    const pop = document.getElementById("scrape-popover");
+    if (!wrap || !pop || !scrape) return;
+    const total = Number(scrape.total_listings || 0);
+    const byName = {};
+    (scrape.by_council || []).forEach((c) => { byName[c.council] = c; });
+    const regByName = {};
+    regs.forEach((r) => { regByName[r.council] = r; });
+    const hidePop = () => pop.classList.add("hidden");
+    const onHover = (e) => {
+      const segEl = e.target.closest && e.target.closest(".coverage-bar-seg");
+      const c = segEl && byName[segEl.dataset.council];
+      if (!c) { hidePop(); return; }
+      const reg = regByName[c.council];
+      const regAge = reg ? daysBetween(reg.snapshot_date) : null;
+      const chip = reg
+        ? `<span class="chip ${regAge != null && regAge > 180 ? "stale-red" : "fresh"}">Register ${regAge != null && regAge > 180 ? "stale" : "indexed"}</span>`
+        : `<span class="chip partial">No register yet</span>`;
+      pop.innerHTML = `
+        <div class="coverage-pop-head"><strong>${esc(c.council)}</strong>${chip}</div>
+        <div class="coverage-pop-meta">
+          <span>${Number(c.n_listings).toLocaleString("en-GB")} OpenRent adverts scraped · ${((c.n_listings / Math.max(1, total)) * 100).toFixed(1)}% of all scraped</span>
+          ${reg ? `<span>Register exported ${fmtDate(reg.snapshot_date)} (${regAge}d old)</span>` : ""}
+        </div>
+      `;
+      placeBarPopover(wrap, pop, segEl);
+    };
+    wrap.addEventListener("mousemove", onHover);
+    wrap.addEventListener("focusin", onHover);
+    wrap.addEventListener("mouseleave", hidePop);
+    wrap.addEventListener("focusout", (e) => { if (!wrap.contains(e.relatedTarget)) hidePop(); });
   }
 
   function populateSelects() {

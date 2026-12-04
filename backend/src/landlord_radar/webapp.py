@@ -1426,6 +1426,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
         "stats": {
             "total_listings_audited": total_listings,
             "total_licences_indexed": total_licences,
+            "scrape_coverage": scrape_coverage_by_council(conn, council_resolver),
             "flagged_properties": len(properties_list),
             "strong_breaches": strong_props,
             "multi_breach_properties": multi_breach_props,
@@ -5762,6 +5763,68 @@ class _CouncilResolver:
         if c is None and street_key:
             c = self.street(str(street_key), ow)
         return c
+
+
+def scrape_coverage_by_council(conn: duckdb.DuckDBPyConnection, resolver: _CouncilResolver) -> dict[str, Any]:
+    """How many distinct scraped adverts fall in each council: where the scraper's effort lands.
+
+    Each advert (its latest observation) gets a council the same way a published property
+    does (_CouncilResolver: full postcode, then district, then street; never the map pin).
+    Adverts it can't place are counted as unresolved, not guessed.
+    """
+    if not resolver.ok:
+        return {"total_listings": 0, "unresolved_listings": 0, "by_council": []}
+    # resolver.resolve's three steps (full postcode, then district, then street, each needing
+    # one council to hold 97%+ of the certificates) done in bulk: one lookup per advert is
+    # far too slow for every scraped advert.
+    rows = conn.execute(
+        """
+        WITH latest AS (
+            SELECT upper(trim(postcode_outward)) AS ow, upper(trim(postcode_inward)) AS iw, street_key
+            FROM listings
+            QUALIFY row_number() OVER (PARTITION BY listing_id ORDER BY seen DESC) = 1
+        ),
+        by_pc AS (SELECT postcode, arg_max(council, n) AS council FROM epc_postcode_council GROUP BY 1),
+        ow_council AS (
+            SELECT split_part(postcode, ' ', 1) AS ow, council, sum(n) AS n
+            FROM epc_postcode_council GROUP BY 1, 2
+        ),
+        by_ow AS (
+            SELECT ow, arg_max(council, n) AS council FROM ow_council GROUP BY ow
+            HAVING max(n) >= 0.97 * sum(n)
+        ),
+        street_pc AS (
+            SELECT DISTINCT e.street_key, e.postcode_outward AS ow,
+                   e.postcode_outward || ' ' || e.postcode_inward AS pc
+            FROM epc_records e
+            JOIN (SELECT DISTINCT ow, street_key FROM latest) w
+              ON w.ow = e.postcode_outward AND w.street_key = e.street_key
+            WHERE e.postcode_inward IS NOT NULL
+        ),
+        street_council AS (
+            SELECT s.street_key, s.ow, c.council, sum(c.n) AS n
+            FROM street_pc s JOIN epc_postcode_council c ON c.postcode = s.pc GROUP BY 1, 2, 3
+        ),
+        by_street AS (
+            SELECT street_key, ow, arg_max(council, n) AS council FROM street_council
+            GROUP BY 1, 2 HAVING max(n) >= 0.97 * sum(n)
+        )
+        SELECT COALESCE(by_pc.council, by_ow.council, by_street.council) AS council, count(*) AS n
+        FROM latest l
+        LEFT JOIN by_pc ON by_pc.postcode = l.ow || ' ' || l.iw
+        LEFT JOIN by_ow ON by_ow.ow = l.ow
+        LEFT JOIN by_street ON by_street.ow = l.ow AND by_street.street_key = l.street_key
+        GROUP BY 1
+        """
+    ).fetchall()
+    counts = {str(c): int(n) for c, n in rows if c}
+    unresolved = sum(int(n) for c, n in rows if not c)
+    by_council = [{"council": c, "n_listings": n} for c, n in sorted(counts.items(), key=lambda kv: -kv[1])]
+    return {
+        "total_listings": sum(counts.values()) + unresolved,
+        "unresolved_listings": unresolved,
+        "by_council": by_council,
+    }
 
 
 def export_static_site(
