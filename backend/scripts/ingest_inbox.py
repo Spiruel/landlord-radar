@@ -73,7 +73,7 @@ def known_councils(store: pathlib.Path) -> list[str]:
 
         conn = duckdb.connect(str(store), read_only=True)
         try:
-            for table, col in (("postcode_councils", "council"), ("licences", "council")):
+            for table, col in (("postcode_areas", "council"), ("epc_postcode_council", "council"), ("licences", "council")):
                 try:
                     names.update(r[0] for r in conn.execute(f"SELECT DISTINCT {col} FROM {table}").fetchall() if r[0])
                 except Exception:
