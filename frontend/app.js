@@ -2610,10 +2610,16 @@
   const SCATTER_COLOURS = { likely_illegal: "#b91c1c", high_priority: "#d97706", flagged: "#64748b" };
   const scatter = { points: [], hover: null, box: null };
 
+  // The strongest finding that still stands. A paused finding (no register, or one too
+  // old to check against) keeps its two probabilities but counts for nothing, so plotting
+  // it would put a held-back dot among the alerts.
   function topFlag(flags) {
     let best = null;
     (flags || []).forEach((f) => {
       if (f.p_identity == null || f.p_breach == null) return;
+      if (f.status === "paused" || !(f.p_joint > 0)) return;
+      // The model signal is about the advert, not a house, and can't make an alert by itself.
+      if (f.kind === "shadow_hmo_indicator") return;
       if (!best || (f.p_joint || 0) > (best.p_joint || 0)) best = f;
     });
     return best;
@@ -2718,7 +2724,7 @@
     document.getElementById("scatter-note").textContent =
       `Each dot is one flagged advert, placed by its strongest finding: how sure we are it's the right house (across) and how sure we are a rule is broken if it is (up). `
       + `Adverts that tripped no rule have no probabilities, so the rest of the ${scanned ? Number(scanned).toLocaleString("en-GB") + " " : ""}adverts scanned aren't shown`
-      + (nHeld > counts.flagged ? `, nor are ${(nHeld - counts.flagged).toLocaleString("en-GB")} flagged adverts whose findings were all struck out` : "")
+      + (nHeld > counts.flagged ? `, nor are ${(nHeld - counts.flagged).toLocaleString("en-GB")} flagged adverts with no rule-based finding still standing (paused because there's no register to check or it's too old, struck out, or only the model's advert-level signal)` : "")
       + `. Hover for the address; click to open it.`;
     document.getElementById("scatter-legend").innerHTML = [
       ["likely_illegal", "Likely Illegal"], ["high_priority", "High Priority"], ["flagged", "Flagged, not an alert"],
