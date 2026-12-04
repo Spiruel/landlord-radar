@@ -88,3 +88,7 @@ registers:
   council: Newham
   snapshot_date: '2026-11-16'
   wdtk_source: https://www.newham.gov.uk/downloads/file/11662/public-register-hmo-16112026
+- path: barnet_manual_2026-10-21.csv
+  council: Barnet
+  snapshot_date: '2026-10-21'
+  wdtk_source: https://open.barnet.gov.uk/dataset/29r12/hmo-register
