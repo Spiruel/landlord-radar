@@ -20,6 +20,18 @@ uv run python scripts/demo.py    # end-to-end on synthetic fixtures
 uv run python scripts/run_audits.py --strict   # after every pipeline run, before publishing
 ```
 
+Routine update (Pi scrape -> live site), on master:
+
+```
+scripts/update_site.sh            # pull from pi, pipeline, Street View, audits --strict, commit, push
+scripts/update_site.sh --help     # --no-pull, --no-vision, --no-push, --registers (monthly)
+```
+
+GitHub Pages deploys `frontend/` from master only; data committed on a side branch never
+reaches the site. Publishing prunes `sv_assets` images that no published data refers to
+(`sv_assets.prune_unreferenced_assets`). Pi-side ops (push code, cron, status) are
+`scripts/sync_pi.sh`.
+
 `run_audits.py` (landlord_radar/audits.py) writes data/audits/audit-<date>.json. With
 --strict it fails on: a negative control firing (a mandatory finding on a 1-2 bed let,
 a "no licence" finding on a licence-matched home), a register whose streets mostly
