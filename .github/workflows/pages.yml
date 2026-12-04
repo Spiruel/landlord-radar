@@ -40,16 +40,21 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: frontend
-      # deploy-pages sometimes looks for the artifact before GitHub has registered the
-      # upload ("No artifacts named github-pages"); wait and try once more.
+      # deploy-pages sometimes can't find the upload ("No artifacts named github-pages"),
+      # and waiting doesn't fix it; a fresh upload does (that's what a manual re-run did).
       - name: Deploy to GitHub Pages
         id: deployment
         continue-on-error: true
         uses: actions/deploy-pages@v4
-      - name: Wait for the artifact to register
+      - name: Upload artifact again
         if: steps.deployment.outcome == 'failure'
-        run: sleep 45
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend
+          name: github-pages-retry
       - name: Deploy to GitHub Pages (retry)
         id: deployment_retry
         if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-retry
