@@ -59,10 +59,11 @@ registers:
   council: Greenwich
   snapshot_date: '2026-07-17'
   wdtk_source: https://www.whatdotheyknow.com/request/hmo_licence_register_full_csvexc_2#incoming-3486692
-- path: wdtk_hmo_licence_register_full_csvexc_6.csv
+- path: kensington_and_chelsea_manual_2026-12-04.csv
   council: Kensington and Chelsea
-  snapshot_date: '2026-07-13'
-  wdtk_source: https://www.whatdotheyknow.com/request/hmo_licence_register_full_csvexc_6#incoming-3477304
+  snapshot_date: '2026-12-04'
+  wdtk_source: Public register (https://rbkc.metastreet.co.uk/public-register), searched
+    district by district in a browser with the register collector
 - path: wdtk_hmo_register_2026_2027.xlsx
   council: Cheltenham
   snapshot_date: '2026-10-06'
@@ -83,3 +84,7 @@ registers:
   council: Bristol, City of
   snapshot_date: '2026-11-27'
   wdtk_source: https://maps2.bristol.gov.uk/server2/rest/services/ext/ll_housing_and_property/MapServer
+- path: newham_manual_2026-11-16.csv
+  council: Newham
+  snapshot_date: '2026-11-16'
+  wdtk_source: https://www.newham.gov.uk/downloads/file/11662/public-register-hmo-16112026
