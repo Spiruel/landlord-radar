@@ -73,6 +73,12 @@
       .replace(/"/g, "&quot;");
   }
 
+  // A value as a JS string literal inside an inline handler attribute
+  // (onclick="f(${jsArg(x)})"): JSON quoting survives apostrophes, esc() the attribute.
+  function jsArg(str) {
+    return esc(JSON.stringify(String(str == null ? "" : str)));
+  }
+
   function daysBetween(isoDateStr) {
     if (!isoDateStr) return null;
     const clean = String(isoDateStr).slice(0, 10);
@@ -968,7 +974,7 @@
         `<div style="font-size:12px;line-height:1.4;">
           <strong>${esc(dispAddr)}</strong><br>
           <span>${esc(tierLabel)} (${pct(p.p_calibrated)})${svOk ? " · ✓ Street View matched" : (svCheckedNoMatch ? " · Street View checked" : "")} · ${esc(p.council)}</span><br>
-          <a href="#" onclick="event.preventDefault();window.__selectProp('${esc(p.listing_id)}',false);">Open details →</a>
+          <a href="#" onclick="event.preventDefault();window.__selectProp(${jsArg(p.listing_id)},false);">Open details →</a>
         </div>`
       );
       marker.on("click", () => selectProperty(p.listing_id, false, true));
@@ -1149,7 +1155,7 @@
       ? `<p class="sv-compare-explainer">${contrastLine} Click a photo to enlarge it.</p>
         ${glowNote}
         <div class="sv-compare-grid">${imgs.map((im) => `
-          <div class="sv-img-card" onclick="window.__openLightbox('${esc(im.src)}','${esc(im.cap + " — " + im.detail)}'${im.glow ? `,'${esc(im.glow)}'` : ""})">
+          <div class="sv-img-card" onclick="window.__openLightbox(${jsArg(im.src)},${jsArg(im.cap + " — " + im.detail)}${im.glow ? `,${jsArg(im.glow)}` : ""})">
             <div class="sv-img-frame">
               <img src="${esc(im.src)}" alt="${esc(im.cap)}" loading="lazy">
               ${im.glow ? `<img class="sv-glow" src="${esc(im.glow)}" alt="" aria-hidden="true" loading="lazy">` : ""}
@@ -1160,7 +1166,7 @@
       : "";
 
     const imgCard = (im) => `
-          <div class="sv-img-card" onclick="window.__openLightbox('${esc(im.src)}','${esc(im.cap + " — " + im.detail)}')">
+          <div class="sv-img-card" onclick="window.__openLightbox(${jsArg(im.src)},${jsArg(im.cap + " — " + im.detail)})">
             <img src="${esc(im.src)}" alt="${esc(im.cap)}" loading="lazy">
             <div class="sv-img-cap"><span>${esc(im.cap)}</span><span>⤢</span></div>
           </div>`;
@@ -1330,7 +1336,7 @@
     const landlordPriorHtml = lp && lp.boosted ? `
       <div class="landlord-prior-box">
         <strong>Same landlord, other flagged homes:</strong>
-        Landlord <a href="#" class="alias-link" onclick="event.preventDefault();window.__openLandlord('${esc(p.agent_name)}')"><strong>${esc(p.agent_name)}</strong></a> has ${lp.other_strong_properties} other flagged ${lp.other_strong_properties === 1 ? "home" : "homes"} on other streets, which raises our confidence in this one.
+        Landlord <a href="#" class="alias-link" onclick="event.preventDefault();window.__openLandlord(${jsArg(p.agent_name)})"><strong>${esc(p.agent_name)}</strong></a> has ${lp.other_strong_properties} other flagged ${lp.other_strong_properties === 1 ? "home" : "homes"} on other streets, which raises our confidence in this one.
       </div>
     ` : "";
 
@@ -1534,8 +1540,8 @@
           <div class="dossier-subtitle">${esc(p.council)} · Postcode <strong>${esc(fullPc || p.determined_postcode || p.postcode_outward || "N/A")}</strong> · ${p.bedrooms || "?"} beds · ${monthly ? "£" + Math.round(monthly) + "/mo" : "Rent N/A"}</div>
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0;">
-          <button type="button" class="btn btn-sm ${isSaved ? "active" : ""}" onclick="window.__toggleSave('${esc(p.listing_id)}')">${isSaved ? "★ Saved" : "☆ Save"}</button>
-          <button type="button" class="btn btn-sm" onclick="window.__copyShareLink('${esc(p.listing_id)}')">Share</button>
+          <button type="button" class="btn btn-sm ${isSaved ? "active" : ""}" onclick="window.__toggleSave(${jsArg(p.listing_id)})">${isSaved ? "★ Saved" : "☆ Save"}</button>
+          <button type="button" class="btn btn-sm" onclick="window.__copyShareLink(${jsArg(p.listing_id)})">Share</button>
         </div>
       </div>
 
@@ -1607,12 +1613,12 @@
             <span>See original advert, photos &amp; rent</span>
           </a>
           ${epcPrimaryHtml}
-          <a class="verify-link" href="${esc(prsUrl)}" target="_blank" rel="noopener" onclick="window.__openPrsExemptions(event, '${esc(prsUrl)}', '${esc(fullPc)}')">
+          <a class="verify-link" href="${esc(prsUrl)}" target="_blank" rel="noopener" onclick="window.__openPrsExemptions(event, ${jsArg(prsUrl)}, ${jsArg(fullPc)})">
             <strong>EPC Exemptions Register${fullPc ? ` (${esc(fullPc)})` : ""} ↗</strong>
             <span>${fullPc ? `Copies ${esc(fullPc)} &amp; opens GOV.UK search` : "Check if an F/G exemption was registered"}</span>
           </a>
           ${regLookup ? `
-            <a class="verify-link" href="${esc(regLookup.url)}" target="_blank" rel="noopener"${!regLookup.prefilled && regPostcode ? ` onclick="window.__openRegisterLookup(event, '${esc(regLookup.url)}', '${esc(regPostcode)}', '${esc(p.council)}')"` : ""}>
+            <a class="verify-link" href="${esc(regLookup.url)}" target="_blank" rel="noopener"${!regLookup.prefilled && regPostcode ? ` onclick="window.__openRegisterLookup(event, ${jsArg(regLookup.url)}, ${jsArg(regPostcode)}, ${jsArg(p.council)})"` : ""}>
               <strong>${esc(p.council)} HMO Register${regPostcode ? ` (${esc(regPostcode)})` : ""} ↗</strong>
               <span>${regLookup.prefilled
                 ? `Prefilled ${esc(regLookup.kind)} lookup for ${esc(regPostcode)}`
@@ -1657,7 +1663,7 @@
         <div class="expand-body">
           <p>Tenants in an unlicensed HMO can claim back up to 12 months' rent through a <strong>Rent Repayment Order</strong> (about <strong>${esc(annualRro)}</strong>/yr here). Landlords cannot use a Section 21 no-fault eviction while unlicensed, and councils can fine up to £30,000.</p>
           <div>
-            <button type="button" class="btn primary btn-sm" onclick="window.__openReportModal('${esc(p.listing_id)}')">Draft Email to Council</button>
+            <button type="button" class="btn primary btn-sm" onclick="window.__openReportModal(${jsArg(p.listing_id)})">Draft Email to Council</button>
           </div>
         </div>
       </details>
@@ -1780,7 +1786,7 @@
         </div>
         <div class="card-sub" style="margin-top:7px;">Councils: ${esc(l.councils.join(", "))}</div>
         <div style="margin-top:10px;">
-          <button type="button" class="btn btn-sm" onclick="window.__filterLandlord('${esc(l.agent_name)}')">Show on Map →</button>
+          <button type="button" class="btn btn-sm" onclick="window.__filterLandlord(${jsArg(l.agent_name)})">Show on Map →</button>
         </div>
       </div>
     `).join("") || `<div class="loading-state">No repeat landlord aliases match this filter.</div>`;
@@ -1922,7 +1928,7 @@
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
             <span class="chip ${stale ? "stale" : "fresh"}">${stale ? "Paused (>180d)" : "Active"}</span>
             ${r.register_url ? `<a class="btn btn-xs" href="${esc(r.register_url)}" target="_blank" rel="noopener">Register ↗</a>` : ""}
-            <button type="button" class="btn btn-xs" onclick="window.__filterCouncil('${esc(r.council)}')">Filter</button>
+            <button type="button" class="btn btn-xs" onclick="window.__filterCouncil(${jsArg(r.council)})">Filter</button>
           </div>
         </div>
       `;
