@@ -243,8 +243,13 @@ def test_sanitise_public_payload_anonymises_removes_foi_and_filters_tiers():
     assert held["openrent-3"]["reason"] == "low_confidence"
     for h in held.values():
         assert re.match(r"^[A-Za-z]+(?:-[A-Za-z]+)+$", h["agent_name"])
-        assert not {"sv_verification", "evidence", "epc_address", "calibrated_flags"} & set(h)
+        assert not {"evidence", "epc_address", "register_extract"} & set(h)
+        assert not any(k.endswith("_img_rel") for k in (h.get("sv_verification") or {}))
     assert pub["stats"]["excluded_low_or_refuted"] == len(pub["held_back"])
+    # Enough to show how the address and the finding were worked out, but no photos.
+    assert held["openrent-3"]["calibrated_flags"] and "street_alternative_status" in held["openrent-3"]
+    assert "10 Elm St" not in json.dumps(pub["held_back"])
+
 
     assert len(pub["landlords"]) == 1
     assert pub["landlords"][0]["agent_name"] == alias_1
@@ -653,3 +658,11 @@ def test_discriminatory_terms_never_adjusts_probabilities_and_only_mentioned_on_
     assert dss_flag["advisory_only"] is True
     assert dss_flag["category"] == "advisory"
     assert dss_flag["p_joint"] == 0.0
+
+
+def test_unname_doors_replaces_door_addresses():
+    from landlord_radar.calibration import _unname_doors
+    assert _unname_doors("Street View points at 137 Dacy Road, which holds a licence.") == \
+        "Street View points at the suggested house, which holds a licence."
+    assert _unname_doors("the matched EPC (44, Luckwell Road) is another door") == \
+        "the matched EPC the suggested house is another door"

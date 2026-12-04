@@ -1938,3 +1938,5 @@ a {
 .legal-route + .legal-route { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); }
 .legal-route ul { margin: 4px 0 0; padding-left: 18px; }
 .legal-route li { margin: 3px 0; }
+
+.verdict-callout.held-back-callout { background: rgba(148, 163, 184, 0.12); border-color: rgba(148, 163, 184, 0.5); }

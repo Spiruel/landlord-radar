@@ -93,6 +93,9 @@ def main() -> int:
                         help="Exterior shots are often last in the gallery")
     parser.add_argument("--only-unverified", action="store_true",
                         help="Only listings with no Street View verification at all (ignore missing-asset re-runs)")
+    parser.add_argument("--all-flagged", action="store_true",
+                        help="Target every flagged property (any tier, published or held back) that has never "
+                             "had a Street View check.")
     parser.add_argument("--ids", nargs="+", default=None,
                         help="Re-run exactly these listing ids (any tier), replacing earlier verdicts")
     args = parser.parse_args()
@@ -115,6 +118,10 @@ def main() -> int:
     for p in calibrated.get("properties") or []:
         if args.ids:
             if str(p["listing_id"]) in args.ids:
+                targets.append(p)
+            continue
+        if args.all_flagged:
+            if p.get("calibrated_flags") and not (p.get("sv_verification") or {}).get("status"):
                 targets.append(p)
             continue
         if args.rerun_exterior:

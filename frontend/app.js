@@ -1007,7 +1007,7 @@
       card.addEventListener("click", () => {
         listEl.querySelectorAll(".prop-card.selected").forEach((c) => c.classList.remove("selected"));
         card.classList.add("selected");
-        renderHeldBackSummary(h, reasonLabel, reasonText, findingChips(h));
+        renderHeldBackSummary(h, reasonLabel, reasonText);
         if (marker) {
           map.setView(marker.getLatLng(), Math.max(map.getZoom(), 16));
           marker.openPopup();
@@ -1020,22 +1020,73 @@
 
   // The side panel for a held-back property: what it is and why it isn't an alert. No
   // evidence or photos are published for these.
-  function renderHeldBackSummary(h, reasonLabel, reasonText, chipsHtml) {
+  function renderHeldBackSummary(h, reasonLabel, reasonText) {
     const panel = document.getElementById("dossier-panel");
     state.heldBackPanel = true;
+    const struck = (h.struck_flags || []).map((f) => `
+      <div class="rule-card cleared">
+        <div class="rule-card-head"><span>${esc(f.label || f.kind)}</span><span class="chip missing">Struck out</span></div>
+        <div class="rule-desc">${esc(f.reason || "")}</div>
+      </div>`).join("");
+    const regDays = h.register_snapshot_date ? daysBetween(h.register_snapshot_date) : null;
+    const regStatus = {
+      fresh: "up to date when checked", aging: "slightly aged when checked", old: "older snapshot (3–6 months)",
+      stale: "too old: licence checks paused", missing: "no register loaded for this area",
+    }[h.register_status] || "";
+    const sv = h.sv_verification;
+    const dates = [
+      h.advert_last_seen ? ["Advert last seen on OpenRent", fmtDate(h.advert_last_seen)] : null,
+      h.detected_at ? ["Flagged", fmtDate(h.detected_at)] : null,
+      ["Council register copy", h.register_snapshot_date ? `${fmtDate(h.register_snapshot_date)} (${regDays}d old)${regStatus ? ` · ${regStatus}` : ""}` : "None loaded for this area"],
+      sv && sv.verified_at ? ["Street View photo check", fmtDate(sv.verified_at)] : null,
+    ].filter(Boolean);
+    const regLink = h.council_register_url;
     panel.innerHTML = `
       <div class="dossier-header">
-        <h2 style="margin:0 0 4px;">${esc(h.address)}</h2>
-        <div class="card-sub">${esc(h.council || "")} · ${esc(h.postcode_outward || "")}${h.bedrooms ? ` · ${h.bedrooms} beds` : ""}${h.rent_pcm ? ` · £${Math.round(h.rent_pcm)}/mo` : ""}</div>
+        <div>
+          <h2>${esc(h.address)}</h2>
+          <div class="dossier-subtitle">${esc(h.council || "")} · ${esc(h.postcode_outward || "")}${h.bedrooms ? ` · ${h.bedrooms} beds` : ""}${h.rent_pcm ? ` · £${Math.round(h.rent_pcm)}/mo` : ""} · Landlord <strong>${esc(h.agent_name || "")}</strong></div>
+        </div>
       </div>
-      <div class="row-card" style="display:block;margin-top:12px;">
-        <strong>Flagged, not an alert: ${esc(reasonLabel)}${h.p_calibrated != null ? ` (${pct(h.p_calibrated)})` : ""}</strong>
-        <div class="card-sub" style="margin-top:4px;">${esc(reasonText)}</div>
+
+      <div class="verdict-callout held-back-callout">
+        <div class="verdict-callout-top">
+          <span>Flagged, not an alert: ${esc(reasonLabel)}</span>
+          ${h.p_calibrated != null ? `<span>${pct(h.p_calibrated)} confident</span>` : ""}
+        </div>
+        <p>${esc(reasonText)} Only Likely Illegal and High Priority alerts come with photos and Street View images; treat this as a lead, not a finding.</p>
       </div>
-      <div style="margin-top:12px;"><strong style="font-size:0.8rem;">Rules it tripped</strong><div class="chips-row" style="margin-top:6px;">${chipsHtml}</div></div>
-      <div class="card-sub" style="margin-top:12px;">Landlord: <strong>${esc(h.agent_name || "")}</strong> (pseudonym)</div>
-      ${h.url ? `<div style="margin-top:12px;"><a class="btn btn-xs" href="${esc(h.url)}" target="_blank" rel="noopener">OpenRent advert ↗</a></div>` : ""}
-      <div class="card-sub" style="margin-top:14px;">Only the Likely Illegal and High Priority alerts come with evidence, photos and Street View checks. Treat this as a lead, not a finding.</div>
+
+      ${addressSectionHtml(h)}
+
+      <div class="section-block">
+        <span class="section-label">How This Was Worked Out</span>
+        ${ruleCardsHtml(h) || `<div class="card-sub">No finding still stands.</div>`}
+        ${buildStreetCheckSvg(h)}
+        ${struck ? `<div class="card-sub" style="margin:10px 0 4px;">Struck out by later checks:</div>${struck}` : ""}
+      </div>
+
+      <div class="section-block">
+        <span class="section-label">What Would Make This Legal</span>
+        ${whatWouldMakeItLegalHtml(h)}
+      </div>
+
+      <div class="section-block">
+        <span class="section-label">When This Was Checked</span>
+        <div class="freshness-box">
+          <div class="freshness-grid">
+            ${dates.map(([l, v]) => `<div><div class="freshness-label">${esc(l)}</div><div class="freshness-val">${esc(v)}</div></div>`).join("")}
+          </div>
+        </div>
+      </div>
+
+      <div class="section-block">
+        <span class="section-label">Check It Yourself</span>
+        <div class="verify-grid">
+          ${h.url ? `<a class="verify-link" href="${esc(h.url)}" target="_blank" rel="noopener"><strong>OpenRent Advert ↗</strong><span>See original advert, photos &amp; rent</span></a>` : ""}
+          ${regLink ? `<a class="verify-link" href="${esc(regLink)}" target="_blank" rel="noopener"><strong>${esc(h.council || "Council")} Register ↗</strong><span>Check for a licence</span></a>` : ""}
+        </div>
+      </div>
     `;
   }
 
@@ -1472,12 +1523,64 @@
         <strong>${esc((catalog[k] && catalog[k].label) || k)}: legal if any of these hold</strong>
         <ul>${routes[k].map((r) => `<li>${r}</li>`).join("")}</ul>
       </div>`).join("");
-    const shadow = (p.calibrated_flags || []).some((f) => f.shadow_lead)
-      ? `<div class="legal-route"><strong>Shadow HMO model lead</strong><ul><li>Let to a single household, or to fewer people than the advert implies. The model reads only the advert, so it can't see either.</li></ul></div>`
+    const shadow = (p.calibrated_flags || []).some((f) => f.status !== "paused" && (f.shadow_lead || f.kind === "shadow_hmo_indicator"))
+      ? `<div class="legal-route"><strong>Shadow HMO signal: legal if any of these hold</strong><ul><li>Let to a single household (s.258), or to fewer than 3 people. The signal reads only the advert, so it can't see either.</li><li>Licensed: an HMO licence for the address, which the signal doesn't check.</li><li>An exempt building under Schedule 14 (for example student halls managed by a university).</li></ul></div>`
       : "";
     return `<div class="legal-defences-box">${groups || shadow
       ? groups + shadow
       : "<div>A written exemption or an updated official record issued after the dates below.</div>"}</div>`;
+  }
+
+  // Shared by the alert dossier and the held-back summary.
+  function ruleCardsHtml(p) {
+    const catalog = (state.data && state.data.rule_catalog) || {};
+    const scoredFlags = (p.calibrated_flags || []).filter((f) => f.status !== "paused" && !f.advisory_only && f.category !== "advisory");
+    return (p.calibrated_flags || []).map((f) => {
+      const meta = catalog[f.kind] || {};
+      const isPaused = f.status === "paused";
+      const isAdvisory = Boolean(f.advisory_only || f.category === "advisory");
+      const cls = isPaused ? "cleared" : ((isAdvisory || f.category === "indicative") ? "indicative" : "");
+      const chipCls = (isPaused || isAdvisory) ? "missing" : (f.category === "statutory" ? "statutory" : "indicative");
+      const badgeTxt = isPaused
+        ? "Paused (old/missing register)"
+        : (isAdvisory
+          ? "Note · does not affect score"
+          : `${f.category === "statutory" ? "Likely Law Breach" : (f.shadow_lead ? "Model Lead" : "Warning Sign")}${scoredFlags.length > 1 ? ` · ${pct(f.p_joint)}` : ""}`);
+      const ruleDesc = isPaused && f.refuted_reason
+        ? f.refuted_reason
+        : (f.shadow_lead
+          ? "The usual checks couldn't settle this property, so we scored the advert with a model trained on adverts we have already confirmed. It rates this one as a likely unlicensed HMO."
+          : (meta.plain_desc || ""));
+      return `
+        <div class="rule-card ${cls}">
+          <div class="rule-card-head">
+            <span>${esc(f.label)}</span>
+            <span class="chip ${chipCls}">${badgeTxt}</span>
+          </div>
+          <div class="rule-desc">${esc(ruleDesc)}</div>
+          ${f.identity_note && !isPaused ? `<div class="rule-desc rule-identity-note">${esc(f.identity_note)}</div>` : ""}
+          ${!isPaused && !isAdvisory && !f.shadow_lead && f.p_breach != null ? `<div class="rule-breakdown">${f.scope === "advert" ? "" : `Right house <strong>${pct(f.p_identity)}</strong> · `}Rule breached <strong>${pct(f.p_breach)}</strong> · Register freshness <strong>${pct(f.freshness_factor)}</strong></div>` : ""}
+          ${f.statute && f.kind !== "shadow_hmo_indicator" ? `<div class="rule-statute">Rule: ${esc(f.statute)}</div>` : ""}
+        </div>
+      `;
+    }).join("");
+
+  }
+
+  function addressSectionHtml(p) {
+    const addr = addressBasis(p);
+    return `
+      <div class="section-block">
+        <span class="section-label">How We Know the Address</span>
+        <div class="address-basis address-basis-${addr.key}">
+          <div class="address-basis-head"><span class="chip ${addr.cls}">${esc(addr.label)}</span>${svWasCompared(p) && !isSvConfirmed(p) ? `<span class="chip sv-checked" title="OpenRent exterior photo compared against Google Street View; no single house matched above threshold.">Street View checked</span>` : ""}</div>
+          <p>${esc(addr.text)}</p>
+          ${svNoMatchNote(p) ? `<p class="sv-no-match-note">${esc(svNoMatchNote(p))}</p>` : ""}
+          ${p.sv_check_pending ? `<p class="sv-pending-note"><span class="chip sv-pending">Street View check pending</span> Comparing the advert's photos with Street View could pin down which house this is, but that check hasn't run yet. Until it does, treat the address as unconfirmed.</p>` : ""}
+          ${addr.links && addr.links.length ? `<div class="address-basis-links">${addr.links.map(([t, u]) => `<a class="btn btn-sm" href="${esc(u)}" target="_blank" rel="noopener">${esc(t)} ↗</a>`).join("")}</div>` : ""}
+        </div>
+      </div>
+    `;
   }
 
   function registerSourceLabel(url) {
@@ -1546,36 +1649,7 @@
     const svDateStr = svWasCompared(p) && sv.verified_at ? `${fmtDate(sv.verified_at)} (${daysBetween(sv.verified_at)}d ago)` : null;
 
     // 1. How This Was Worked Out (plain-English active issue cards + street-check SVG + landlord prior + ML discovery)
-    const scoredFlags = (p.calibrated_flags || []).filter((f) => f.status !== "paused" && !f.advisory_only && f.category !== "advisory");
-    const activeRulesHtml = (p.calibrated_flags || []).map((f) => {
-      const meta = catalog[f.kind] || {};
-      const isPaused = f.status === "paused";
-      const isAdvisory = Boolean(f.advisory_only || f.category === "advisory");
-      const cls = isPaused ? "cleared" : ((isAdvisory || f.category === "indicative") ? "indicative" : "");
-      const chipCls = (isPaused || isAdvisory) ? "missing" : (f.category === "statutory" ? "statutory" : "indicative");
-      const badgeTxt = isPaused
-        ? "Paused (old/missing register)"
-        : (isAdvisory
-          ? "Note · does not affect score"
-          : `${f.category === "statutory" ? "Likely Law Breach" : (f.shadow_lead ? "Model Lead" : "Warning Sign")}${scoredFlags.length > 1 ? ` · ${pct(f.p_joint)}` : ""}`);
-      const ruleDesc = isPaused && f.refuted_reason
-        ? f.refuted_reason
-        : (f.shadow_lead
-          ? "The usual checks couldn't settle this property, so we scored the advert with a model trained on adverts we have already confirmed. It rates this one as a likely unlicensed HMO."
-          : (meta.plain_desc || ""));
-      return `
-        <div class="rule-card ${cls}">
-          <div class="rule-card-head">
-            <span>${esc(f.label)}</span>
-            <span class="chip ${chipCls}">${badgeTxt}</span>
-          </div>
-          <div class="rule-desc">${esc(ruleDesc)}</div>
-          ${f.identity_note && !isPaused ? `<div class="rule-desc rule-identity-note">${esc(f.identity_note)}</div>` : ""}
-          ${!isPaused && !isAdvisory && !f.shadow_lead && f.p_breach != null ? `<div class="rule-breakdown">${f.scope === "advert" ? "" : `Right house <strong>${pct(f.p_identity)}</strong> · `}Rule breached <strong>${pct(f.p_breach)}</strong> · Register freshness <strong>${pct(f.freshness_factor)}</strong></div>` : ""}
-          ${f.statute && f.kind !== "shadow_hmo_indicator" ? `<div class="rule-statute">Rule: ${esc(f.statute)}</div>` : ""}
-        </div>
-      `;
-    }).join("");
+    const activeRulesHtml = ruleCardsHtml(p);
 
     const streetSvgHtml = buildStreetCheckSvg(p);
 
@@ -1760,16 +1834,7 @@
         <p>${esc((state.data.tier_meta && state.data.tier_meta[tier] && state.data.tier_meta[tier].detail) || "")}</p>
       </div>
 
-      <div class="section-block">
-        <span class="section-label">How We Know the Address</span>
-        <div class="address-basis address-basis-${addr.key}">
-          <div class="address-basis-head"><span class="chip ${addr.cls}">${esc(addr.label)}</span>${svWasCompared(p) && !isSvConfirmed(p) ? `<span class="chip sv-checked" title="OpenRent exterior photo compared against Google Street View; no single house matched above threshold.">Street View checked</span>` : ""}</div>
-          <p>${esc(addr.text)}</p>
-          ${svNoMatchNote(p) ? `<p class="sv-no-match-note">${esc(svNoMatchNote(p))}</p>` : ""}
-          ${p.sv_check_pending ? `<p class="sv-pending-note"><span class="chip sv-pending">Street View check pending</span> Comparing the advert's photos with Street View could pin down which house this is, but that check hasn't run yet. Until it does, treat the address as unconfirmed.</p>` : ""}
-          ${addr.links && addr.links.length ? `<div class="address-basis-links">${addr.links.map(([t, u]) => `<a class="btn btn-sm" href="${esc(u)}" target="_blank" rel="noopener">${esc(t)} ↗</a>`).join("")}</div>` : ""}
-        </div>
-      </div>
+      ${addressSectionHtml(p)}
 
       <div class="section-block">
         <span class="section-label">How This Was Worked Out</span>

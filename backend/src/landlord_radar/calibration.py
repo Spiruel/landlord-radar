@@ -1824,6 +1824,19 @@ def prettify_property_text(p: dict[str, Any]) -> None:
         p[k] = fix(p[k], k)
 
 
+_DOOR_ADDRESS_RE = re.compile(
+    r"\(?\b\d+[A-Za-z]?,?\s+(?:[A-Z][\w'-]*\s+){0,4}"
+    r"(?:Road|Street|Avenue|Lane|Close|Way|Drive|Crescent|Grove|Gardens|Place|Terrace|Square|Mews|Rise|Hill|Row|Walk|Court|Park|Green|Parade|View|Vale"
+    r"|St|Rd|Ave|Ln|Cl|Dr|Cres|Gdns|Pl|Ter|Terr|Sq)\b\.?\)?"
+)
+
+
+def _unname_doors(text: str) -> str:
+    """Replace a door-and-street address ("137 Dacy Road", "(44, Luckwell Road)") with
+    "the suggested house": a reason for striking a finding out shouldn't name a home."""
+    return _DOOR_ADDRESS_RE.sub("the suggested house", text)
+
+
 def held_back_summary(
     p: dict[str, Any], reason: str, name_map: dict[str, str], used_aliases: set[str]
 ) -> dict[str, Any]:
@@ -1844,8 +1857,43 @@ def held_back_summary(
         except (TypeError, ValueError):
             return None
 
+    flag_keys = ("kind", "label", "category", "status", "scope", "statute", "p_identity", "p_breach", "p_joint",
+                 "freshness_factor", "identity_note", "refuted_reason", "shadow_lead", "advisory_only")
+    flags = [{k: (round(v, 3) if isinstance(v, float) else _unname_doors(v) if k in ("identity_note", "refuted_reason") else v)
+              for k in flag_keys if (v := f.get(k)) is not None}
+             for f in (p.get("calibrated_flags") or [])]
+    # Findings Street View struck out, with why. The door it ruled out isn't named: the
+    # advert isn't that house, and naming it would tie an unrelated home to the finding.
+    struck = [
+        {"kind": f.get("kind"),
+         "label": re.sub(r"\s+—\s+Refuted.*$", "", str(f.get("title") or f.get("kind") or "")),
+         "reason": _unname_doors(str(f.get("reason") or ""))}
+        for f in (p.get("refuted_flags") or []) if isinstance(f, dict)
+    ]
+    sv = p.get("sv_verification") or {}
+    sv_keys = ("status", "has_exterior_photo", "target_similarity", "contrast_similarity", "contrast_margin",
+               "door_number_read", "match_source", "verified_at")
+    sv_lite = {k: sv.get(k) for k in sv_keys if sv.get(k) is not None}
+    if sv.get("status") == "confirmed_match" and sv.get("sv_reverse_address"):
+        sv_lite["sv_reverse_address"] = sv["sv_reverse_address"]
+    lp = p.get("landlord_prior") or {}
+
     return {
         "listing_id": p.get("listing_id"),
+        "calibrated_flags": flags,
+        "struck_flags": struck,
+        "sv_verification": sv_lite or None,
+        "street_alternative_status": p.get("street_alternative_status"),
+        "street_alternative_note": p.get("street_alternative_note"),
+        "determined_address": p.get("determined_address"),
+        "sv_check_pending": p.get("sv_check_pending"),
+        "landlord_prior": {k: lp.get(k) for k in ("boosted", "other_strong_properties")} if lp.get("boosted") else None,
+        "register_snapshot_date": p.get("register_snapshot_date"),
+        "register_status": p.get("register_status"),
+        "council_register_url": p.get("council_register_url"),
+        "detected_at": p.get("detected_at"),
+        "advert_last_seen": p.get("advert_last_seen"),
+        "verdict_tier": p.get("verdict_tier"),
         "address": p.get("address"),
         "council": p.get("council"),
         "postcode_outward": p.get("postcode_outward"),
