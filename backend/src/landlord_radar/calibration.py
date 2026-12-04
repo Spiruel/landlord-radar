@@ -1824,6 +1824,43 @@ def prettify_property_text(p: dict[str, Any]) -> None:
         p[k] = fix(p[k], k)
 
 
+def held_back_summary(
+    p: dict[str, Any], reason: str, name_map: dict[str, str], used_aliases: set[str]
+) -> dict[str, Any]:
+    """A flagged property that isn't a public alert, cut down to what a list and a map pin
+    need: no photos, Street View, evidence text or EPC details. `reason` is why it was held
+    back: "low_confidence" (below the High Priority bar), "refuted" (Street View ruled the
+    suggested house out) or "cleared" (checks paused or cleared every finding)."""
+    # The rules it tripped, including any a Street View refutation later struck out.
+    kinds = sorted(
+        {str(f.get("kind")) for f in (p.get("calibrated_flags") or []) if f.get("kind")}
+        | {str(k) for k in (p.get("flag_kinds") or []) if k}
+        | {str(f.get("kind")) for f in (p.get("refuted_flags") or []) if isinstance(f, dict) and f.get("kind")}
+    )
+
+    def _round(x: Any) -> float | None:
+        try:
+            return round(float(x), 5)
+        except (TypeError, ValueError):
+            return None
+
+    return {
+        "listing_id": p.get("listing_id"),
+        "address": p.get("address"),
+        "council": p.get("council"),
+        "postcode_outward": p.get("postcode_outward"),
+        "lat": _round(p.get("lat")),
+        "lng": _round(p.get("lng")),
+        "bedrooms": p.get("bedrooms"),
+        "rent_pcm": p.get("rent_pcm"),
+        "url": p.get("url"),
+        "agent_name": anonymise_landlord_name(p.get("agent_name"), name_map, used_aliases),
+        "findings": kinds,
+        "reason": reason,
+        "p_calibrated": round(float(p["p_calibrated"]), 3) if p.get("p_calibrated") is not None else None,
+    }
+
+
 def sanitise_public_payload(
     raw_data: dict[str, Any],
     *,
@@ -1877,17 +1914,23 @@ def sanitise_public_payload(
         return out
 
     kept_props: list[dict[str, Any]] = []
+    held_back: list[dict[str, Any]] = []
     for p in all_props:
         active_flags = p.get("calibrated_flags") or []
         sv = p.get("sv_verification") or {}
         if not active_flags:
+            # A Street View refutation is often what removed the findings: name that.
+            why = "refuted" if sv.get("status") == "refuted_wrong_uprn" else "cleared"
+            held_back.append(held_back_summary(p, why, name_map, used_aliases))
             continue
         is_shadow_lead = any(f.get("shadow_lead") for f in active_flags)
         # A refuted house can't carry a house-specific finding, but a Shadow HMO model lead is
         # about the advert, and the address is shown only at street level.
         if sv.get("status") == "refuted_wrong_uprn" and float(p.get("p_statutory") or 0.0) < 0.50 and not is_shadow_lead:
+            held_back.append(held_back_summary(p, "refuted", name_map, used_aliases))
             continue
         if p.get("verdict_tier") not in keep_tiers:
+            held_back.append(held_back_summary(p, "low_confidence", name_map, used_aliases))
             continue
 
         p.pop("refuted_flags", None)
@@ -2040,6 +2083,7 @@ def sanitise_public_payload(
         public_clusters.append(c)
 
     data["properties"] = kept_props
+    data["held_back"] = held_back
     data["landlords"] = rebuilt_landlords
     data["clusters"] = public_clusters
 

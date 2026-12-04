@@ -235,6 +235,17 @@ def test_sanitise_public_payload_anonymises_removes_foi_and_filters_tiers():
     for forbidden in ("Jane Doe", "J. Doe", "Review Landlord", "Refuted Landlord", "whatdotheyknow"):
         assert forbidden not in serialised
 
+    # Flagged but not alerts: listed lean, pseudonymised, with why they were held back.
+    held = {h["listing_id"]: h for h in pub["held_back"]}
+    assert set(held) == {"openrent-3", "openrent-4"}
+    assert held["openrent-4"]["reason"] == "refuted"
+    assert held["openrent-4"]["findings"] == ["room_count_inflation"]
+    assert held["openrent-3"]["reason"] == "low_confidence"
+    for h in held.values():
+        assert re.match(r"^[A-Za-z]+(?:-[A-Za-z]+)+$", h["agent_name"])
+        assert not {"sv_verification", "evidence", "epc_address", "calibrated_flags"} & set(h)
+    assert pub["stats"]["excluded_low_or_refuted"] == len(pub["held_back"])
+
     assert len(pub["landlords"]) == 1
     assert pub["landlords"][0]["agent_name"] == alias_1
     cov = pub["stats"]["authority_coverage"]

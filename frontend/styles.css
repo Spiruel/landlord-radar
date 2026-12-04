@@ -1922,3 +1922,10 @@ a {
 @media (max-width: 600px) {
   .sg-step { grid-template-columns: 1fr; gap: 2px; }
 }
+
+/* Flagged properties that aren't alerts: deliberately muted. */
+.tier-pill.tier-flagged strong { color: var(--text-1); }
+.tier-pill.tier-flagged.active { border-color: #94a3b8; background: rgba(148, 163, 184, 0.16); }
+.verdict-badge.verdict-held-back { background: rgba(148, 163, 184, 0.18); color: var(--text-1); border: 1px solid rgba(148, 163, 184, 0.45); }
+.prop-card.held-back { border-left-color: #94a3b8; }
+.held-back-note { padding: 8px 12px; line-height: 1.45; }

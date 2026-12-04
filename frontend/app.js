@@ -904,7 +904,9 @@
     // Everything the rules flagged, published or not: the listed alerts plus those held
     // back as low confidence or ruled out by Street View.
     const st = (state.data && state.data.stats) || {};
-    const flagged = st.excluded_low_or_refuted != null ? props.length + Number(st.excluded_low_or_refuted) : null;
+    const heldBack = state.data && state.data.held_back;
+    const flagged = heldBack ? props.length + heldBack.length
+      : (st.excluded_low_or_refuted != null ? props.length + Number(st.excluded_low_or_refuted) : null);
     document.getElementById("cnt-flagged").textContent = flagged != null ? flagged.toLocaleString("en-GB") : "–";
     document.getElementById("cnt-illegal").textContent = (counts.definitely_illegal || 0) + (counts.likely_illegal || 0);
     document.getElementById("cnt-priority").textContent = counts.high_priority || 0;
@@ -929,7 +931,126 @@
     pill.textContent = `${activeCount} high-confidence alerts · Checked ${fmtDate(auditIso)} (${ago})`;
   }
 
+  const HELD_BACK_REASONS = {
+    low_confidence: ["Low confidence", "Below the High Priority bar: the evidence isn't strong enough to call it an alert."],
+    refuted: ["Ruled out by Street View", "The advert's photo didn't match the suggested house, so the house-specific finding doesn't stand."],
+    cleared: ["Cleared on checking", "Every finding was paused or cleared by later checks."],
+  };
+
+  // Flagged properties that aren't alerts. Published lean (no photos or evidence), so they
+  // get a plain list and grey pins rather than a dossier.
+  function getHeldBack() {
+    const q = state.search.trim().toLowerCase();
+    return ((state.data && state.data.held_back) || []).filter((h) => {
+      if (state.council !== "ALL" && h.council !== state.council) return false;
+      if (state.rule !== "ALL" && !(h.findings || []).includes(state.rule)) return false;
+      if (q && !`${h.address} ${h.council} ${h.postcode_outward} ${h.agent_name} ${h.listing_id}`.toLowerCase().includes(q)) return false;
+      return true;
+    }).sort((a, b) => (b.p_calibrated || 0) - (a.p_calibrated || 0));
+  }
+
+  function renderHeldBackView() {
+    const list = getHeldBack();
+    const alerts = (state.data && state.data.properties) || [];
+    document.getElementById("filtered-count").textContent =
+      `${list.length.toLocaleString("en-GB")} flagged, not alerts${alerts.length ? ` · plus ${alerts.length} alerts under All Alerts` : ""}`;
+    const listEl = document.getElementById("property-list");
+    listEl.innerHTML = "";
+    haloLayer.clearLayers();
+    markerLayer.clearLayers();
+    arcLayer.clearLayers();
+    svRayLayer.clearLayers();
+    markerById = {};
+    if (!list.length) {
+      listEl.innerHTML = `<div class="loading-state">No flagged properties match your current filters.</div>`;
+      return;
+    }
+    const catalog = (state.data && state.data.rule_catalog) || {};
+    const findingChips = (h) => (h.findings || []).map((k) => `<span class="chip missing">${esc((catalog[k] && catalog[k].label) || k)}</span>`).join("");
+    const note = document.createElement("div");
+    note.className = "card-sub held-back-note";
+    note.textContent = "These properties tripped at least one rule but aren't alerts. They're listed for transparency, with no photos or evidence. Don't treat them as findings.";
+    const frag = document.createDocumentFragment();
+    frag.appendChild(note);
+    list.forEach((h) => {
+      const [reasonLabel, reasonText] = HELD_BACK_REASONS[h.reason] || ["Held back", ""];
+      const popup = `<div style="font-size:12px;line-height:1.4;">
+          <strong>${esc(h.address)}</strong><br>
+          <span>${esc(reasonLabel)}${h.p_calibrated != null ? ` (${pct(h.p_calibrated)})` : ""} · ${esc(h.council || "")}</span><br>
+          ${h.url ? `<a href="${esc(h.url)}" target="_blank" rel="noopener">OpenRent advert ↗</a>` : ""}
+        </div>`;
+      let marker = null;
+      if (h.lat != null && h.lng != null) {
+        marker = L.circleMarker([h.lat, h.lng], {
+          radius: 4.5, color: "#ffffff", weight: 1, fillColor: "#64748b", fillOpacity: 0.85,
+        }).addTo(markerLayer).bindPopup(popup);
+        markerById[h.listing_id] = marker;
+      }
+      const card = document.createElement("div");
+      card.className = "prop-card held-back";
+      card.innerHTML = `
+        <div class="card-top">
+          <div>
+            <div class="card-title">${esc(h.address)}</div>
+            <div class="card-sub">${esc(h.council || "")} · ${esc(h.postcode_outward || "")}</div>
+          </div>
+          <span class="verdict-badge verdict-held-back" title="${esc(reasonText)}">${esc(reasonLabel)}${h.p_calibrated != null ? ` · ${pct(h.p_calibrated)}` : ""}</span>
+        </div>
+        <div class="card-facts">
+          <span><strong>${h.rent_pcm ? "£" + Math.round(h.rent_pcm) + "/mo" : "Rent N/A"}</strong></span>
+          <span>${h.bedrooms ? h.bedrooms + " beds" : "Room let"}</span>
+          <span>Landlord: <strong>${esc(h.agent_name || "")}</strong></span>
+          ${h.url ? `<a href="${esc(h.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">OpenRent ↗</a>` : ""}
+        </div>
+        <div class="chips-row">${findingChips(h)}</div>
+      `;
+      card.addEventListener("click", () => {
+        listEl.querySelectorAll(".prop-card.selected").forEach((c) => c.classList.remove("selected"));
+        card.classList.add("selected");
+        renderHeldBackSummary(h, reasonLabel, reasonText, findingChips(h));
+        if (marker) {
+          map.setView(marker.getLatLng(), Math.max(map.getZoom(), 16));
+          marker.openPopup();
+        }
+      });
+      frag.appendChild(card);
+    });
+    listEl.appendChild(frag);
+  }
+
+  // The side panel for a held-back property: what it is and why it isn't an alert. No
+  // evidence or photos are published for these.
+  function renderHeldBackSummary(h, reasonLabel, reasonText, chipsHtml) {
+    const panel = document.getElementById("dossier-panel");
+    state.heldBackPanel = true;
+    panel.innerHTML = `
+      <div class="dossier-header">
+        <h2 style="margin:0 0 4px;">${esc(h.address)}</h2>
+        <div class="card-sub">${esc(h.council || "")} · ${esc(h.postcode_outward || "")}${h.bedrooms ? ` · ${h.bedrooms} beds` : ""}${h.rent_pcm ? ` · £${Math.round(h.rent_pcm)}/mo` : ""}</div>
+      </div>
+      <div class="row-card" style="display:block;margin-top:12px;">
+        <strong>Flagged, not an alert: ${esc(reasonLabel)}${h.p_calibrated != null ? ` (${pct(h.p_calibrated)})` : ""}</strong>
+        <div class="card-sub" style="margin-top:4px;">${esc(reasonText)}</div>
+      </div>
+      <div style="margin-top:12px;"><strong style="font-size:0.8rem;">Rules it tripped</strong><div class="chips-row" style="margin-top:6px;">${chipsHtml}</div></div>
+      <div class="card-sub" style="margin-top:12px;">Landlord: <strong>${esc(h.agent_name || "")}</strong> (pseudonym)</div>
+      ${h.url ? `<div style="margin-top:12px;"><a class="btn btn-xs" href="${esc(h.url)}" target="_blank" rel="noopener">OpenRent advert ↗</a></div>` : ""}
+      <div class="card-sub" style="margin-top:14px;">Only the Likely Illegal and High Priority alerts come with evidence, photos and Street View checks. Treat this as a lead, not a finding.</div>
+    `;
+  }
+
   function renderPropertiesView() {
+    if (state.tier === "flagged") {
+      renderSvToggleCounts();
+      renderHeldBackView();
+      return;
+    }
+    if (state.heldBackPanel) {
+      // Back from the Flagged list: put the selected alert's dossier back.
+      state.heldBackPanel = false;
+      const sel = ((state.data && state.data.properties) || []).find((x) => x.listing_id === state.selectedId);
+      if (sel) renderDossier(sel);
+    }
     const list = getFilteredProperties();
     renderSvToggleCounts();
     document.getElementById("filtered-count").textContent = `${list.length} ${list.length === 1 ? "property" : "properties"}`;
