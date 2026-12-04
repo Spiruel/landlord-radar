@@ -251,7 +251,7 @@ a {
 /* Tier Pill Bar */
 .tier-bar {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 5px;
   padding: 10px 12px 8px;
   border-bottom: 1px solid var(--border);

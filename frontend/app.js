@@ -901,6 +901,11 @@
     document.getElementById("cnt-all").textContent = props.length;
     const scanned = ((state.data && state.data.stats) || {}).total_listings_audited;
     document.getElementById("cnt-scanned").textContent = scanned ? Number(scanned).toLocaleString("en-GB") : "–";
+    // Everything the rules flagged, published or not: the listed alerts plus those held
+    // back as low confidence or ruled out by Street View.
+    const st = (state.data && state.data.stats) || {};
+    const flagged = st.excluded_low_or_refuted != null ? props.length + Number(st.excluded_low_or_refuted) : null;
+    document.getElementById("cnt-flagged").textContent = flagged != null ? flagged.toLocaleString("en-GB") : "–";
     document.getElementById("cnt-illegal").textContent = (counts.definitely_illegal || 0) + (counts.likely_illegal || 0);
     document.getElementById("cnt-priority").textContent = counts.high_priority || 0;
   }
