@@ -915,11 +915,21 @@
   // The toggle counts follow the tier, council, rule, search and saved filters, so
   // "Confirmed house (n)" is how many the list will show when it's ticked.
   function renderSvToggleCounts() {
-    const shown = getFilteredProperties({ ignoreSv: true, sorted: false });
+    const flagged = state.tier === "flagged";
+    const shown = flagged ? getHeldBack({ ignoreSv: true }) : getFilteredProperties({ ignoreSv: true, sorted: false });
+    const confirmed = flagged ? isSvConfirmed : isSvMatched;
+    const checked = flagged ? svCheckRan : svWasCompared;
     const svLbl = document.getElementById("lbl-sv-only");
-    if (svLbl) svLbl.textContent = `Confirmed house (${shown.filter(isSvMatched).length})`;
+    if (svLbl) svLbl.textContent = `Confirmed house (${shown.filter(confirmed).length})`;
     const svChkLbl = document.getElementById("lbl-sv-checked");
-    if (svChkLbl) svChkLbl.textContent = `Street View checked (${shown.filter(svWasCompared).length})`;
+    if (svChkLbl) svChkLbl.textContent = `Street View checked (${shown.filter(checked).length})`;
+  }
+
+  // A held-back property counts as Street View checked when any check finished, with or
+  // without a photo comparison (many adverts have no outside photo to compare).
+  function svCheckRan(h) {
+    const s = h && h.sv_verification && h.sv_verification.status;
+    return Boolean(s && s !== "error");
   }
 
   function renderFreshnessPill() {
@@ -939,10 +949,13 @@
 
   // Flagged properties that aren't alerts. Published lean (no photos or evidence), so they
   // get a plain list and grey pins rather than a dossier.
-  function getHeldBack() {
+  function getHeldBack({ ignoreSv = false } = {}) {
     const q = state.search.trim().toLowerCase();
     return ((state.data && state.data.held_back) || []).filter((h) => {
       if (state.council !== "ALL" && h.council !== state.council) return false;
+      if (!ignoreSv && state.svOnly && !isSvConfirmed(h)) return false;
+      if (!ignoreSv && state.svCheckedOnly && !svCheckRan(h)) return false;
+      if (state.savedOnly && !state.savedSet.has(h.listing_id)) return false;
       if (state.rule !== "ALL" && !(h.findings || []).includes(state.rule)) return false;
       if (q && !`${h.address} ${h.council} ${h.postcode_outward} ${h.agent_name} ${h.listing_id}`.toLowerCase().includes(q)) return false;
       return true;
