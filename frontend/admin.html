@@ -107,7 +107,7 @@
           installed, every council you finish is loaded automatically and the next one opens; any other register file
           can be dropped onto the desk page.</div>
         <p style="margin:0">About 30 councils (Southwark, Lambeth, Hackney, Birmingham, Oxford…) publish their register on
-          Metastreet, and Liverpool, Coventry and Brent on a Tascomi portal. Each Metastreet search needs a Google
+          Metastreet, and Liverpool, Coventry, Brent and Wirral on a Tascomi portal. Each Metastreet search needs a Google
           reCAPTCHA token and Tascomi sits behind a bot check, so a script can't fetch them, and there's no
           download. The <strong>register collector</strong> does the tedious part while you press the buttons: it saves
           the results each search shows, fills in the next postcode district, and keeps a list of which districts are
@@ -223,6 +223,34 @@
         { council: "Plymouth", method: "request", format: "CSV", why: "No online register; the Idox licensing portal doesn't cover HMOs.", steps: ["Send the request email."], links: [] },
         { council: "Bradford", method: "request", format: "CSV", why: "Contact-the-council only.", steps: ["Send the request email."], links: [] },
         { council: "Kingston upon Hull, City of", method: "request", format: "Paid copy", why: "Only offered as a paid copy (£55.50).", steps: ["Decide whether to buy it."], links: [] },
+
+        // Gaps found by comparing with the agenthmo.co.uk council index (4 Dec 2026). Each
+        // link is the council's own page; agenthmo is only the index, not a source.
+        { council: "Barnet", method: "download", format: "CSV",
+          why: "Open-data CSV (Open Government Licence), replaced monthly; the old file is only kept for a month.",
+          steps: ["Download the latest 'HMO Register - <date>' CSV.", "Snapshot date = the date in the file's title."],
+          links: ["https://open.barnet.gov.uk/dataset/29r12/hmo-register"] },
+        ...["Wandsworth", "Richmond upon Thames", "Merton"].map((council) => ({
+          council, method: "request", format: "CSV",
+          why: "Licensing is run by the Regulatory Services Partnership; its registers page hasn't been checked for a download yet.",
+          steps: ["Check the partnership's registers page for a file; if there isn't one, send the request email."],
+          links: ["https://www.regulatoryservices.london/licensing-registers-and-current-applications"],
+        })),
+        { council: "South Gloucestershire", method: "request", format: "CSV",
+          why: "The register is a Power BI dashboard (mandatory HMOs only); there's no download.",
+          steps: ["Send the request email."], links: ["https://www.southglos.gov.uk/housing/houses-multiple-occupation"] },
+        { council: "Harrow", method: "request", format: "CSV", why: "A licensing public register page is linked; not yet checked for a download.",
+          steps: ["Check the page for a file; otherwise send the request email."], links: ["https://www.harrow.gov.uk/licences/licensing-public-register"] },
+        { council: "Bournemouth, Christchurch and Poole", method: "request", format: "CSV", why: "The HMO page links a register; not yet checked for a download.",
+          steps: ["Check the page for a file; otherwise send the request email."], links: ["https://www.bcpcouncil.gov.uk/housing/houses-in-multiple-occupation-hmos"] },
+        ...[
+          ["Derby", "No public register on derby.gov.uk."],
+          ["Doncaster", "No register page found on doncaster.gov.uk."],
+          ["Sandwell", "No register linked from the housing or licensing pages."],
+          ["Bexley", "The HMO register page has moved (404)."],
+          ["Hounslow", "The open-data HMO dataset has been withdrawn (404)."],
+          ["Hammersmith and Fulham", "The register-of-licences page has moved (404)."],
+        ].map(([council, why]) => ({ council, method: "request", format: "CSV", why, steps: ["Send the request email."], links: [] })),
       ];
 
       // Metastreet councils, from tools/register-collector/registers.js (built by

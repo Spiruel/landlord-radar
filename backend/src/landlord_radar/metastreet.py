@@ -69,9 +69,9 @@ REGISTERS: tuple[MetastreetRegister, ...] = (
     MetastreetRegister("Waltham Forest", "propertylicensing.walthamforest.gov.uk", ("walthamforest.metastreet.co.uk",)),
     MetastreetRegister("Westminster", "westminster.metastreet.co.uk"),
     MetastreetRegister("Newcastle upon Tyne", "newcastle.metastreet.co.uk", available=False,
-                       note="The page says the public register is currently unavailable."),
+                       note="The page says the public register is currently unavailable (still so on 4 Dec 2026)."),
     MetastreetRegister("Oldham", "oldham.metastreet.co.uk", available=False,
-                       note="The page says the public register is currently unavailable."),
+                       note="The page says the public register is currently unavailable (still so on 4 Dec 2026)."),
     MetastreetRegister("Wolverhampton", "wolverhampton.metastreet.co.uk", available=False,
                        note="The site returns 503 Service Unavailable."),
 )
@@ -101,6 +101,9 @@ TASCOMI: tuple[TascomiRegister, ...] = (
                     council_area="LIVERPOOL"),
     TascomiRegister("Coventry", "planandregulatory.coventry.gov.uk"),
     TascomiRegister("Brent", "portal.brent.gov.uk"),
+    # From the agenthmo.co.uk council index (4 Dec 2026): Wirral's HMO and selective
+    # registers are both on this portal. Not yet collected, so its settings are untested.
+    TascomiRegister("Wirral", "online.wirral.gov.uk"),
 )
 
 ALL_REGISTERS: tuple[MetastreetRegister | TascomiRegister, ...] = REGISTERS + TASCOMI
