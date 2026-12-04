@@ -201,7 +201,8 @@ def test_sanitise_public_payload_anonymises_removes_foi_and_filters_tiers():
         register_age_days=None,
         flag_kinds=["room_count_inflation"],
         reasons_parsed=[{"kind": "room_count_inflation", "qualifier": "geo", "score": 0.65}],
-        sv_verification={"status": "refuted_wrong_uprn", "has_exterior_photo": False, "sv_reverse_address": "10 Elm St"},
+        sv_verification={"status": "refuted_wrong_uprn", "has_exterior_photo": False, "sv_reverse_address": "10 Elm St",
+                         "openrent_img_rel": "sv_assets/openrent-4/openrent_exterior.jpg"},
     )
     raw = {
         "generated_at": "2026-11-17T00:00:00",
@@ -246,7 +247,9 @@ def test_sanitise_public_payload_anonymises_removes_foi_and_filters_tiers():
         assert not {"evidence", "epc_address", "register_extract"} & set(h)
         assert not any(k.endswith("_img_rel") for k in (h.get("sv_verification") or {}))
     assert pub["stats"]["excluded_low_or_refuted"] == len(pub["held_back"])
-    # Enough to show how the address and the finding were worked out, but no photos.
+    # Enough to show how the address and the finding were worked out, but no photos; a
+    # ruled-out check doesn't name the house it ruled out.
+    assert held["openrent-4"]["sv_verification"]["sv_reverse_address"] == "the suggested house"
     assert held["openrent-3"]["calibrated_flags"] and "street_alternative_status" in held["openrent-3"]
     assert "10 Elm St" not in json.dumps(pub["held_back"])
 
@@ -666,3 +669,34 @@ def test_unname_doors_replaces_door_addresses():
         "Street View points at the suggested house, which holds a licence."
     assert _unname_doors("the matched EPC (44, Luckwell Road) is another door") == \
         "the matched EPC the suggested house is another door"
+
+
+def test_held_back_street_view_match_keeps_its_photos():
+    from landlord_radar.calibration import held_back_summary
+
+    sv = {"status": "confirmed_match", "has_exterior_photo": True, "target_similarity": 0.9,
+          "sv_reverse_address": "12 Elm Street", "contrast_address": "14 Elm Street",
+          "openrent_img_rel": "sv_assets/openrent-9/openrent_exterior.jpg",
+          "sv_target_img_rel": "sv_assets/openrent-9/target_sv.jpg",
+          "sv_contrast_img_rel": "sv_assets/openrent-9/contrast_sv.jpg",
+          "evidence_summary": "internal log"}
+    h = held_back_summary(_base_prop(listing_id="openrent-9", sv_verification=sv), "low_confidence", {}, set())
+    out = h["sv_verification"]
+    assert out["sv_target_img_rel"] == "sv_assets/openrent-9/target_sv.jpg"
+    assert out["sv_reverse_address"] == "12 Elm Street"
+    assert "evidence_summary" not in out
+
+
+def test_drop_unpublished_images_keeps_only_published_listings():
+    from landlord_radar.sv_assets import drop_unpublished_images
+
+    raw = {"properties": [
+        {"listing_id": "a", "sv_verification": {"status": "x", "openrent_img_rel": "sv_assets/a/o.jpg"}},
+        {"listing_id": "b", "sv_verification": {"status": "x", "openrent_img_rel": "sv_assets/b/o.jpg",
+                                                "run_img_rels": {"1": "sv_assets/b/r1.jpg"},
+                                                "door_run": {"houses": [{"door": 1, "img_rel": "sv_assets/b/r1.jpg"}]}}},
+    ]}
+    assert drop_unpublished_images(raw, {"a"}) == 3
+    assert raw["properties"][0]["sv_verification"]["openrent_img_rel"] == "sv_assets/a/o.jpg"
+    b = raw["properties"][1]["sv_verification"]
+    assert b == {"status": "x", "run_img_rels": {}, "door_run": {"houses": [{"door": 1}]}}

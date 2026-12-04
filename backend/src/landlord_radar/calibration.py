@@ -1837,6 +1837,9 @@ def _unname_doors(text: str) -> str:
     return _DOOR_ADDRESS_RE.sub("the suggested house", text)
 
 
+HELD_BACK_SV_IMAGE_KEYS = ("openrent_img_rel", "sv_target_img_rel", "sv_contrast_img_rel", "door_number_img_rel")
+
+
 def held_back_summary(
     p: dict[str, Any], reason: str, name_map: dict[str, str], used_aliases: set[str]
 ) -> dict[str, Any]:
@@ -1872,10 +1875,18 @@ def held_back_summary(
     ]
     sv = p.get("sv_verification") or {}
     sv_keys = ("status", "has_exterior_photo", "target_similarity", "contrast_similarity", "contrast_margin",
-               "door_number_read", "match_source", "verified_at")
+               "door_number_read", "match_source", "verified_at", "ray_lateral_offset_m", "p_identity_before",
+               "p_identity_after", "sweep_summary")
     sv_lite = {k: sv.get(k) for k in sv_keys if sv.get(k) is not None}
-    if sv.get("status") == "confirmed_match" and sv.get("sv_reverse_address"):
-        sv_lite["sv_reverse_address"] = sv["sv_reverse_address"]
+    if sv.get("status") == "confirmed_match":
+        # A Street View match is the one held-back case published with its photos: the
+        # advert photo, the matched house and the neighbour it was compared against.
+        for k in ("sv_reverse_address", "contrast_address", *HELD_BACK_SV_IMAGE_KEYS):
+            if sv.get(k):
+                sv_lite[k] = sv[k]
+    elif sv_lite:
+        # Every other check is published as text only, and doesn't name the house it ruled out.
+        sv_lite["sv_reverse_address"] = "the suggested house"
     lp = p.get("landlord_prior") or {}
 
     return {

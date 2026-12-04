@@ -26,7 +26,12 @@ import duckdb
 import pandas as pd
 
 from landlord_radar.address_checks import pin_agrees
-from landlord_radar.sv_assets import copy_published_assets, prune_unreferenced_assets, publish_evidence_assets
+from landlord_radar.sv_assets import (
+    copy_published_assets,
+    drop_unpublished_images,
+    prune_unreferenced_assets,
+    publish_evidence_assets,
+)
 from landlord_radar.view_set import door_licence_size, door_licence_status, refresh_candidate_licences, view_set
 
 from fasthtml.common import (
@@ -6021,5 +6026,14 @@ def publish_site_from_store(
     public.write_text(json.dumps(pub, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     copy_published_assets(pub, docs, public.parent)
     prune_unreferenced_assets(public.parent, public)
+    # docs keeps photos only for what the site shows: the alerts and held-back Street View
+    # matches. Everything else Street View checked keeps its result, not its images.
+    keep = {p["listing_id"] for p in pub.get("properties") or []}
+    keep |= {h["listing_id"] for h in pub.get("held_back") or []
+             if (h.get("sv_verification") or {}).get("status") == "confirmed_match"}
+    raw = json.loads((docs / "data.json").read_text(encoding="utf-8"))  # re-read: calibration may mutate
+    if drop_unpublished_images(raw, keep):
+        (docs / "data.json").write_text(json.dumps(raw, indent=2), encoding="utf-8")
+        (docs / "index.html").write_text(render_dashboard_html(recalibrate_payload(raw)), encoding="utf-8")
     prune_unreferenced_assets(docs, docs / "data.json", docs / "index.html", public)
     return pub

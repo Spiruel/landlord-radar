@@ -1055,7 +1055,7 @@
           <span>Flagged, not an alert: ${esc(reasonLabel)}</span>
           ${h.p_calibrated != null ? `<span>${pct(h.p_calibrated)} confident</span>` : ""}
         </div>
-        <p>${esc(reasonText)} Only Likely Illegal and High Priority alerts come with photos and Street View images; treat this as a lead, not a finding.</p>
+        <p>${esc(reasonText)} ${h.sv_verification && h.sv_verification.status === "confirmed_match" ? "Street View matched the advert photo to a house, so its photos are shown below." : "Street View images are kept only for alerts and for photos Street View matched to a house; this one's check is described in words."} Treat this as a lead, not a finding.</p>
       </div>
 
       ${addressSectionHtml(h)}
@@ -1066,6 +1066,8 @@
         ${buildStreetCheckSvg(h)}
         ${struck ? `<div class="card-sub" style="margin:10px 0 4px;">Struck out by later checks:</div>${struck}` : ""}
       </div>
+
+      ${buildStreetViewSectionHtml({ ...h, flag_kinds: h.findings || [] }, h.address)}
 
       <div class="section-block">
         <span class="section-label">What Would Make This Legal</span>

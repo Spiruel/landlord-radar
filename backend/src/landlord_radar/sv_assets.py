@@ -116,7 +116,42 @@ def published_image_rels(pub: dict[str, Any]) -> set[str]:
         rels |= {h["img_rel"] for h in (sv.get("door_run") or {}).get("houses", []) if h.get("img_rel")}
         mr = sv.get("match_regions") or {}
         rels |= {mr[k] for k in ("advert", "target") if mr.get(k)}
+    for h in pub.get("held_back") or []:  # only Street View matches carry photos
+        sv = h.get("sv_verification") or {}
+        rels |= {sv[k] for k in ("openrent_img_rel", "sv_target_img_rel", "sv_contrast_img_rel", "door_number_img_rel")
+                 if sv.get(k)}
     return rels
+
+
+def drop_unpublished_images(raw: Any, keep_listing_ids: set[str]) -> int:
+    """Remove from raw every reference to a Street View image of a listing outside
+    keep_listing_ids, in place; return how many were removed.
+
+    The raw payload refers to photos for every listing Street View checked, published or
+    not. Dropping the references lets prune_unreferenced_assets delete the files, so the
+    repo only carries the photos the site shows. The checks' results stay in the store.
+    """
+    n = 0
+
+    def unpublished(v: Any) -> bool:
+        if not (isinstance(v, str) and v.startswith("sv_assets/")):
+            return False
+        return v.split("/")[1] not in keep_listing_ids
+
+    def walk(node: Any) -> None:
+        nonlocal n
+        if isinstance(node, dict):
+            for k in [k for k, v in node.items() if unpublished(v)]:
+                del node[k]
+                n += 1
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(raw)
+    return n
 
 
 def copy_published_assets(pub: dict[str, Any], src_root: Path, dst_root: Path) -> int:
