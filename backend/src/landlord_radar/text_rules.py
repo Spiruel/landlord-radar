@@ -258,6 +258,23 @@ _PBSA_SOCIAL_EXCLUSION_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Sch 14 para 6: the owner living in the house with their household plus no more than
+# two others is not an HMO. Only words saying the landlord lives there count: "join our
+# home" or "live with us" is as often tenants finding a housemate, which is an HMO.
+_RESIDENT_LANDLORD_RE = re.compile(
+    r"\b(?:live[\s-]?in\s+(?:landlord|landlady|owner|host)"
+    r"|(?:landlord|landlady|owner)s?\s+(?:also\s+)?(?:lives?|living|resides?)\b"
+    r"|lodgers?|rent\s+a\s+room\s+scheme|owner[\s-]occupied"
+    r"|join\s+(?:our|my)\s+(?:\w+\s+){0,2}family"
+    r"|(?:our|my)\s+(?:\w+\s+){0,2}family\s+(?:home|household|house))\b",
+    re.IGNORECASE,
+)
+# More than two others is an HMO even with the owner in: "3 lodgers", "four rooms available".
+_THREE_PLUS_OTHERS_RE = re.compile(
+    r"\b(?:[3-9]|three|four|five|six|seven|eight|nine)\s+(?:\w+\s+)?(?:lodgers|rooms|housemates|tenants|people|sharers)\b",
+    re.IGNORECASE,
+)
+
 
 def detect_hmo_statutory_exemption(
     *,
@@ -267,7 +284,8 @@ def detect_hmo_statutory_exemption(
     agent_name: str = "",
 ) -> tuple[str | None, str | None]:
     """Return ``(exemption_code, plain_reason)`` when advert text or operator
-    indicates a statutory HMO exemption (single family household or Sch 14 PBSA/RSL).
+    indicates a statutory HMO exemption (single family household, Sch 14 PBSA/RSL, or
+    a resident landlord with at most two others, Sch 14 para 6).
     """
     combined = " ".join(x for x in (title, description, features, agent_name) if x).strip()
     if not combined:
@@ -283,6 +301,13 @@ def detect_hmo_statutory_exemption(
         return (
             "single_family_only",
             f"Excluded under Housing Act 2004 s.254: advert specifies single-family/no-sharers household ({m_fam.group(0)}).",
+        )
+    m_rl = _RESIDENT_LANDLORD_RE.search(combined)
+    if m_rl and not _THREE_PLUS_OTHERS_RE.search(combined):
+        return (
+            "resident_landlord",
+            "Excluded under Housing Act 2004 Schedule 14 para 6: the advert says the landlord lives in "
+            f"the home ({m_rl.group(0)}), and an owner's household with no more than two others is not an HMO.",
         )
     return None, None
 

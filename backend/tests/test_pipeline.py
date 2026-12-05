@@ -459,6 +459,21 @@ def test_street_level_discrepancy_flags_shortfall_and_probability():
         assert f.matched_licence_id is None
 
 
+def test_street_count_ignores_selective_licences():
+    """A selective licence can't cover an HMO (s.85(1)): a street of selective
+    licences has no room for HMO lets, and the evidence says HMO licences."""
+    from types import SimpleNamespace
+
+    idx = _index("1 Example Road, Leeds, LS6 1AA", "2 Example Road, Leeds, LS6 1AA")
+    street_addr = normalise_address("Example Road, Leeds LS6")
+    listings = [_listing(listing_id="L5", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=street_addr,
+                         description="Five bed house share, bills included, pppw.")]
+    sel = {k: SimpleNamespace(scheme=SchemeType.SELECTIVE, licence_holder=None) for k in ("L0", "L1")}
+    assert street_level_discrepancy_flags(listings, idx, []) == []  # 2 licences, 1 let: no shortfall
+    flags = street_level_discrepancy_flags(listings, idx, [], licences=sel)
+    assert len(flags) == 1 and "0 HMO licence(s)" in flags[0].evidence[0]
+
+
 def test_street_level_discrepancy_flags_tolerates_duplicate_listing_ids():
     # The scraper can return one advert twice (two search terms) with
     # different details. The 3-bed copy has no mandatory requirement and used

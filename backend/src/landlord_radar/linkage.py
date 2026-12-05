@@ -557,12 +557,14 @@ def absence_posterior(
     a Part 2 HMO.
     """
     on_street = index.on_street(addr, street_postcodes)
+    n_all = len(on_street)
     if exclude_selective and licences:
         on_street = [
             lid for lid in on_street
             if not (lid in licences and getattr(licences[lid], "scheme", None) is SchemeType.SELECTIVE)
         ]
     n_lic = len(on_street)
+    n_selective = n_all - n_lic
     eff_snapshot = index.snapshot_date_for(addr)
     stale = (
         listing_seen is not None
@@ -617,8 +619,16 @@ def absence_posterior(
         )
 
     if n_lic == 0:
+        # Selective licences don't count for an HMO (s.85(1): Part 3 covers only houses
+        # Part 2 doesn't), so say so rather than "no licence" on a street full of them.
+        none_here = (
+            f"No HMO licence exists anywhere on this street in the register (its {n_selective} "
+            f"selective licence{'s' if n_selective != 1 else ''} can't cover an HMO: a home needs "
+            "one or the other, s.85(1) Housing Act 2004)"
+            if n_selective else "No licence exists anywhere on this street in the register"
+        )
         reasoning = (
-            "No licence exists anywhere on this street in the register, so "
+            f"{none_here}, so "
             "the listing is unlicensed regardless of which building it is. "
             "Remaining doubt is whether the advert's street is right, and how "
             "complete the register copy is (applied at calibration)."

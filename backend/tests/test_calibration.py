@@ -775,3 +775,18 @@ def test_epc_refutation_keeps_the_sweep_on_a_street_with_legal_options():
     )
     f = _flag_of(recalibrate_property(prop, "2026-11-17"), "no_licence_mandatory")
     assert f["p_identity"] < 0.7
+
+
+def test_resident_landlord_with_up_to_two_others_is_not_an_hmo():
+    """Sch 14 para 6: an owner's household plus no more than two others is not an HMO.
+    Only words saying the landlord lives there count; tenants seeking a housemate don't."""
+    from landlord_radar.text_rules import detect_hmo_statutory_exemption as ex
+
+    assert ex(description="A single female professional to join our friendly family household.")[0] == "resident_landlord"
+    assert ex(description="Double room, shared bathroom. Live-in landlord.")[0] == "resident_landlord"
+    assert ex(description="We're looking for a lodger for this large double room.")[0] == "resident_landlord"
+    # Housemates recruiting is an HMO, not an exemption.
+    assert ex(description="Looking for new house mates to join our wonderful home!")[0] is None
+    assert ex(description="We are looking for 2 people to live with us!")[0] is None
+    # More than two others makes it an HMO even with the landlord in.
+    assert ex(description="Live-in landlord, 3 rooms available for professionals.")[0] is None

@@ -837,6 +837,15 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 or "Excluded under Housing Act 2004 Schedule 14 (PBSA or registered social landlord)."
             )
             p_id_eff = 0.0
+        elif exemption_code == "resident_landlord" and kind in (
+            "no_licence_mandatory",
+            "no_licence_additional",
+        ):
+            refuted_reason = str(
+                exemption_reason
+                or "Excluded under Housing Act 2004 Schedule 14 para 6 (resident landlord, no more than two others)."
+            )
+            p_id_eff = 0.0
         elif exemption_code == "single_family_only" and kind in (
             "no_licence_mandatory",
             "no_licence_additional",

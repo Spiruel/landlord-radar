@@ -931,7 +931,7 @@ def triage_listing(
                             f"(advert remained live until {listing.seen.isoformat()})."
                             if eval_seen != listing.seen else ""
                         ),
-                        f"Licences on this street in register: "
+                        f"Licences on this street in register that could cover this let: "
                         f"{absence.licences_on_street}"
                         + (f" ({absence.licences_fitting} could hold this let's licence)."
                            if absence.licences_fitting is not None else "."),
@@ -973,7 +973,7 @@ def triage_listing(
                         f"own address ({geo_epc_match.p_identity:.0%} confidence this is the right "
                         "building), then checked THAT address against the register.",
                         geo_absence.reasoning,
-                        f"Licences on this street in register: {geo_absence.licences_on_street}.",
+                        f"Licences on this street in register that could cover this let: {geo_absence.licences_on_street}.",
                         *_selective_note(geo_selective or best_selective, req.scheme),
                     ],
                     statute=req.statute + "; offence under s.72(1) Housing Act 2004",
@@ -1379,7 +1379,10 @@ def street_level_discrepancy_flags(
             if days_stale_group > max_stale_days:
                 continue
         n = len(deduped)
-        m = len(index.on_street(group[0].address))
+        # Only licences that can cover an HMO: a selective licence can't (s.85(1)).
+        m = sum(1 for lid in index.on_street(group[0].address)
+                if not (licences is not None and lid in licences
+                        and getattr(licences[lid], "scheme", None) is SchemeType.SELECTIVE))
         shortfall = n - m
         if shortfall <= 0:
             continue
@@ -1457,7 +1460,7 @@ def street_level_discrepancy_flags(
                         evidence=[
                             f"Street-level count: {n} distinct likely-HMO advert(s) found on "
                             f"{street_key} ({postcode_outward or 'no postcode'}), but only "
-                            f"{n - shortfall} licence(s) exist for that street in the register - "
+                            f"{n - shortfall} HMO licence(s) exist for that street in the register - "
                             f"at least {shortfall} must be unlicensed, though not necessarily this one."
                             + stale_note + portfolio_note,
                             f"This listing carries a {p_identity:.0%} chance of being among the "
