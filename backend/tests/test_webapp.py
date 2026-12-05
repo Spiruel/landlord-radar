@@ -310,7 +310,7 @@ def test_shadow_hmo_evasion_score_and_flag():
     listing = SimpleNamespace(
         listing_id="test-shadow-1",
         bedrooms=5,
-        rent_pcm=850.0,  # 850 / 5 = 170 <= 220 -> +30
+        rent_pcm=850.0,  # a room's rent: no price signal on a room advert
         tenure=Tenure.ROOM_ONLY,  # room_only with no exterior -> +25
         description="Fortnightly communal cleaner included in rent. All bills covered.",  # +20
     )
@@ -321,9 +321,10 @@ def test_shadow_hmo_evasion_score_and_flag():
         epc=epc,  # type: ignore[arg-type]
         has_exterior_photo=False,
     )
-    assert score == 100  # Capped at 100 (30 + 30 + 25 + 20 = 105 -> 100)
+    assert score == 75  # 30 floor area + 25 frontage + 20 cleaner; no price signal on a room advert
     assert risk == "High"
-    assert len(signals) == 4
+    assert len(signals) == 3
+    assert not any("priced like a room" in s for s in signals)
 
     flags = check_shadow_hmo_indicators(
         listing,  # type: ignore[arg-type]
@@ -333,7 +334,7 @@ def test_shadow_hmo_evasion_score_and_flag():
     assert len(flags) == 1
     assert flags[0].kind == FlagKind.SHADOW_HMO_INDICATOR
     assert flags[0].severity == Severity.STRONG
-    assert "Multi-factor Shadow HMO Evasion Score: 100/100 (High Risk)" in flags[0].evidence[0]
+    assert "Multi-factor Shadow HMO Evasion Score: 75/100 (High Risk)" in flags[0].evidence[0]
 
 
 def test_shadow_hmo_evasion_in_frontend_payload(tmp_path):
@@ -392,7 +393,7 @@ def test_shadow_hmo_evasion_in_frontend_payload(tmp_path):
     assert p["evasion_score"] >= 50
     assert p["evasion_level"] == "High"
     assert "shadow_hmo_indicator" in p["flag_kinds"]
-    assert any("Price distortion" in s for s in p["evasion_signals"])
+    assert not any("priced like a room" in s for s in p["evasion_signals"])  # a room advert
     assert any("Floor area compression" in s for s in p["evasion_signals"])
     assert any("Communal cleaner" in s for s in p["evasion_signals"])
 
@@ -519,3 +520,13 @@ def test_determined_address_and_clear_epc_link_text(tmp_path):
     assert "B29" in p_street["epc_btn_text"]
     assert "B29" in p_street["epc_link_text"]
 
+
+
+def test_whole_home_priced_like_a_room_is_a_signal_but_a_room_advert_is_not():
+    from landlord_radar.triage import compute_shadow_hmo_evasion_score
+
+    base = dict(listing_id="p", source="openrent", address=normalise_address("10 Radford Road, Nottingham NG7 5FS"),
+                seen=dt.date(2026, 10, 17), bedrooms=5, rent_pcm=850.0)
+    _, _, whole = compute_shadow_hmo_evasion_score(Listing(**base, tenure=Tenure.WHOLE_PROPERTY))
+    _, _, room = compute_shadow_hmo_evasion_score(Listing(**base, tenure=Tenure.ROOM_ONLY))
+    assert any("priced like a room" in s for s in whole) and not any("priced like a room" in s for s in room)

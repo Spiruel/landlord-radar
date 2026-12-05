@@ -1729,12 +1729,15 @@ def compute_shadow_hmo_evasion_score(
     score = 0
     signals: list[str] = []
 
-    # 1. Price-per-room artifact: <= £220/bed in 4+ bed listing (indicates single room listed in multi-bed total)
-    if listing.bedrooms and listing.bedrooms >= 4 and listing.rent_pcm is not None:
+    # 1. A whole home priced like a room: <= £220 a bedroom for a 4+ bed home advertised
+    # as a whole. Not on a room advert: its rent is one room's, and dividing it by every
+    # bedroom in the house says nothing.
+    if (listing.bedrooms and listing.bedrooms >= 4 and listing.rent_pcm is not None
+            and listing.tenure is not Tenure.ROOM_ONLY):
         rent_per_bed = listing.rent_pcm / listing.bedrooms
         if rent_per_bed <= 220.0:
             score += 30
-            signals.append(f"Price distortion (£{rent_per_bed:.0f}/bed/mo in {listing.bedrooms}-bed home)")
+            signals.append(f"Whole home priced like a room (£{rent_per_bed:.0f} a bedroom a month, {listing.bedrooms} bedrooms)")
 
     # 2. Floor area physical compression (< 11.0 m² gross floor area per bedroom from official EPC)
     if epc is not None and epc.total_floor_area is not None and listing.bedrooms and listing.bedrooms >= 3:

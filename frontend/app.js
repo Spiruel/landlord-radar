@@ -2065,7 +2065,7 @@
     document.getElementById("landlord-kpis").innerHTML = `
       <div class="kpi-box"><strong>${landlords.length}</strong>Repeat Landlords</div>
       <div class="kpi-box"><strong>${landlords.reduce((acc, l) => acc + l.n_properties, 0)}</strong>Flagged Homes</div>
-      <div class="kpi-box"><strong>£${(totalRoll / 1e3).toFixed(0)}k</strong>Annual Rent Roll</div>
+      <div class="kpi-box" title="The adverts' own rents over a year: a room advert's rent is one room's, not the house's"><strong>£${(totalRoll / 1e3).toFixed(0)}k</strong>Advertised rent a year</div>
     `;
 
     const q = (document.getElementById("input-landlord-search").value || "").trim().toLowerCase();
@@ -2091,7 +2091,7 @@
         </div>
         <div class="chips-row" style="margin-top:8px;">
           ${l.councils.length >= 2 ? `<span class="chip purple">Cross-Council (${Math.round(l.max_span_km || 0)} km)</span>` : ""}
-          <span class="chip">£${Math.round(l.annual_rent_roll || 0).toLocaleString("en-GB")}/yr roll</span>
+          <span class="chip" title="The adverts' own rents over a year: a room advert's rent is one room's">£${Math.round(l.annual_rent_roll || 0).toLocaleString("en-GB")}/yr advertised</span>
           <span class="chip">${l.avg_bedrooms || "?"} avg beds</span>
         </div>
         <div class="card-sub" style="margin-top:7px;">Councils: ${esc(l.councils.join(", "))}</div>
