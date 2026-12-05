@@ -857,6 +857,20 @@ def test_resident_landlord_with_up_to_two_others_is_not_an_hmo():
     assert ex(description="Live-in landlord, 3 rooms available for professionals.")[0] is None
 
 
+def test_a_resident_landlord_is_outside_selective_licensing():
+    prop = _base_prop(
+        hmo_exemption_code="resident_landlord", hmo_exemption_reason="Live-in landlord.",
+        flag_kinds=["no_licence_selective"],
+        reasons_parsed=[{"kind": "no_licence_selective", "qualifier": "", "score": 0.8}],
+        flag_probs={"no_licence_selective": {"p_identity": 0.9, "p_breach": 0.9}},
+    )
+    out = recalibrate_property(prop, "2026-11-17")
+    sel = [f for f in out["calibrated_flags"] + (out.get("refuted_flags") or [])
+           if f["kind"] == "no_licence_selective"]
+    assert sel and all(f.get("p_joint", 0) == 0 for f in sel)
+    assert any("s.79(2)(b)" in json.dumps(f) for f in sel)
+
+
 def test_the_owners_own_family_size_is_not_lodgers():
     from landlord_radar.text_rules import detect_hmo_statutory_exemption as ex
 

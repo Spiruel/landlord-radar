@@ -960,6 +960,12 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 or "Excluded under Housing Act 2004 Schedule 14 para 6 (resident landlord, no more than two others)."
             )
             p_id_eff = 0.0
+        elif exemption_code == "resident_landlord" and kind == "no_licence_selective":
+            # Part 3 reaches a house only when the whole of it is let (s.79(2)(b)); the
+            # landlord's own home, with lodgers, is not.
+            refuted_reason = ("Outside selective licensing: the advert says the landlord lives in the home, and "
+                              "Part 3 applies only where the whole house is let (Housing Act 2004 s.79(2)(b)).")
+            p_id_eff = 0.0
         elif exemption_code == "single_family_only" and kind in (
             "no_licence_mandatory",
             "no_licence_additional",
