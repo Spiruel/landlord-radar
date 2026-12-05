@@ -742,6 +742,31 @@ def test_staleness_is_priced_from_the_councils_grant_rate_not_a_flat_discount(mo
     assert late["p_joint"] < early["p_joint"] and "still unlicensed" in late["staleness_note"]
 
 
+def test_a_let_starting_months_ahead_is_priced_to_its_start(monkeypatch):
+    import landlord_radar.register_staleness as rs
+
+    fit = {"councils": {"Leeds": {"effective_date": "2026-06-01", "hazard_per_month": 0.05}}}
+    monkeypatch.setattr(rs, "load_fit", lambda path=None: fit)
+
+    def flag(start):
+        prop = _base_prop(
+            council="Leeds", register_snapshot_date="2026-07-01", register_age_days=100,
+            advert_first_seen="2026-11-20", advert_available_from=start,
+            street_alternative_status="stronger_match",
+            reasons_parsed=[{"kind": "no_licence_mandatory", "qualifier": "", "score": 0.92}],
+            flag_probs={"no_licence_mandatory": {"p_identity": 0.9, "p_breach": 0.92}},
+            street_sweep={"p_street": 0.9, "n_buildings": 10, "n_compliant": 0, "scope": "licence"},
+        )
+        return _flag_of(recalibrate_property(prop, "2026-11-21"), "no_licence_mandatory")
+
+    now, july = flag("2026-11-20"), flag("2027-07-01")
+    months = (dt.date(2027, 7, 1) - dt.date(2026, 6, 1)).days / 30.44
+    assert abs(july["freshness_factor"] - math.exp(-0.05 * months)) < 2e-3
+    assert july["p_joint"] < now["p_joint"]
+    assert "the let starts on 2027-07-01" in july["staleness_note"]
+    assert "let starts" not in now["staleness_note"]
+
+
 def test_register_staleness_fit_finds_the_export_lag():
     """Issuing that collapses in the copy's last months means the export is behind its
     date: the effective date moves back to the last month that issued normally."""

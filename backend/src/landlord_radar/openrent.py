@@ -143,6 +143,33 @@ def _tenure_from_text(title: str, is_hmo: bool, description: str | None = None) 
     return Tenure.WHOLE_PROPERTY
 
 
+_AVAILABLE_RE = re.compile(
+    r"Available From:\s*(Today|Now|(\d{1,2})\s+([A-Za-z]+)(?:\s+(\d{4}))?)", re.IGNORECASE)
+
+
+def available_from(description: str | None, seen: dt.date | None) -> dt.date | None:
+    """When the let starts, from OpenRent's "Available From:" line ("Today", "01 July").
+    The year is rarely given: the date is the first one on or after the advert was seen,
+    allowing a fortnight for a date just gone. None when the advert doesn't say."""
+    m = _AVAILABLE_RE.search(description or "")
+    if not m or seen is None:
+        return None
+    if m.group(1).lower() in ("today", "now"):
+        return seen
+    try:
+        month = dt.datetime.strptime(m.group(3)[:3].title(), "%b").month
+        day = int(m.group(2))
+        if m.group(4):
+            return dt.date(int(m.group(4)), month, day)
+        for year in (seen.year, seen.year + 1):
+            d = dt.date(year, month, day)
+            if d >= seen - dt.timedelta(days=14):
+                return d
+    except ValueError:
+        return None
+    return None
+
+
 def _sighting_date(value: object) -> dt.date | None:
     """Return the calendar date of a scraper last_seen value, or None if absent/unparseable."""
     if value is None:

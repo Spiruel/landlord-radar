@@ -364,3 +364,17 @@ def test_a_self_contained_room_advert_is_a_studio_unless_anything_is_shared():
                  "Lovely double room, not self-contained, close to the station."):
         assert _tenure_from_text(room, True, text) is Tenure.ROOM_ONLY, text
     assert _tenure_from_text(room, True, None) is Tenure.ROOM_ONLY
+
+
+def test_available_from_takes_the_next_such_date_after_the_sighting():
+    import datetime as dt
+
+    from landlord_radar.openrent import available_from
+
+    seen = dt.date(2026, 11, 20)
+    assert available_from("... Rent PCM: £650, Available From: Today, Preferred", seen) == seen
+    assert available_from("Available From: 01 July, Preferred Minimum", seen) == dt.date(2027, 7, 1)
+    assert available_from("Available From: 15 November", seen) == dt.date(2026, 11, 15)  # just gone
+    assert available_from("Available From: 01 March 2027", seen) == dt.date(2027, 3, 1)
+    assert available_from("No date here", seen) is None
+    assert available_from("Available From: 31 Smarch", seen) is None

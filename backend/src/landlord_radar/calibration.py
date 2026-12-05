@@ -797,19 +797,28 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
     # the flat provisional discount for "no licence" findings. A register too old to
     # use is still paused (register_status), whatever the advert's date.
     absent_survival, absent_months, absent_fit = 1.0, 0.0, {}
+    horizon_d, starts_later = None, False
     try:
         snap_d = dt.date.fromisoformat(str(p.get("register_snapshot_date"))[:10]) if p.get("register_snapshot_date") else None
         seen_raw = p.get("advert_first_seen") or p.get("advert_last_seen")
         seen_d = dt.date.fromisoformat(str(seen_raw)[:10]) if seen_raw else None
-        absent_survival, absent_months, absent_fit = still_unlicensed(council, snap_d, seen_d)
+        # A let advertised months ahead (a July student let seen in November) breaches
+        # only if the house is still unlicensed when it starts: price the gap to then.
+        start_d = dt.date.fromisoformat(str(p["advert_available_from"])[:10]) if p.get("advert_available_from") else None
+        if start_d and seen_d and start_d > seen_d:
+            horizon_d, starts_later = start_d, True
+        absent_survival, absent_months, absent_fit = still_unlicensed(council, snap_d, horizon_d or seen_d)
     except ValueError:
         pass
     absence_freshness = 0.0 if register_status in ("missing", "stale") else absent_survival
     absence_note = (
         f"Our copy of the {council} register reflects licences issued up to about "
-        f"{absent_fit.get('effective_date') or str(p.get('register_snapshot_date'))[:10]}; the advert was first seen "
-        f"{absent_months:.1f} months later. At the rate this council grants licences, the chance a home "
-        f"unlicensed then is still unlicensed is {absent_survival:.0%}."
+        f"{absent_fit.get('effective_date') or str(p.get('register_snapshot_date'))[:10]}; "
+        + (f"the let starts on {horizon_d.isoformat()}, " if starts_later else "the advert was first seen ")
+        + f"{absent_months:.1f} months later. At the rate this council grants licences, the chance a home "
+        f"unlicensed then is still unlicensed "
+        + ("when the let starts " if starts_later else "")
+        + f"is {absent_survival:.0%}."
         if absent_months > 0 else None
     )
 

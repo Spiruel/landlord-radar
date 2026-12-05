@@ -106,6 +106,17 @@ from .triage import (
 )
 
 
+def _available_from_iso(c_info: dict[str, Any]) -> str | None:
+    """The let's start date (openrent.available_from), anchored on the latest sighting."""
+    from landlord_radar.openrent import available_from
+
+    seen = c_info.get("advert_last_seen")
+    if seen is None or not pd.notna(seen):
+        return None
+    d = available_from(str(c_info.get("description") or ""), pd.Timestamp(seen).date())
+    return d.isoformat() if d else None
+
+
 def _num(v: Any) -> float | None:
     """A float from a DataFrame cell, or None for missing values."""
     try:
@@ -1252,6 +1263,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                 if c_info.get("advert_first_seen") is not None and pd.notna(c_info.get("advert_first_seen"))
                 else None
             ),
+            "advert_available_from": _available_from_iso(c_info),
             "is_sv_confirmed": is_sv_confirmed,
             "reasons_parsed": active_reasons,
             "flag_probs": {k: v for k, v in flag_probs_by_id.get(lid, {}).items() if k in active_flag_kinds},
