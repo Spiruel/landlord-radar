@@ -1142,7 +1142,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                 street_alt_note = (
                     f"A different address on this street could mean this is a false positive: {len(fpec_doors)} address(es) "
                     f"on this street could clear at least one flagged criterion ({combo_disp}) (e.g. door(s) {sample_str}). "
-                    "Confidence updated via Bayesian street-alternative shrinkage."
+                    f"Each of the {len(plaus)} home(s) that could hold the let is weighed, a licensed one counting "
+                    f"{fitted_r():.1f} times as likely to be the advert (fitted from adverts whose house is known)."
                 )
                 p_id, _ = bayesian_street_identity_posterior(
                     p_id, len(plaus), len(fpec_doors), scope=sweep_scope, is_provisional=is_provisional,

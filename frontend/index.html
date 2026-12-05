@@ -225,6 +225,7 @@
             <li><code>High Priority</code> — 50%+ certainty of a likely statutory breach worth officer review.</li>
             <li>Listings below 50%, cleared, or refuted are excluded from public view.</li>
             <li>Missing data lowers the score; listings are treated as compliant unless public records show otherwise.</li>
+            <li>The "rule broken" scores are set by hand per kind of evidence and haven't yet been checked against council outcomes; the test cards below show what has been checked.</li>
           </ul>
         </article>
 
@@ -235,6 +236,8 @@
             <li>Register completeness is measured against MHCLG statutory returns (f10a) and monthly issue-date continuity; incomplete registers scale down confidence.</li>
             <li>Missing-licence alerts pause automatically once a register snapshot is over 180 days old.</li>
             <li>Map pins only guide Street View lookups and never assign a house number on their own.</li>
+            <li>When an advert names only the street, every home on it that could hold the let is weighed; licensed homes count several times as likely to be the advert (a weight fitted from adverts whose house is known), and a licence in the advertiser's own name counts far more.</li>
+            <li>Separate lets by different landlords on one street at the same time can't all be in its licensed homes: at least the difference must be unlicensed.</li>
             <li>Registered EPC exemptions and duly made licence applications clear affected flags.</li>
             <li>Landlord names are replaced with anonymous aliases on public views.</li>
           </ul>
@@ -295,7 +298,7 @@
           <h2 id="method-title">How This Was Worked Out</h2>
           <button type="button" id="btn-close-method" class="btn btn-sm">Close</button>
         </div>
-        <p class="modal-note">Every alert separates address certainty from rule strength so no innocent landlord is falsely accused, backed by Street View frontage verification and out-of-sample cross-validation.</p>
+        <p class="modal-note">Every alert keeps two questions apart: is it the right house, and is a rule broken if it is. No landlord is accused on a guessed door. Below: the decision steps, how each part is worked out, and which numbers are fitted from real outcomes and which are still set by hand.</p>
         <div id="method-tree"></div>
         <div id="method-diagrams" class="method-diagram-grid"></div>
         <div id="method-model-metrics" class="calibration-box"></div>

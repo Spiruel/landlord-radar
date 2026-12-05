@@ -131,10 +131,7 @@
     const doorMatch = /door\(s\) ([^)]+)\)/i.exec(note);
     const simPct = (v) => (v != null ? `${Math.round(v * 100)}%` : null);
     const pIdAddr = addrFlags.reduce((m, f) => Math.max(m, Number(f.p_identity) || 0), 0);
-    const lp = p.landlord_prior;
-    const landlordLine = lp && lp.boosted
-      ? ` This landlord also has ${lp.other_strong_properties} other flagged ${lp.other_strong_properties === 1 ? "home" : "homes"} on other streets, which raises confidence in the breach itself.`
-      : "";
+    const landlordLine = "";  // other homes never raise a finding (see landlordPriorHtml)
     // Only mention a ruled-out door when Street View actually compared photos.
     const ruledOut = "";
 
@@ -187,7 +184,7 @@
       if (sw && sw.n_plausible != null) {
         const u = Math.max(0, sw.n_plausible - sw.n_compliant);
         how = ` Of ${sw.n_plausible} homes on ${street} that could hold a let this size, ${sw.n_compliant} could make it legal. `
-          + `A licensed home is counted as ${Math.round(sw.r || 8)} times as likely to be the advert as each of the other ${u}, `
+          + `A licensed home is counted as ${Number(sw.r || 8).toFixed(1)} times as likely to be the advert as each of the other ${u}, `
           + `because licensed HMOs are the homes most often let room by room (fitted from adverts whose house is known; the cautious end of the fit).`;
         if (sw.n_holder_match) how += ` The licence on ${sw.n_holder_match === 1 ? "one of them" : `${sw.n_holder_match} of them`} is held by someone with the advertiser's name, so the advert is much more likely to be that licensed home.`;
       }
@@ -396,12 +393,12 @@
           B("Not a street in this district (a district, building or typo)", O("clear", "No street-wide claim: the address can't be trusted")),
           B("Real, but the map pin is over 150 m from it (the pin can hold a claim back, never make one)", O("clear", "No street-wide claim")),
           B("Yes", { sub: { q: "How many licences are on this street, in this postcode district?", b: [
-          B("None", O("flag", "Unlicensed whichever house it is; the only doubt left is the register's completeness")),
+          B("None", O("flag", "Unlicensed whichever house it is; what's left to doubt is whether the advert names the right street, and the register's completeness")),
           B("Some", { sub: { q: "Could any licensed house be this let?", b: [
-            B("Yes: one is licensed for at least the advert's size, or its size isn't recorded, or it's split into licensed flats", O("clear", "It could be that house: confidence cut hard, rarely published")),
+            B("Yes: one is licensed for at least the advert's size, or its size isn't recorded, or it's split into licensed flats", O("lead", "Weighed house by house: each licensed home counts several times as likely to be the advert as each unlicensed home that could hold it (a weight fitted from adverts whose house is known). If the licence holder has the advertiser's name, that home counts far more")),
             B("No: every licensed house is licensed for fewer people than the advert offers", O("hp", "Unlicensed, or over its licence: an offence either way. The weaker of the two confidences is used")),
           ] } }),
-          B("Also: more likely-HMO adverts on the street than licences", O("lead", "At least the difference must be unlicensed, shared among those adverts")),
+          B("Also: separate lets by different landlords, advertised at the same time, outnumber the homes that could make them legal", O("lead", "At least the difference must be unlicensed; no let's chance of being a legal one can exceed legal homes ÷ lets")),
           ] } }),
         ] } }),
       ] } },
@@ -541,7 +538,9 @@
       <div class="explainer-diagram-card">
         <h4>1. Street-Wide Check (No False Door Guesses)</h4>
         ${svgStreet}
-        <p>When adverts hide the door number, we check every building on the street. If none could make the listing legal, the finding holds whichever door it is. If some could, confidence is reduced until the address is confirmed, rather than guessing which door it is.</p>
+        <p>When adverts hide the door number, we check every building on the street in the advert's own postcode district. If none could make the listing legal, the finding holds whichever door it is; what's left to doubt is whether the advert names the right street, and confidence doesn't grow just because the street is long.</p>
+        <p>If some could, we don't guess a door. We count the homes that could hold a let of the advertised size (an EPC up to three rooms smaller still counts, and a home with no record counts) and weigh them. Each licensed home counts as several times as likely to be the advert as each unlicensed one, because licensed HMOs are the homes most often let room by room. That weight is fitted from adverts whose house we know (a house number in their photos, or a Street View match): they turned out to be licensed homes about 2.7 times as often as chance would give. We use the cautious end of that estimate, 4.7. So one licensed house among 30 leaves about an 85% chance the advert is an unlicensed one, and one among 5 leaves under half.</p>
+        <p>Two more things move it. If a licensed home's licence holder has the advertiser's name, the advert is much more likely to be that home, and the finding drops. And if several separate lets by different landlords are advertised on the street at the same time, they can't all be in the licensed homes: at least the difference must be unlicensed, and no single let's chance of being a legal one can be more than the number of legal homes divided by the number of lets.</p>
         <p>A licensed house counts as a legal option only if the advert fits its licence. A house licensed for four people can't explain an advert for seven bedrooms: if the advert is that house, it is over its licence instead. An advert with fewer rooms than a licence allows still fits it.</p>
       </div>
       <div class="explainer-diagram-card">
@@ -555,13 +554,19 @@
         <p>We never accuse a landlord on a guessed door. Every property says which of these applies:</p>
         <ul>
           <li><strong>Address doesn't matter:</strong> no building on the street could make the advert legal, so it's illegal whichever house it is.</li>
-          <li><strong>Few legal options:</strong> only a handful of buildings could make it legal, so the chance it's an illegal one is still high (85%+).</li>
+          <li><strong>Few legal options:</strong> some homes could make it legal, but weighed against all the homes that could hold the let, the chance it's an illegal one is still high (85%+).</li>
           <li><strong>Address locked by Street View:</strong> the advert's photo matches one house clearly better than its neighbours, so it can be checked directly.</li>
           <li><strong>Address from house number:</strong> the advert's own photos show a house number that fits a door on the advertised street. Street View of that door only has to not contradict the photo (at least 55% similar, and no more than 15 points behind a neighbour), because look-alike terraces often can't be told apart by photo.</li>
           <li>Either way, the photo can also take in the houses next door, so a finding keeps full confidence only if those neighbours fail the same test (see card 4).</li>
           <li><strong>Other evidence:</strong> the house number is in the advert, or an EPC record matches. Findings about the advert itself don't need an address.</li>
           <li><strong>Not settled:</strong> otherwise, address-dependent findings carry reduced confidence until Street View settles them.</li>
         </ul>
+      </div>
+      <div class="explainer-diagram-card">
+        <h4>Which numbers are checked, and which are set by hand</h4>
+        <p><strong>Fitted from real outcomes:</strong> how much likelier a licensed home is to be the advert (from adverts whose house is known); how often a map pin falls on the right house; how closely Street View similarity tracks the right house (a blind test); and how complete each council's register copy is (against the council's own returns).</p>
+        <p><strong>Set by hand, not yet checked against outcomes:</strong> the "rule broken" score for each kind of evidence in the advert (for example 92% for a room let in a shared house, 85% for three or more signs of sharing, 65% for one), which is why the chart of findings shows horizontal bands; the 95% confidence that a street-only advert names the right street; and the weight given to a licence holder with the advertiser's name.</p>
+        <p>The About page's test cards include one that sets our right-house scores against what Street View found. So far its match rate barely rises with the score, so treat a street-level alert as a strong lead for the council to check against its live register, not as proof about a particular door. When councils or reviewers report outcomes, the hand-set values will be refitted from them.</p>
       </div>
       <div class="explainer-diagram-card">
         <h4>3. Street View &amp; Vision Confirmation</h4>
@@ -620,7 +625,7 @@
         ["Whole-street licence check", "Every building on the advertised street is checked against the council HMO register, so no single door number has to be guessed."],
         ["Energy certificate cross-check", "Official EPC records are compared with the advert for band F/G cold homes and bedroom counts that exceed the certified layout."],
         ["Street View frontage matching", "Where the advert shows the outside of the house, image matching compares it with Street View of the target door and a neighbouring control house."],
-        ["Calibrated confidence scores", "Each alert carries a calibrated probability, and only High Priority and Likely Illegal listings are shown."],
+        ["Two probabilities per finding", "Each finding says how sure we are it's the right house and how sure we are a rule is broken if it is. Only High Priority and Likely Illegal listings are shown; the About page says which numbers have been checked against outcomes and which are still set by hand."],
         ["Anonymous landlord aliases", "Landlord names are replaced with consistent anonymous aliases (such as altruistic-hat), so repeat operators can be traced without being named."],
       ],
     },
@@ -659,9 +664,9 @@
           <div class="street-svg-caption">If 0 houses on the street hold an HMO licence, any door advertised is unlicensed — without guessing a house number.</div>
         </div>`,
       items: [
-        ["Street-wide false-accusation safeguard", "If even one house on the street could make the advert legal, it gets the benefit of the doubt until Street View confirms which house it is."],
+        ["Street-wide false-accusation safeguard", "If a house on the street could make the advert legal, confidence drops by how likely the advert is to be that house: licensed homes count several times as likely as the others, and a licence held in the advertiser's own name counts far more. Street View or a house number in the photos settles it."],
         ["How we know the address", "Each property says how its address is known: confirmed by Street View or an EPC record, implied because every building on the street fails the same test, or not yet settled (shown with reduced confidence)."],
-        ["Cross-property portfolio prior", "Repeated illegal properties by the same landlord across different streets raise confidence statistically without guessing addresses."],
+        ["One home at a time", "Each home stands on its own evidence. A landlord's other homes can only lower a finding (clean homes elsewhere give a little benefit of the doubt), never raise it."],
       ],
     },
     {
@@ -1702,13 +1707,9 @@
 
     const streetSvgHtml = buildStreetCheckSvg(p);
 
-    const lp = p.landlord_prior;
-    const landlordPriorHtml = lp && lp.boosted ? `
-      <div class="landlord-prior-box">
-        <strong>Same landlord, other flagged homes:</strong>
-        Landlord <a href="#" class="alias-link" onclick="event.preventDefault();window.__openLandlord(${jsArg(p.agent_name)})"><strong>${esc(p.agent_name)}</strong></a> has ${lp.other_strong_properties} other flagged ${lp.other_strong_properties === 1 ? "home" : "homes"} on other streets, which raises our confidence in this one.
-      </div>
-    ` : "";
+    // A landlord's other homes can only lower a finding (calibration clamps the factor
+    // to 0.85-1), so there's no "other flagged homes" boost to show.
+    const landlordPriorHtml = "";
 
     const shadowEval = (state.data && state.data.stats && state.data.stats.shadow_model_eval) || {};
     const shadowSignals = p.shadow_model_signals || [];
@@ -2537,7 +2538,7 @@
           <div class="sv-metric-pill"><span>LOCO Council PR-AUC</span><strong>${loco.pr_auc ?? "—"}</strong></div>
           <div class="sv-metric-pill"><span>Precision@20 / @50</span><strong>${pct(gcv.precision_at_20)} / ${pct(gcv.precision_at_50)}</strong></div>
           <div class="sv-metric-pill"><span>Calibrated Brier / ECE</span><strong>${gcv.brier_score} / ${gcv.ece}</strong></div>
-          <div class="sv-metric-pill"><span>Landlord Prior Boosts</span><strong>${lp.n_boosted || 0} properties (${lp.n_promoted_tier || 0} promoted)</strong></div>
+          <div class="sv-metric-pill"><span>Landlord prior (only lowers)</span><strong>mean factor ${lp.mean_bayes_factor ?? "—"} over ${lp.n_multi_property_evaluated || 0} homes</strong></div>
           <div class="sv-metric-pill"><span>Prior LOO Brier</span><strong>${lp.loo_brier_before ?? "—"} → ${lp.loo_brier_after ?? "—"}</strong></div>
           ${fttVal.n_ftt_decisions ? `<div class="sv-metric-pill"><span>FTT RRO Streets (${fttVal.n_ftt_decisions} cases)</span><strong>${fttVal.matched_street_listings} matches (${fttVal.top_decile_enrichment ?? "—"}× lift)</strong></div>` : ""}
         </div>
