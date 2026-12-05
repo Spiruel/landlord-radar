@@ -84,6 +84,7 @@ from .calibration import (
     sanitise_public_payload,
 )
 from .normalise import normalise_address
+from .advert_photos import load_hashes as load_photo_hashes
 from .street_identity import (
     P_STREET_KNOWN, fitted_r, holder_matches_advertiser, licence_counts, street_alternatives, street_let_groups,
 )
@@ -1280,6 +1281,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
     # Separate lets on the same street at the same time (street_identity, scenario 3):
     # more lets than homes that could make them legal means some must be unlicensed.
     by_street: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    photo_hashes = load_photo_hashes(conn)
     for p in properties_list:
         sw = p.get("street_sweep")
         if not sw or sw.get("scope") != "licence" or not p.get("street_key") or not p.get("postcode_outward"):
@@ -1294,7 +1296,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             "holder_homes": holders,
             "capacity": sw.get("compliant_capacity") or {},
             "bedrooms": p.get("bedrooms"),
-            "pin": (p.get("lat"), p.get("lng")),
+            "photo_hashes": photo_hashes.get(str(p["listing_id"])),
         })
     for lets in by_street.values():
         if len(lets) < 2:

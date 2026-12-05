@@ -61,7 +61,6 @@ checks p_identity against Street View outcomes.
 from __future__ import annotations
 
 import json
-import math
 import re
 from pathlib import Path
 from typing import Any
@@ -260,29 +259,6 @@ def max_matching(compatible: dict[str, set[str]], capacity: dict[str, int] | Non
     return sum(1 for let in compatible if augment(let, set()))
 
 
-SAME_HOME_PIN_M = 30.0  # two pins this close, same size: possibly one home advertised twice
-
-
-def _pin_m(a: Any, b: Any) -> float | None:
-    if not a or not b or None in (*a, *b):
-        return None
-    lat1, lng1, lat2, lng2 = map(math.radians, (a[0], a[1], b[0], b[1]))
-    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
-    return 6371000.0 * 2 * math.asin(math.sqrt(h))
-
-
-def possibly_same_home(x: dict[str, Any], y: dict[str, Any]) -> bool:
-    """Could two adverts by different names be one home (an agent and the landlord, or a
-    landlord with two accounts)? Yes unless their sizes differ or their pins are apart.
-    A pin may only hold a claim back (invariant 9): close pins stop two adverts counting
-    as two homes; pins far apart never make them two."""
-    bx, by = x.get("bedrooms"), y.get("bedrooms")
-    if bx is not None and by is not None and bx != by:
-        return False
-    d = _pin_m(x.get("pin"), y.get("pin"))
-    return d is None or d <= SAME_HOME_PIN_M
-
-
 def windows_overlap(a: tuple[str | None, str | None], b: tuple[str | None, str | None]) -> bool:
     """Whether two adverts were live at the same time (ISO dates; unknown = no)."""
     a0, a1 = a
@@ -292,11 +268,58 @@ def windows_overlap(a: tuple[str | None, str | None], b: tuple[str | None, str |
     return str(a0)[:10] <= str(b1)[:10] and str(b0)[:10] <= str(a1)[:10]
 
 
+PHOTO_HASH_MAX_BITS = 6  # 64-bit dHashes this close are the same photo (resized, recompressed)
+_TRADE_WORDS = {"lettings", "letting", "lets", "property", "properties", "estates", "estate",
+                "homes", "home", "ltd", "limited", "llp", "group", "management", "rentals",
+                "residential", "living", "agents", "agency", "the", "and", "co", "uk", "london"}
+
+
+def _name_core(name: str) -> list[str]:
+    return [t for t in _name_tokens(name) if t not in _TRADE_WORDS]
+
+
+def names_overlap(a: str | None, b: str | None) -> bool:
+    """Whether two advertiser names could be the same person or firm: a holder-style
+    match either way ("Ann B." and "Ann Bell"), or a shared word of three letters or
+    more, other than trade words, whose following initials don't disagree ("Ann B." and
+    "Ann T." are two people)."""
+    if holder_matches_advertiser(a, b) or holder_matches_advertiser(b, a):
+        return True
+    ta, tb = _name_core(a or ""), _name_core(b or "")
+    for i, t in enumerate(ta):
+        if len(t) < 3 or t not in tb:
+            continue
+        j = tb.index(t)
+        ra, rb = ta[i + 1:i + 2], tb[j + 1:j + 2]
+        if ra and rb and ra[0][0] != rb[0][0]:
+            continue
+        return True
+    return False
+
+
+def photos_overlap(a: Any, b: Any, max_bits: int = PHOTO_HASH_MAX_BITS) -> bool:
+    """Whether any photo of one advert is (near enough) a photo of the other."""
+    return any(bin((int(x) ^ int(y)) & 0xFFFFFFFFFFFFFFFF).count("1") <= max_bits
+               for x in a or () for y in b or ())
+
+
+def possibly_same_home(x: dict[str, Any], y: dict[str, Any]) -> bool:
+    """Could two adverts by different names be one home (an agent and the landlord, or a
+    landlord with two accounts)? Only if their names or their photos overlap, and their
+    sizes don't say otherwise. Without either, different names advertising at the same
+    time are taken as different homes. The map pin plays no part (invariant 9)."""
+    bx, by = x.get("bedrooms"), y.get("bedrooms")
+    if bx is not None and by is not None and bx != by:
+        return False
+    return names_overlap(x.get("landlord"), y.get("landlord")) or photos_overlap(
+        x.get("photo_hashes"), y.get("photo_hashes"))
+
+
 def street_let_groups(lets: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """For lets on one street, each {"id", "landlord", "window": (first, last),
     "compliant": set of homes that could make it legal, "holder_homes": set of
     compliant homes whose holder has this let's landlord's name, and optionally
-    "capacity": {home: licences there}, "bedrooms", "pin": (lat, lng)}, return per let id:
+    "capacity": {home: licences there}, "bedrooms", "photo_hashes"}, return per let id:
 
         n_lets              separate lets live alongside it (itself included)
         n_legal_places      the most of those that could all be legal at once
@@ -308,7 +331,8 @@ def street_let_groups(lets: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                             let's landlord holding the licence
 
     Lets with no landlord name, never live alongside a let by a different landlord, or
-    possibly the same home as every such let (possibly_same_home), are left out: there's
+    possibly the same home as every such let (names or photos overlap:
+    possibly_same_home), are left out: there's
     nothing to say they are different homes. A group holds only lets that are pairwise
     separate, so a let that could be another's home is not counted twice.
     """

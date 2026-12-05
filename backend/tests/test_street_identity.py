@@ -77,9 +77,8 @@ def test_max_matching_and_windows():
 
 
 def _let(i, landlord, compliant, window=("2026-11-01", "2026-12-01"), holder_homes=()):
-    # Pins about 70 m apart per letter, so lets of the same size count as separate homes.
     return {"id": i, "landlord": landlord, "window": window, "compliant": set(compliant),
-            "holder_homes": set(holder_homes), "bedrooms": 5, "pin": (51.5, -0.1 + 0.001 * ord(i[0]))}
+            "holder_homes": set(holder_homes), "bedrooms": 5}
 
 
 def test_two_landlords_one_licence_means_one_must_be_unlicensed():
@@ -142,19 +141,27 @@ def test_a_door_with_several_licences_holds_that_many_lets():
     assert g["a"]["places"] == 2
 
 
-def test_possibly_one_home_advertised_twice_is_not_two_lets():
-    near = (51.5000, -0.1000)
-    far = (51.5000, -0.0990)
-    a = dict(_let("a", "Ann B.", {"50"}), bedrooms=5, pin=near)
-    # Same size, pins together: could be an agent and the landlord advertising one home.
-    b = dict(_let("b", "Carl D.", {"50"}), bedrooms=5, pin=(51.50005, -0.1000))
-    assert street_let_groups([a, b]) == {}
-    # Unknown size or pin holds back too: a pin may hold a claim back, never make one.
-    assert street_let_groups([dict(a, bedrooms=None), dict(b, pin=None)]) == {}
-    # Different sizes are different homes.
-    assert street_let_groups([a, dict(b, bedrooms=6)])["a"]["at_least_unlicensed"] == 1
-    # Same size with pins apart: the default (different names, two homes) stands.
-    assert street_let_groups([a, dict(b, pin=far)])["a"]["at_least_unlicensed"] == 1
+def test_two_names_are_one_home_only_if_names_or_photos_overlap():
+    a = dict(_let("a", "Ann B.", {"50"}), photo_hashes=[0x0F0F0F0F0F0F0F0F])
+    b = dict(_let("b", "Carl D.", {"50"}), photo_hashes=[0x123456789ABCDEF0])
+    # Different names, different photos: two homes, so one must be unlicensed.
+    assert street_let_groups([a, b])["a"]["at_least_unlicensed"] == 1
+    # The same photo (a few bits off after resizing) under two names: possibly one home.
+    assert street_let_groups([a, dict(b, photo_hashes=[0x0F0F0F0F0F0F0F0E])]) == {}
+    # Overlapping names: an agent or second account for the same landlord.
+    assert street_let_groups([a, dict(b, landlord="Ann Bell")]) == {}
+    assert street_let_groups([dict(a, landlord="Smith Lettings Ltd"), dict(b, landlord="John Smith")]) == {}
+    # Sizes that disagree are two homes whatever the overlap.
+    assert street_let_groups([a, dict(b, landlord="Ann Bell", bedrooms=7)])["a"]["at_least_unlicensed"] == 1
+
+
+def test_names_overlap():
+    from landlord_radar.street_identity import names_overlap, photos_overlap
+    assert names_overlap("Ann B.", "Ann Bell") and names_overlap("Bell Homes", "Ann Bell")
+    assert not names_overlap("Ann B.", "Ann T.")
+    assert not names_overlap("Carl D.", "Ann B.")
+    assert not names_overlap("City Lettings", "Town Lettings")  # trade words don't count
+    assert photos_overlap([1, 2], [3]) and not photos_overlap([0], [0xFF]) and not photos_overlap(None, [1])
 
 
 def test_legal_places_widen_the_competing_cap():
@@ -162,3 +169,17 @@ def test_legal_places_widen_the_competing_cap():
     capped, _ = street_identity(0.95, 10, 1, r=50.0, competing_lets=2)
     wider, _ = street_identity(0.95, 10, 1, r=50.0, competing_lets=2, legal_places=2)
     assert wider < capped  # two licences at the door: the cap no longer bites
+
+
+def test_dhash_survives_resizing_and_tells_photos_apart():
+    from PIL import Image, ImageDraw
+
+    from landlord_radar.advert_photos import dhash
+    from landlord_radar.street_identity import photos_overlap
+
+    a = Image.new("RGB", (400, 300), "white")
+    ImageDraw.Draw(a).rectangle((50, 40, 250, 260), fill="black")
+    b = Image.new("RGB", (400, 300), "white")
+    ImageDraw.Draw(b).ellipse((200, 20, 390, 120), fill="black")
+    assert photos_overlap([dhash(a)], [dhash(a.resize((200, 150)))])
+    assert not photos_overlap([dhash(a)], [dhash(b)])
