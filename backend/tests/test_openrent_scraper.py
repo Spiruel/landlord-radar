@@ -558,3 +558,95 @@ def test_pacer_default_floor_stays_near_base_delay():
     for _ in range(500):
         pacer.on_success()
     assert pacer.current_delay == scraper_config.MIN_REQUEST_DELAY
+
+
+def test_property_ids_parsed_from_search_page():
+    html = "<script> var NUMBEROFPROPERTIES = 3; var PROPERTYIDS = [ 3134576,3119156,2953508,];</script>"
+    assert scraper_mod.parse_property_ids(html) == [3134576, 3119156, 2953508]
+    assert scraper_mod.parse_property_ids("<html>no list</html>") is None
+    assert scraper_mod.listing_id_from_url("https://www.openrent.co.uk/property-to-rent/x/room-l7/3086883") == 3086883
+
+
+def test_id_mode_fetches_only_unseen_adverts_and_remembers_small_ones(tmp_path):
+    """One search request lists every advert. Known ones cost no request; an id found to
+    be a 2-bed is never fetched again; new ones are fetched by id, rooms first."""
+    base = "https://www.openrent.co.uk/property-to-rent/liverpool"
+    known_url = f"{base}/5-bed-house-l7/100001"
+    now = dt.datetime.now()
+    pages = {
+        100002: f"{base}/2-bed-flat-l7/100002",
+        100003: f"{base}/room-in-a-shared-house-l7/100003",
+        100004: f"{base}/6-bed-terraced-house-l7/100004",
+    }
+
+    class _IdScraper:
+        last_pages_scanned = 1
+
+        def __init__(self, **kwargs):
+            pass
+
+        def scrape_ids(self, stop_check=None):
+            # 100005 is a studio whose slug shows on the first page: skipped with no request.
+            return [100001, 100002, 100003, 100004, 100005], [known_url, f"{base}/studio-flat-l7/100005"]
+
+    fetched: list[int] = []
+
+    def fetch_by_id(i):
+        fetched.append(i)
+        return pages[i], "<html></html>"
+
+    fake_parser = types.SimpleNamespace(session=None, pacer=None, fetch_property_by_id=fetch_by_id,
+                                        parse_property=lambda url, html: _sample_row(url))
+
+    def run(store):
+        counters = {"saved": 0, "skipped": 0, "skipped_fresh": 0, "deduped": 0, "gone": 0, "errors": 0}
+        scraper_main.scrape_location({"location": "L7", "tier": "high_confidence"}, fake_parser, store, counters,
+                                     known_urls=store.load_known_urls(), seen_this_run=set(),
+                                     scraper_cls=_IdScraper, refetch_days=30)
+        store.flush()
+        return counters
+
+    db_path = tmp_path / "ids.db"
+    with scraper_storage.PropertyStore(db_path) as store:
+        store.queue_upsert(_sample_row(known_url, last_seen=now - dt.timedelta(days=2)))
+        store.flush()
+        c1 = run(store)
+        assert fetched == [100004, 100003, 100002]  # slugs not on the first page: newest id first
+        assert c1["saved"] == 2 and c1["skipped_fresh"] == 1 and c1["skipped"] == 2
+        assert store.get_crawl_state()["L7"]["last_full_crawled_at"] is not None
+        fetched.clear()
+        c2 = run(store)
+        assert fetched == []  # second run: nothing new, no advert fetched
+        assert c2["skipped_fresh"] == 3 and c2["skipped"] == 2
+
+
+def test_id_mode_reads_results_pages_to_skip_small_flats_without_fetching_them(tmp_path):
+    base = "https://www.openrent.co.uk/property-to-rent/london"
+    ids = list(range(200001, 200041))  # two results pages
+    slugs = {i: (f"{base}/1-bed-flat-n1/{i}" if i % 4 else f"{base}/room-in-a-shared-flat-n1/{i}") for i in ids}
+
+    class _PagedScraper:
+        last_pages_scanned = 1
+
+        def __init__(self, **kwargs):
+            pass
+
+        def scrape_ids(self, stop_check=None):
+            return ids, [slugs[i] for i in ids[:20]]
+
+        def fetch_search_page(self, page):
+            return page
+
+        def get_listing_links(self, page):
+            return [slugs[i] for i in ids[(page - 1) * 20:page * 20]]
+
+    fetched: list[int] = []
+    fake_parser = types.SimpleNamespace(
+        session=None, pacer=None, parse_property=lambda url, html: _sample_row(url),
+        fetch_property_by_id=lambda i: (fetched.append(i), (slugs[i], "<html></html>"))[1])
+    with scraper_storage.PropertyStore(tmp_path / "p.db") as store:
+        counters = {"saved": 0, "skipped": 0, "skipped_fresh": 0, "deduped": 0, "gone": 0, "errors": 0}
+        scraper_main.scrape_location({"location": "N1", "tier": "high_confidence"}, fake_parser, store, counters,
+                                     known_urls={}, seen_this_run=set(), scraper_cls=_PagedScraper)
+    assert sorted(fetched) == [i for i in ids if i % 4 == 0]  # only the rooms
+    assert counters["result_pages"] == 1 and counters["skipped"] == 30

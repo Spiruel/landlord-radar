@@ -55,14 +55,18 @@ DEFAULT_PARAMS = {
     "property_type": "",          # optional type filter if known
     "furnished": "",              # optional furnished filter
     "availability": "",           # optional availability filter
-    "sort": "newest",             # sorting
+    # No sort: OpenRent redirects the search and drops "sort=newest" (its own parameter,
+    # sortType, isn't applied to the server-rendered list either). Results come by
+    # distance; the full id list in the page (PROPERTYIDS) is what the scraper uses.
 }
 REQUEST_DELAY = 5.5               # baseline seconds between requests. At 3.0s ~30% of requests hit 429 (Pi log,
                                   # 2026-12-04) and the 20s+ cooldowns cost more time than the slower pace does.
 MIN_REQUEST_DELAY = 4.5           # floor the pacer may decay to after long success streaks (was a hardcoded 2.0s)
 MAX_PAGES = None                  # max pages to scrape in full mode (set None for all)
 INCREMENTAL_MAX_PAGES = 5         # cap search pages per target in incremental mode
-REFRESH_DAYS = 7                  # skip re-fetching known listings seen more recently than this in incremental mode
+REFRESH_DAYS = 7                  # paging fallback only: skip re-fetching known listings seen more recently than this
+REFETCH_DAYS = 30                 # id mode: re-fetch a stored advert's page once it is older than this (0: never).
+                                  # Being listed by a search already bumps last_seen without a request.
 TOUCH_MIN_AGE_HOURS = 24          # only rewrite last_seen on known listings at most once per 24h (reduces SD wear)
 STOP_AFTER_KNOWN_PAGES = 1        # stop sort=newest pagination after N consecutive pages with zero new URLs
 BATCH_SIZE = 100                  # DuckDB write batch size

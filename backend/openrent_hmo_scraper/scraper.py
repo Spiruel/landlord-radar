@@ -1,6 +1,7 @@
 # scraper.py
 import importlib.util
 import random
+import re
 import time
 from urllib.parse import urljoin, urlencode
 
@@ -60,6 +61,32 @@ from config import BASE_URL, DEFAULT_PARAMS, MAX_PAGES, MIN_REQUEST_DELAY, REQUE
 
 
 NON_RETRYABLE_STATUS_CODES = frozenset({400, 403, 404, 410})
+
+_PROPERTY_IDS_RE = re.compile(r"PROPERTYIDS\s*=\s*\[([^\]]*)\]")
+_LISTING_ID_RE = re.compile(r"/(\d{5,9})/?(?:[?#].*)?$")
+
+
+def parse_property_ids(html: str) -> list[int] | None:
+    """Every advert id in the search's results, from the page's PROPERTYIDS array.
+
+    OpenRent embeds the whole result set (all pages, ordered by distance) in the first
+    search page, so one request lists every advert in the area. None when the array
+    isn't there (page layout changed): the caller then falls back to pagination."""
+    m = _PROPERTY_IDS_RE.search(html or "")
+    if not m:
+        return None
+    out, seen = [], set()
+    for tok in m.group(1).split(","):
+        tok = tok.strip()
+        if tok.isdigit() and int(tok) not in seen:
+            seen.add(int(tok))
+            out.append(int(tok))
+    return out
+
+
+def listing_id_from_url(url: str) -> int | None:
+    m = _LISTING_ID_RE.search(str(url or ""))
+    return int(m.group(1)) if m else None
 
 
 class ListingGoneError(Exception):
@@ -244,6 +271,18 @@ class OpenRentScraper:
                     seen.add(full_url)
                     links.append(full_url)
         return links
+
+    def scrape_ids(self, stop_check=None) -> tuple[list[int] | None, list[str]]:
+        """(every advert id in the area, the links on the first page). One request."""
+        if stop_check and stop_check():
+            return None, []
+        html = self.fetch_search_page(1)
+        self.last_pages_scanned = 1
+        ids = parse_property_ids(html)
+        links = self.get_listing_links(html)
+        if ids is not None:
+            print(f"Search lists {len(ids)} advert id(s) (1 page fetched)")
+        return ids, links
 
     def scrape_all(
         self,

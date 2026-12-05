@@ -40,6 +40,19 @@ CRAWL_STATE_SCHEMA_SQL = '''
     )
 '''
 
+# Every advert id a search has listed and we have looked at, eligible or not, so an
+# id is fetched once: a 1-2 bed flat or studio is recorded here and never fetched
+# again, and a known advert is recognised by id even if its URL slug changes.
+LISTING_IDS_SCHEMA_SQL = '''
+    CREATE TABLE IF NOT EXISTS listing_ids (
+        id BIGINT PRIMARY KEY,
+        url VARCHAR,
+        eligible BOOLEAN,
+        first_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        last_listed TIMESTAMP
+    )
+'''
+
 UPSERT_PROPERTY_SQL = '''
     INSERT INTO properties (
         url, title, price, location, bedrooms, bathrooms,
@@ -78,6 +91,7 @@ def ensure_schema(conn: duckdb.DuckDBPyConnection) -> None:
     conn.execute('ALTER TABLE properties ADD COLUMN IF NOT EXISTS lng DOUBLE')
     conn.execute('ALTER TABLE properties ADD COLUMN IF NOT EXISTS epc_rating VARCHAR')
     conn.execute(CRAWL_STATE_SCHEMA_SQL)
+    conn.execute(LISTING_IDS_SCHEMA_SQL)
 
 
 def init_db(db_path):
@@ -171,6 +185,36 @@ class PropertyStore:
         """Return {url: last_seen} for all currently stored listings."""
         rows = self.conn.execute("SELECT url, last_seen FROM properties").fetchall()
         return {url: last_seen for url, last_seen in rows if url}
+
+    def load_listing_ids(self) -> dict[int, tuple[str | None, bool]]:
+        """{advert id: (url, eligible)} for every id looked at so far."""
+        rows = self.conn.execute("SELECT id, url, eligible FROM listing_ids").fetchall()
+        return {int(i): (u, bool(e)) for i, u, e in rows}
+
+    def record_listing_ids(self, rows: list[tuple[int, str | None, bool]],
+                           now: datetime.datetime | None = None) -> int:
+        """Insert or update (id, url, eligible); last_listed is when a search last listed it."""
+        if not rows:
+            return 0
+        ts = now or datetime.datetime.now()
+        self.conn.executemany(
+            """
+            INSERT INTO listing_ids (id, url, eligible, first_seen, last_listed) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET url = coalesce(excluded.url, listing_ids.url),
+                eligible = excluded.eligible, last_listed = excluded.last_listed
+            """,
+            [(int(i), u, bool(e), ts, ts) for i, u, e in rows],
+        )
+        return len(rows)
+
+    def touch_listed_ids(self, ids: list[int], now: datetime.datetime | None = None) -> int:
+        """Mark ids a search listed again (no fetch)."""
+        ids = [int(i) for i in dict.fromkeys(ids)]
+        if not ids:
+            return 0
+        ts = now or datetime.datetime.now()
+        self.conn.executemany("UPDATE listing_ids SET last_listed = ? WHERE id = ?", [(ts, i) for i in ids])
+        return len(ids)
 
     def queue_upsert(self, data: dict) -> int:
         """Buffer a property row and flush automatically when batch_size is reached."""

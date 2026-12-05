@@ -46,6 +46,14 @@ class PropertyParser:
     )
     def fetch_property_page(self, url):
         """Fetch and return the HTML of a property page."""
+        return self.fetch_property_page_with_url(url)[1]
+
+    def fetch_property_by_id(self, listing_id):
+        """(advert URL after OpenRent's redirect, HTML) for a bare advert id."""
+        return self.fetch_property_page_with_url(f"{self.base_url.rstrip('/')}/{int(listing_id)}")
+
+    def fetch_property_page_with_url(self, url):
+        """(final URL after redirects, HTML) of a property page."""
         self.pacer.wait()
         response = self.session.get(url, timeout=self.timeout)
         if response.status_code in (404, 410):
@@ -60,7 +68,7 @@ class PropertyParser:
             response.raise_for_status()
         response.raise_for_status()
         self.pacer.on_success()
-        return response.text
+        return (getattr(response, "url", None) or url), response.text
 
     def parse_property(self, url, html):
         """Extract property details from the HTML."""

@@ -12,6 +12,7 @@ import requests
 
 from config import (
     BASE_URL,
+    REFETCH_DAYS,
     BATCH_SIZE,
     DEFAULT_PARAMS,
     DELTA_DIR,
@@ -29,7 +30,7 @@ from config import (
     load_target_locations,
 )
 from parser import PropertyParser
-from scraper import AdaptivePacer, ListingGoneError, OpenRentScraper
+from scraper import AdaptivePacer, ListingGoneError, OpenRentScraper, listing_id_from_url
 from storage import PropertyStore, merge_delta_parquets
 
 
@@ -160,6 +161,151 @@ class _CombinedKnown:
         return url in self.known or url in self.run_seen
 
 
+def url_ids(urls) -> dict[int, str]:
+    """{advert id: stored URL} for stored adverts."""
+    out: dict[int, str] = {}
+    for u in urls:
+        i = listing_id_from_url(u)
+        if i is not None:
+            out[i] = u
+    return out
+
+
+def _new_id_order(i: int, slug_by_id: dict[int, str]) -> tuple:
+    """Fetch order for unseen ids: rooms/shares, then 5+ beds, then unknown slugs, then
+    3-4 beds; newer (higher) ids first within each."""
+    slug = slug_by_id.get(i)
+    rank = _priority_score(slug) if slug else 1.5
+    return (rank, -i)
+
+
+def scrape_location_by_ids(
+    ids: list[int],
+    first_page_links: list[str],
+    location: str,
+    tier: str,
+    parser: PropertyParser,
+    store: PropertyStore,
+    counters: dict,
+    *,
+    known: dict,
+    url_by_id: dict[int, str],
+    listing_ids: dict[int, tuple],
+    run_seen: set,
+    mode: str,
+    refetch_days: int,
+    touch_min_age_hours: int,
+    stop_check=None,
+    fetch_links_page=None,
+) -> dict:
+    """Fetch only adverts never looked at before, from the search's full id list.
+
+    A known advert costs nothing: the search listing it is enough to bump last_seen. An
+    id already found to be a 1-2 bed flat or studio is skipped for good. A stored
+    advert is fetched again only once it is older than refetch_days (adverts rarely
+    change; 0 never re-fetches)."""
+    now = dt.datetime.now()
+    slug_by_id = url_ids(first_page_links)
+    if fetch_links_page is not None:
+        # The id list is in result order, 20 to a page, and each results page carries
+        # those adverts' URLs (which say room / studio / beds). One results page tells
+        # us about 20 unseen ids, where fetching each advert would take 20 requests.
+        def _unseen(i):
+            return (i not in url_by_id and listing_ids.get(i) is None and i not in slug_by_id
+                    and f"id:{i}" not in run_seen)
+        pages = sorted({pos // 20 + 1 for pos, i in enumerate(ids) if _unseen(i)} - {1})
+        for page in pages:
+            if stop_check and stop_check():
+                break
+            try:
+                slug_by_id.update(url_ids(fetch_links_page(page)))
+                counters["result_pages"] = counters.get("result_pages", 0) + 1
+            except Exception as e:  # fall back to fetching those adverts one by one
+                print(f"Results page {page} for '{location}' failed: {e}")
+                break
+    to_touch: list[str] = []
+    listed_known: list[int] = []
+    new_ids: list[int] = []
+    for i in ids:
+        key = f"id:{i}"
+        if key in run_seen:
+            counters["deduped"] += 1
+            continue
+        run_seen.add(key)
+        url = url_by_id.get(i)
+        if url is not None:
+            run_seen.add(url)
+            listed_known.append(i)
+            if refetch_days > 0 and not _is_fresh(known.get(url), now=now, refresh_days=refetch_days):
+                new_ids.append(i)  # stale: fetch it again
+                continue
+            counters["skipped_fresh"] += 1
+            if _needs_touch(known.get(url), now=now, touch_min_age_hours=touch_min_age_hours):
+                to_touch.append(url)
+                known[url] = now
+            continue
+        prior = listing_ids.get(i)
+        if prior is not None and not prior[1]:
+            counters["skipped"] += 1  # looked at before: not a possible HMO
+            listed_known.append(i)
+            continue
+        slug = slug_by_id.get(i)
+        if slug is not None and not is_likely_hmo(slug):
+            counters["skipped"] += 1  # the first page's link already says 1-2 bed or studio
+            store.record_listing_ids([(i, slug, False)], now=now)
+            listing_ids[i] = (slug, False)
+            continue
+        new_ids.append(i)
+
+    new_ids.sort(key=lambda i: _new_id_order(i, slug_by_id))
+    updated_here = 0
+    stopped = False
+    for n, i in enumerate(new_ids, 1):
+        if stop_check and stop_check():
+            print(f"Stopping mid-location ({location}) cleanly at {n - 1}/{len(new_ids)} new id(s).")
+            stopped = True
+            break
+        try:
+            final_url, html = parser.fetch_property_by_id(i)
+            run_seen.add(final_url)
+            if not is_likely_hmo(final_url):
+                counters["skipped"] += 1
+                store.record_listing_ids([(i, final_url, False)], now=now)
+                listing_ids[i] = (final_url, False)
+                continue
+            print(f"Processing {location} new {n}/{len(new_ids)}: {final_url}")
+            data = parser.parse_property(final_url, html)
+            store.queue_upsert(data)
+            store.record_listing_ids([(i, final_url, True)], now=now)
+            listing_ids[i] = (final_url, True)
+            known[final_url] = dt.datetime.now()
+            url_by_id[i] = final_url
+            counters["saved"] += 1
+            updated_here += 1
+        except ListingGoneError as e:
+            print(f"Listing gone ({e.status_code}), skipping without retry: id {i}")
+            counters["gone"] += 1
+        except Exception as e:
+            print(f"Error processing id {i}: {e}")
+            counters["errors"] += 1
+
+    if to_touch:
+        store.touch_seen(to_touch, now=now)
+    store.touch_listed_ids(listed_known, now=now)
+    counters["listed_ids"] = counters.get("listed_ids", 0) + len(ids)
+    counters["new_ids"] = counters.get("new_ids", 0) + len(new_ids)
+    store.record_crawl_state(
+        location,
+        tier,
+        full_crawl=not stopped,  # the id list is the whole result set: a finished one is a full crawl
+        pages_scanned=1,
+        listings_found=len(ids),
+        new_or_updated=updated_here,
+        last_status="stopped" if stopped else "ok",
+    )
+    return {"pages_scanned": 1, "listings_found": len(ids), "new_or_updated": updated_here}
+
+
 def scrape_location(
     target: dict | str,
     parser: PropertyParser,
@@ -177,8 +323,12 @@ def scrape_location(
     max_pages: int | None = MAX_PAGES,
     stop_check=None,
     scraper_cls=OpenRentScraper,
+    url_by_id: dict[int, str] | None = None,
+    listing_ids: dict[int, tuple] | None = None,
+    refetch_days: int = REFETCH_DAYS,
 ) -> dict:
-    """Scrape one location term using incremental early-stop, dedup, and batched DB writes."""
+    """Scrape one location term: from the search's full id list where the page carries one
+    (scrape_location_by_ids), else by paging with incremental early-stop."""
     if isinstance(target, str):
         location = target
         tier = "active_indexed"
@@ -200,6 +350,28 @@ def scrape_location(
     early_stop = known_pages_limit if mode == "incremental" and known_pages_limit > 0 else None
     effective_max_pages = INCREMENTAL_MAX_PAGES if (mode == "incremental" and max_pages is None) else max_pages
     early_stop_known = _CombinedKnown(known, run_seen) if early_stop else None
+
+    if hasattr(scraper, "scrape_ids") and hasattr(parser, "fetch_property_by_id"):
+        try:
+            ids, first_links = scraper.scrape_ids(stop_check=stop_check)
+        except Exception as e:
+            print(f"Failed to fetch the search page for '{location}' after retries: {e}")
+            store.record_crawl_state(location, tier, full_crawl=False, pages_scanned=0, listings_found=0,
+                                     new_or_updated=0, last_status="error")
+            counters["errors"] += 1
+            return {"pages_scanned": 0, "listings_found": 0, "new_or_updated": 0}
+        if ids is not None:
+            return scrape_location_by_ids(
+                ids, first_links, location, tier, parser, store, counters,
+                known=known,
+                url_by_id=url_by_id if url_by_id is not None else url_ids(known),
+                listing_ids=listing_ids if listing_ids is not None else store.load_listing_ids(),
+                run_seen=run_seen, mode=mode, refetch_days=refetch_days,
+                touch_min_age_hours=touch_min_age_hours, stop_check=stop_check,
+                fetch_links_page=((lambda page: scraper.get_listing_links(scraper.fetch_search_page(page)))
+                                  if hasattr(scraper, "fetch_search_page") else None),
+            )
+        print(f"No id list on the search page for '{location}'; falling back to paging.")
 
     try:
         listing_links = scraper.scrape_all(
@@ -309,6 +481,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--mode", choices=("incremental", "full"), default="incremental")
     ap.add_argument("--refresh-days", type=int, default=REFRESH_DAYS)
     ap.add_argument("--known-pages", type=int, default=STOP_AFTER_KNOWN_PAGES)
+    ap.add_argument("--refetch-days", type=int, default=REFETCH_DAYS,
+                    help="Re-fetch a stored advert listed by a search once it is older than this (0: never).")
     ap.add_argument("--delay", type=float, default=REQUEST_DELAY)
     ap.add_argument("--max-runtime-min", type=float, default=None)
     ap.add_argument("--max-locations", type=int, default=None)
@@ -380,12 +554,16 @@ def run_scraper(args: argparse.Namespace) -> dict:
         "gone": 0,
         "errors": 0,
         "locations_attempted": 0,
+        "listed_ids": 0,
+        "new_ids": 0,
     }
     delta_file_written = None
 
     try:
         with PropertyStore(args.db, batch_size=BATCH_SIZE) as store:
             known_urls = store.load_known_urls()
+            url_by_id = url_ids(known_urls)
+            listing_ids = store.load_listing_ids()
             crawl_state = store.get_crawl_state()
             targets = load_target_locations(args.targets, include_secondary=SCRAPE_SECONDARY)
             ordered = select_ordered_locations(
@@ -427,6 +605,9 @@ def run_scraper(args: argparse.Namespace) -> dict:
                     known_pages_limit=args.known_pages,
                     max_pages=args.max_pages,
                     stop_check=_should_stop,
+                    url_by_id=url_by_id,
+                    listing_ids=listing_ids,
+                    refetch_days=args.refetch_days,
                 )
                 counters["locations_attempted"] += 1
                 # Periodic checkpoint every 15 locations instead of committing on every location (saves SD wear)
@@ -467,6 +648,8 @@ def run_scraper(args: argparse.Namespace) -> dict:
 
     print("\nScraping completed.")
     print(
+        f"Listed ids: {counters['listed_ids']} | results pages: {counters.get('result_pages', 0)} | "
+        f"fetched (new or stale): {counters['new_ids']} | "
         f"Saved/updated: {counters['saved']} | skipped_fresh: {counters['skipped_fresh']} | "
         f"deduped: {counters['deduped']} | skipped_unlikely: {counters['skipped']} | "
         f"gone: {counters['gone']} | errors: {counters['errors']} | total_in_db: {total_in_db}"
