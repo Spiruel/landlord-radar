@@ -1858,7 +1858,6 @@
         ${activeRulesHtml}
         ${streetSvgHtml}
         ${landlordPriorHtml}
-        ${mlBoxHtml}
         ${simHtml}
         ${faHtml}
         ${fttHtml}
@@ -1906,6 +1905,7 @@
         <div class="expand-body">
           <span class="section-label">What Would Make This Legal</span>
           ${legalDefencesHtml}
+          ${mlBoxHtml}
           <span class="section-label">When This Was Checked</span>
           <div class="freshness-box">
             <div class="freshness-grid">
@@ -1926,9 +1926,6 @@
         </summary>
         <div class="expand-body">
           <p>Tenants in an unlicensed HMO can claim back up to 12 months' rent through a <strong>Rent Repayment Order</strong> (about <strong>${esc(annualRro)}</strong>/yr here). Landlords cannot use a Section 21 no-fault eviction while unlicensed, and councils can fine up to £30,000.</p>
-          <div>
-            <button type="button" class="btn primary btn-sm" onclick="window.__openReportModal(${jsArg(p.listing_id)})">Draft Email to Council</button>
-          </div>
         </div>
       </details>
     `;
@@ -2070,8 +2067,55 @@
     return `<div class="card-sub">Holds about <strong>${Math.round(c.mandatory * 100)}%</strong> of its HMO licences${parts.length ? ` (${parts.join("; ")})` : ""}</div>`;
   }
 
+  // About tab: the latest audit (backend/scripts/run_audits.py writes audits.json), as
+  // one card per test grouped by the question it answers.
+  let auditsLoaded = false;
+  function renderAudits() {
+    if (auditsLoaded) return;
+    auditsLoaded = true;
+    const host = document.getElementById("audit-cards");
+    if (!host) return;
+    fetch("./audits.json", { cache: "no-cache" })
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+      .then((s) => {
+        const meta = document.getElementById("aud-meta");
+        if (meta && s.generated) meta.textContent = `Latest run: ${fmtDate(s.generated.slice(0, 10))}, ${Number(s.n_adverts || 0).toLocaleString("en-GB")} adverts, ${s.failures ? `${s.failures} failing` : "all limits met"}.`;
+        const status = { pass: ["Pass", "fresh"], watch: ["Watch", "aging"], fail: ["Fail", "stale"] };
+        const tone = { accent: "var(--accent)", muted: "var(--muted-border)", illegal: "var(--illegal)", priority: "var(--priority)", ok: "var(--ok)" };
+        const bars = (bs) => {
+          if (!bs.length) return "";
+          const max = Math.max(...bs.map((b) => b.value), 1e-9);
+          return `<div class="aud-bars">${bs.map((b) => `
+            <div class="aud-bar"><span class="aud-bar-lab">${esc(b.label)}</span>
+              <span class="aud-bar-track"><span class="aud-bar-fill" style="width:${Math.max(1.5, (b.value / max) * 100).toFixed(1)}%;background:${tone[b.tone] || tone.accent}"></span></span>
+              <span class="aud-bar-val">${esc(b.display)}</span></div>`).join("")}</div>`;
+        };
+        const items = (is) => is.length ? `<ul class="aud-items">${is.map((i) => `<li class="${i.ok ? "ok" : "bad"}"><span>${i.ok ? "✓" : "✗"}</span> ${esc(i.label)} <em>${i.hits} of ${Number(i.n).toLocaleString("en-GB")}</em></li>`).join("")}</ul>` : "";
+        const groups = [];
+        (s.cards || []).forEach((c) => {
+          let g = groups.find((x) => x.name === c.group);
+          if (!g) { g = { name: c.group, cards: [] }; groups.push(g); }
+          g.cards.push(c);
+        });
+        host.innerHTML = groups.map((g) => `
+          <h4 class="aud-group">${esc(g.name)}</h4>
+          <div class="sg-tests">${g.cards.map((c) => {
+            const [st, cls] = status[c.status] || status.watch;
+            return `<div class="sg-test">
+              <div class="sg-test-head"><h4>${esc(c.title)}</h4><span class="aud-chips">${c.gate ? '<span class="chip stale">Stops publishing</span>' : ""}<span class="chip ${cls}">${st}</span></span></div>
+              <p class="aud-q">${esc(c.question)}</p>
+              ${bars(c.bars || [])}${items(c.items || [])}
+              <p class="sg-test-result"><strong>Found:</strong> ${esc(c.result)}</p>
+              <details class="aud-how"><summary>How it's tested</summary><p class="sg-test-how">${esc(c.how)}</p><p class="sg-test-how"><strong>Rule:</strong> ${esc(c.rule)}</p></details>
+            </div>`;
+          }).join("")}</div>`).join("");
+      })
+      .catch(() => { host.innerHTML = `<div class="loading-state">Couldn't load the test results.</div>`; });
+  }
+
   // About tab: screening funnel from scanned adverts to published alerts.
   function renderAboutFunnel() {
+    renderAudits();
     const st = (state.data && state.data.stats) || {};
     const updEl = document.getElementById("sg-updated");
     if (updEl && state.data && state.data.generated_at) {
