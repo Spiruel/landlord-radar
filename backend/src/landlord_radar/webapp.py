@@ -152,22 +152,23 @@ GLOSSARY_ITEMS: list[dict[str, str]] = [
         "plain_summary": (
             "The OpenRent advert lists significantly more bedrooms than the building's official Energy Performance "
             "Certificate records as habitable rooms (for example, 7 bedrooms advertised in a 3-room house), or the "
-            "total floor area is too small to legally fit that many adult bedrooms (minimum 6.51 m² per room)."
+            "floor area per advertised bedroom is so small that some bedrooms are likely under the 6.51 m² minimum "
+            "for an adult's sleeping room in a licensed HMO."
         ),
         "tenant_guidance": (
             "Check whether living rooms, kitchens, or loft spaces have been partitioned into small bedrooms without "
-            "proper windows, fire doors, or heating. Any single adult bedroom under 6.51 m² is illegal in a licensed shared house."
+            "proper windows, fire doors, or heating. In a licensed HMO, a room under 6.51 m² can't be used as an adult's bedroom."
         ),
         "statute": "Housing Act 2004 ss.64–67 & Licensing of HMOs (Mandatory Conditions of Licences) (England) Regulations 2018",
         "summary": (
             "The OpenRent advert offers significantly more bedrooms than the property's EPC habitable room count "
-            "(e.g. 7–10 advertised bedrooms in a 3-habitable-room dwelling), or the total EPC floor area divided "
-            "by advertised bedrooms falls below the statutory 6.51m² minimum for a single adult sleeping room."
+            "(e.g. 7–10 advertised bedrooms in a 3-habitable-room dwelling), or the EPC floor area per advertised "
+            "bedroom is small enough that some rooms are likely under the 6.51 m² minimum for one adult."
         ),
         "enforcement": (
-            "Indicates unauthorized room subdivision (partitioning reception rooms/kitchens without building "
-            "control or re-assessment) or statutory overcrowding; breach of HMO licence conditions is an "
-            "offence under Housing Act 2004 s.72(3)."
+            "A warning sign, not a measurement: it may point to rooms partitioned or reused as bedrooms. In a "
+            "licensed HMO, letting a room below the minimum sizes breaches the licence conditions (Housing Act "
+            "2004 s.72(3)); in an unlicensed one the offence to check is the missing licence."
         ),
     },
     {
@@ -181,9 +182,8 @@ GLOSSARY_ITEMS: list[dict[str, str]] = [
             "licence was found on the council's current public register."
         ),
         "tenant_guidance": (
-            "If you live in an unlicensed HMO that legally requires a licence, your landlord cannot use a 'no-fault' "
-            "Section 21 eviction notice, and tenants can apply to the First-tier Tribunal for a Rent Repayment Order "
-            "to claim back up to 12 months of rent."
+            "If you live in an unlicensed HMO that legally requires a licence, you can apply to the First-tier "
+            "Tribunal for a Rent Repayment Order to claim back up to 24 months' rent (Renters' Rights Act 2025)."
         ),
         "statute": "Housing Act 2004 Part 2, s.55(2)(a) & s.72(1); SI 2018/221",
         "summary": (
@@ -191,10 +191,10 @@ GLOSSARY_ITEMS: list[dict[str, str]] = [
             "basic amenities (kitchen, bathroom, or WC) requires a Mandatory HMO Licence nationwide."
         ),
         "enforcement": (
-            "Strict-liability offence under s.72(1): unlimited fine or council civil penalty up to £30,000, "
-            "Rent Repayment Orders (RRO) up to 12 months' rent for tenants (Housing and Planning Act 2016 s.40), "
-            "and total bar on serving a valid Section 21 notice (Housing Act 2004 s.75). Suppressed automatically "
-            "when a council's HMO register snapshot is stale (>180 days)."
+            "Offence under s.72(1): unlimited fine or a council civil penalty of up to £40,000, and Rent "
+            "Repayment Orders of up to 24 months' rent for tenants (Housing and Planning Act 2016 s.40, as "
+            "amended by the Renters' Rights Act 2025). Paused automatically when a council's register copy is "
+            "over 180 days old."
         ),
     },
     {
@@ -209,8 +209,8 @@ GLOSSARY_ITEMS: list[dict[str, str]] = [
         ),
         "tenant_guidance": (
             "Ask the landlord to show the council HMO licence certificate (which must also be displayed in the "
-            "common hallway). Unlicensed status carries the same Rent Repayment Order rights (up to 12 months' rent) "
-            "and protection against Section 21 eviction as a larger shared house."
+            "common hallway). Unlicensed status carries the same Rent Repayment Order rights (up to 24 months' rent) "
+            "as a larger shared house."
         ),
         "statute": "Housing Act 2004 Part 2, s.56 & s.72(1)",
         "summary": (
@@ -218,8 +218,8 @@ GLOSSARY_ITEMS: list[dict[str, str]] = [
             "extending mandatory licensing to smaller 3–4 person shared houses and Section 257 converted blocks."
         ),
         "enforcement": (
-            "Same penalties as Mandatory HMO breaches: up to £30,000 civil penalty, Rent Repayment Orders "
-            "(up to 12 months' rent), and invalidity of Section 21 eviction notices."
+            "Same penalties as Mandatory HMO breaches: up to £40,000 civil penalty and Rent Repayment Orders "
+            "of up to 24 months' rent."
         ),
     },
     {
@@ -228,23 +228,24 @@ GLOSSARY_ITEMS: list[dict[str, str]] = [
         "short_label": "No Selective Rental Licence Found",
         "badge_class": "tag-selective",
         "plain_summary": (
-            "In certain council areas (such as Barking & Dagenham, Waltham Forest, Newham, Liverpool, and Nottingham), "
-            "almost all private landlords must hold a council Selective Licence before renting out any property."
+            "In designated areas (for example Barking & Dagenham and Waltham Forest borough-wide, and parts of "
+            "Lambeth, Liverpool and Nottingham), private landlords must hold a council Selective Licence before "
+            "renting out a home there."
         ),
         "tenant_guidance": (
             "Check your council's public register or ask the landlord for their Selective Licence number. "
-            "Renting out an unlicensed home in a Selective Licensing zone disables Section 21 evictions and "
-            "allows tenants to apply for a Rent Repayment Order."
+            "Renting out an unlicensed home in a Selective Licensing area lets tenants apply for a Rent Repayment "
+            "Order."
         ),
         "statute": "Housing Act 2004 Part 3, s.80 & s.95(1)",
         "summary": (
-            "In designated Selective Licensing areas (e.g. Barking & Dagenham, Waltham Forest, Newham, "
-            "Liverpool, Nottingham), all private rented dwellings require a Part 3 property licence regardless "
-            "of occupancy size."
+            "In designated Selective Licensing areas (those this index checks: Barking & Dagenham, Waltham "
+            "Forest, and parts of Lambeth, Liverpool and Nottingham), private rented homes need a Part 3 licence "
+            "whatever their occupancy, unless they are licensed as an HMO."
         ),
         "enforcement": (
-            "Offence under s.95(1): civil penalty up to £30,000, Rent Repayment Orders up to 12 months' rent, "
-            "and bar on Section 21 notices under s.98."
+            "Offence under s.95(1): civil penalty up to £40,000 and Rent Repayment Orders of up to 24 months' "
+            "rent."
         ),
     },
     {
@@ -303,12 +304,12 @@ GLOSSARY_ITEMS: list[dict[str, str]] = [
             "Because OpenRent hides exact door numbers on public adverts, we separate two questions: "
             "(1) 'How sure are we which exact building on the street this advert belongs to?' and "
             "(2) 'How strong is the evidence of a housing rule breach at that building?' "
-            "Shaded circles on the map show the street area where the house sits — smaller circles mean a more exact match."
+            "The shaded circle round a selected pin is drawn at the advert's own map pin, which only directs the "
+            "search: it shows roughly how far off that pin may be, not where the house is."
         ),
         "tenant_guidance": (
-            "Always check the 'Address Match Quality' badge on a record. When another building without an EPC sits "
-            "closer to the map pin, or when a record is marked 'Street-Level Only', verify the exact door number "
-            "before taking formal action."
+            "Read 'How we know the address' on each record. Unless Street View or a house number in the advert's "
+            "photos settled the house, verify the exact door number before taking formal action."
         ),
         "statute": "Bayesian Identity & Regulatory Breach Model (p_identity × p_breach = p_joint)",
         "summary": (
@@ -317,9 +318,8 @@ GLOSSARY_ITEMS: list[dict[str, str]] = [
             "their product, bounded by local OS Open UPRN spatial density and council register snapshot freshness."
         ),
         "enforcement": (
-            "Shaded circles on the map visualise location uncertainty (1 - p_identity): tight green halos "
-            "(7–10m) indicate Street View or single-UPRN confirmation, while wider amber/red halos (20–60m) "
-            "indicate competing nearby UPRNs around an anonymised portal pin."
+            "The circle is drawn at the advert's map pin (it never picks the house): tighter where Street View "
+            "confirmed the house, wider where nearby homes compete with the pin."
         ),
     },
     {
@@ -335,16 +335,16 @@ GLOSSARY_ITEMS: list[dict[str, str]] = [
         "tenant_guidance": (
             "If an advert quotes a low overall rent for a 4–6 bedroom house, withholds exterior photos, and "
             "mentions communal cleaners or subdivided rooms, it is very likely an unlicensed room-by-room HMO. "
-            "Tenants in unlicensed HMOs can apply for a Rent Repayment Order (RRO) for up to 12 months' rent."
+            "Tenants in unlicensed HMOs can apply for a Rent Repayment Order (RRO) for up to 24 months' rent."
         ),
         "statute": "Housing Act 2004 s.55 & s.72(1); Licensing of HMOs (Mandatory Conditions) Regs 2018",
         "summary": (
-            "Composite statistical evasion index based on empirical analysis of 7,700+ listings. Detects "
-            "unlicensed room-by-room letting concealed within whole-house listing templates."
+            "A model score for whole-house adverts that read like room-by-room lets. It is trained on the "
+            "rule-based verdicts, so it shows agreement with them, not confirmed breaches."
         ),
         "enforcement": (
-            "Priority targeting for council HMO enforcement teams; indicates intentional evasion of mandatory "
-            "licensing duties and building control standards."
+            "A lead for council HMO teams to check, never a finding on its own: it does not show intent, and "
+            "it never raises a property to an alert."
         ),
     },
 ]
@@ -1501,9 +1501,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                 "total_annual_rro": sum(l["annual_rent_roll"] for l in landlords_list),
                 "median_span_km": round(float(statistics.median([l["max_span_km"] for l in landlords_list])), 1) if landlords_list else 3.6,
                 "multi_council_pct": round(sum(1 for l in landlords_list if l["is_multi_council"]) / len(landlords_list) * 100, 1) if landlords_list else 30.8,
-                "cohort_room_inflation_pct": round(sum(1 for p in properties_list if "room_count_inflation" in p["flag_kinds"]) / len(properties_list) * 100, 1) if properties_list else 46.0,
-                "cohort_shadow_hmo_pct": round(sum(1 for p in properties_list if "shadow_hmo_indicator" in p["flag_kinds"]) / len(properties_list) * 100, 1) if properties_list else 40.4,
-                "cohort_median_rent_per_bed": round(float(statistics.median([p["rent_pcm"] / p["bedrooms"] for p in properties_list if p.get("rent_pcm") and p.get("bedrooms")])), 0) if properties_list else 238,
+                "cohort_room_inflation_pct": round(sum(1 for p in properties_list if "room_count_inflation" in p["flag_kinds"]) / len(properties_list) * 100, 1) if properties_list else None,
+                "cohort_shadow_hmo_pct": round(sum(1 for p in properties_list if "shadow_hmo_indicator" in p["flag_kinds"]) / len(properties_list) * 100, 1) if properties_list else None,
+                "cohort_median_rent_per_bed": round(float(statistics.median([p["rent_pcm"] / p["bedrooms"] for p in properties_list if p.get("rent_pcm") and p.get("bedrooms")])), 0) if properties_list else None,
                 "cohort_mean_bedrooms": round(float(statistics.mean([p["bedrooms"] for p in properties_list if p.get("bedrooms")])), 1) if properties_list else 4.5,
             },
         },
@@ -3517,7 +3517,7 @@ APP_JS = r"""
     const kinds = new Set(p.flag_kinds || []);
     if (kinds.has("no_licence_mandatory") || kinds.has("no_licence_additional") || kinds.has("no_licence_selective")) {
       steps.push(
-        `<li><strong>Check the Council Licence:</strong> Ask the landlord or agent for the HMO/Selective licence number, or verify with <strong>${p.council}</strong> Private Sector Housing. Renting an unlicensed property that requires a licence blocks 'no-fault' Section 21 eviction notices and allows tenants to claim back up to 12 months' rent via a Rent Repayment Order.</li>`
+        `<li><strong>Check the Council Licence:</strong> Ask the landlord or agent for the HMO/Selective licence number, or verify with <strong>${p.council}</strong> Private Sector Housing. Renting an unlicensed property that requires a licence lets tenants claim back up to 24 months' rent via a Rent Repayment Order.</li>`
       );
     }
     if (kinds.has("mees_breach")) {
@@ -3550,7 +3550,7 @@ APP_JS = r"""
     const isUnlicensed = kinds.has("no_licence_mandatory") || kinds.has("no_licence_additional") || kinds.has("no_licence_selective");
     if (!isUnlicensed || !p.rent_pcm) return "";
     const monthly = Math.round(Number(p.rent_pcm));
-    const max12Mo = (monthly * 12).toLocaleString("en-GB");
+    const max24Mo = (monthly * 24).toLocaleString("en-GB");
     const schemeName = kinds.has("no_licence_mandatory")
       ? "Mandatory HMO Licence (5+ sharers)"
       : (kinds.has("no_licence_additional") ? "Additional HMO Licence (3–4 sharers)" : "Selective Rental Licence");
@@ -3558,10 +3558,10 @@ APP_JS = r"""
       <div style="margin-top:8px;padding:8px 10px;background:var(--accent-soft);border:1px solid var(--accent-border);border-radius:4px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
           <span style="font-size:0.74rem;font-weight:700;color:var(--accent);">Rent Repayment Order (RRO) Estimate</span>
-          <span style="font-size:0.82rem;font-weight:800;color:var(--text-0);">Up to £${max12Mo} (12 months' rent)</span>
+          <span style="font-size:0.82rem;font-weight:800;color:var(--text-0);">Up to £${max24Mo} (24 months' rent)</span>
         </div>
         <div style="font-size:0.71rem;color:var(--text-1);margin-top:3px;line-height:1.4;">
-          If this property requires a <strong>${schemeName}</strong> and is being let unlicensed, tenants can apply to the First-tier Tribunal (Housing &amp; Planning Act 2016 s.40) to reclaim up to 12 months' rent (£${monthly.toLocaleString("en-GB")}/mo × 12), and the landlord cannot serve a valid Section 21 notice while unlicensed.
+          If this property requires a <strong>${schemeName}</strong> and is being let unlicensed, tenants can apply to the First-tier Tribunal (Housing &amp; Planning Act 2016 s.40, as amended by the Renters' Rights Act 2025) to reclaim up to 24 months' rent (£${monthly.toLocaleString("en-GB")}/mo × 24).
         </div>
       </div>
     `;
@@ -4271,20 +4271,20 @@ APP_JS = r"""
     `).join("");
 
     const bench = (DATA.stats && DATA.stats.landlord_benchmarks) || {};
-    const medianSpan = bench.median_span_km || 3.6;
-    const totalRro = bench.total_annual_rro || 6270828;
-    const marketRoomInfl = bench.cohort_room_inflation_pct || 46.0;
-    const marketShadow = bench.cohort_shadow_hmo_pct || 40.4;
-    const medianRentBed = bench.cohort_median_rent_per_bed || 238;
-    const meanBeds = bench.cohort_mean_bedrooms || 4.5;
+    const medianSpan = bench.median_span_km ?? null;
+    const totalRro = bench.total_annual_rro ?? 0;
+    const marketRoomInfl = bench.cohort_room_inflation_pct ?? null;
+    const marketShadow = bench.cohort_shadow_hmo_pct ?? null;
+    const medianRentBed = bench.cohort_median_rent_per_bed ?? null;
+    const meanBeds = bench.cohort_mean_bedrooms ?? "—";
 
     const spanKm = l.max_span_km != null ? l.max_span_km : 0;
     let spanDiffText = "";
     let spanDiffClass = "diff-neutral";
-    if (spanKm > 15) {
+    if (spanKm > 15 && medianSpan) {
       spanDiffText = `${(spanKm / medianSpan).toFixed(1)}× wider than median`;
       spanDiffClass = "diff-alert";
-    } else if (spanKm > medianSpan) {
+    } else if (medianSpan != null && spanKm > medianSpan) {
       spanDiffText = `+${(spanKm - medianSpan).toFixed(1)} km vs median`;
       spanDiffClass = "diff-warn";
     } else if (spanKm === 0) {
@@ -4302,7 +4302,7 @@ APP_JS = r"""
     const roomInfl = l.room_inflation_pct != null ? l.room_inflation_pct : 0;
     let roomDiffText = "";
     let roomDiffClass = "diff-neutral";
-    if (roomInfl > marketRoomInfl) {
+    if (marketRoomInfl != null && roomInfl > marketRoomInfl) {
       roomDiffText = `+${Math.round(roomInfl - marketRoomInfl)}% vs market`;
       roomDiffClass = "diff-alert";
     } else if (roomInfl > 0) {
@@ -4316,7 +4316,7 @@ APP_JS = r"""
     const shadowPct = l.shadow_hmo_pct != null ? l.shadow_hmo_pct : 0;
     let shadowDiffText = "";
     let shadowDiffClass = "diff-neutral";
-    if (shadowPct > marketShadow) {
+    if (marketShadow != null && shadowPct > marketShadow) {
       shadowDiffText = `+${Math.round(shadowPct - marketShadow)}% vs market`;
       shadowDiffClass = "diff-alert";
     } else if (shadowPct > 0) {
@@ -4331,7 +4331,9 @@ APP_JS = r"""
     let bedDiffText = "";
     let bedDiffClass = "diff-neutral";
     if (rentBed > 0) {
-      if (rentBed < medianRentBed - 30) {
+      if (medianRentBed == null) {
+        bedDiffText = "";
+      } else if (rentBed < medianRentBed - 30) {
         bedDiffText = `£${Math.round(medianRentBed - rentBed)}/bed below median (box-room rate)`;
         bedDiffClass = "diff-warn";
       } else if (rentBed > medianRentBed + 50) {
@@ -4349,7 +4351,7 @@ APP_JS = r"""
       <div class="benchmark-box">
         <div class="benchmark-header">
           <span class="benchmark-title">📊 Cohort Statistical Benchmark</span>
-          <span class="benchmark-sub">vs ${bench.total_repeat_landlords || 104} Repeat Portfolios</span>
+          <span class="benchmark-sub">vs ${bench.total_repeat_landlords ?? "—"} Repeat Portfolios</span>
         </div>
         <div class="benchmark-grid">
           <div class="benchmark-card">
@@ -4358,7 +4360,7 @@ APP_JS = r"""
               <span class="benchmark-val">${spanKm} km</span>
               <span class="benchmark-diff ${spanDiffClass}">${spanDiffText}</span>
             </div>
-            <div class="benchmark-meta">Cohort median: ${medianSpan} km · ${l.is_multi_council ? `Bridges ${l.councils.length} boroughs (30.8% cross-border avg)` : "Single borough focus"}</div>
+            <div class="benchmark-meta">Cohort median: ${medianSpan ?? "—"} km · ${l.is_multi_council ? `Bridges ${l.councils.length} boroughs` : "Single borough focus"}</div>
           </div>
 
           <div class="benchmark-card">
@@ -4376,7 +4378,7 @@ APP_JS = r"""
               <span class="benchmark-val">${roomInfl}%</span>
               <span class="benchmark-diff ${roomDiffClass}">${roomDiffText}</span>
             </div>
-            <div class="benchmark-meta">Cohort avg: ${marketRoomInfl}% · Official EPC habitable room mismatch</div>
+            <div class="benchmark-meta">Cohort avg: ${marketRoomInfl ?? "—"}% · Official EPC habitable room mismatch</div>
           </div>
 
           <div class="benchmark-card">
@@ -4385,7 +4387,7 @@ APP_JS = r"""
               <span class="benchmark-val">${shadowPct}%</span>
               <span class="benchmark-diff ${shadowDiffClass}">${shadowDiffText}</span>
             </div>
-            <div class="benchmark-meta">Cohort avg: ${marketShadow}% · Room-rate masking in whole ads</div>
+            <div class="benchmark-meta">Cohort avg: ${marketShadow ?? "—"}% · Room-rate masking in whole ads</div>
           </div>
 
           <div class="benchmark-card full-width">
@@ -4394,7 +4396,7 @@ APP_JS = r"""
               <span class="benchmark-val">${l.avg_bedrooms || 0} beds · £${rentBed}/bed/mo</span>
               <span class="benchmark-diff ${bedDiffClass}">${bedDiffText}</span>
             </div>
-            <div class="benchmark-meta">Cohort median: £${medianRentBed}/bed/mo · Avg ${meanBeds} advertised bedrooms</div>
+            <div class="benchmark-meta">Cohort median: £${medianRentBed ?? "—"}/bed/mo · Avg ${meanBeds} advertised bedrooms</div>
           </div>
         </div>
       </div>
@@ -6078,6 +6080,12 @@ def publish_site_from_store(
     name_map: dict[str, str] = {}
     used_aliases: set[str] = set()
     pub = sanitise_public_payload(recalibrate_payload(raw), name_map=name_map, used_aliases=used_aliases)
+    from landlord_radar.constants import LAHS_YEAR, NATIONAL_UNLICENSED_SHARE
+    from landlord_radar.street_identity import public_fit
+
+    # Numbers the site's method text quotes, rendered from here rather than copied.
+    pub["method_numbers"] = {"street_identity": public_fit(),
+                             "national_unlicensed_share": NATIONAL_UNLICENSED_SHARE, "lahs_year": LAHS_YEAR}
     export_register_tables(store_path, api / "registers", pub, name_map, used_aliases,
                            site_rel=f"api/{API_VERSION}/registers")
     # Glow overlays marking where the advert photo and Street View look alike.

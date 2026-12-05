@@ -81,6 +81,22 @@ FIT_PATH = Path(__file__).resolve().parents[2] / "data" / "street_identity_fit.j
 _fit_cache: dict[str, Any] | None = None
 
 
+def public_fit(path: Path | None = None) -> dict[str, Any]:
+    """The fit's numbers the site quotes (r and its interval, how many adverts it rests
+    on, and the hand-set values beside it), so its text renders them, not copies."""
+    try:
+        fit = json.loads((path or FIT_PATH).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        fit = {}
+    out = {"r_used": float(fit.get("r_used") or R_LICENSED_DEFAULT), "p_street_known": P_STREET_KNOWN,
+           "r_holder_match": R_HOLDER_MATCH, "max_rooms_shortfall": MAX_ROOMS_SHORTFALL}
+    for k in ("fitted_at", "r_mle", "r_ci95", "n_mixed_street_cases", "n_licensed_hits", "r_without_street_view",
+              "n_cases_without_street_view"):
+        if fit.get(k) is not None:
+            out[k] = fit[k]
+    return out
+
+
 def fitted_r(path: Path | None = None) -> float:
     """r from data/street_identity_fit.json (upper 95% bound), else the default."""
     global _fit_cache

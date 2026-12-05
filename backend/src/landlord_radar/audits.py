@@ -1156,8 +1156,9 @@ def public_summary(report: dict[str, Any], pin: dict[str, Any] | None = None) ->
         tops = ", ".join(f"{_pct(t['p_breach'], 0)} ({t['n']:,})" for t in (br.get("top_values") or [])[:3])
         br_txt = (f"The rule-breached scores take only {br.get('n_distinct_values', 0)} distinct values across "
                   f"{br.get('n_findings', 0):,} findings; the commonest are {tops}. Each is a fixed value for one "
-                  "kind of evidence in the advert (a room let in a shared house, three or more sharing cues, one "
-                  "cue), scaled by how sure we are of the council area: that's what draws the horizontal bands on "
+                  "kind of evidence in the advert (a room let in a shared house, two or more separate sharing cues, "
+                  "one cue), scaled by how sure we are of the council area and, for a missing licence, by how "
+                  "complete that council's register copy is: that's what draws the horizontal bands on "
                   "the chart. The values were set by hand. "
                   + (f"{br['n_outcomes']:,} reviewed outcomes so far." if br.get("n_outcomes") else
                      "No reviewer or council outcomes have come back yet to check them against; this card fills in "

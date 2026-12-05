@@ -5,22 +5,19 @@
   const THEME_KEY = "lr_theme_v2";
   const TUTORIAL_COOKIE = "lr_tutorial_dismissed";
 
-  const ALLOWED_TIERS = new Set(["definitely_illegal", "likely_illegal", "high_priority"]);
+  const ALLOWED_TIERS = new Set(["likely_illegal", "high_priority"]);
 
   const TIER_ORDER = {
-    definitely_illegal: 4,
     likely_illegal: 3,
     high_priority: 2,
   };
 
   const TIER_COLORS = {
-    definitely_illegal: "#991b1b",
     likely_illegal: "#b91c1c",
     high_priority: "#b45309",
   };
 
   const TIER_PLAIN_LABELS = {
-    definitely_illegal: "Definitely Illegal",
     likely_illegal: "Likely Illegal",
     high_priority: "High Priority",
   };
@@ -119,6 +116,16 @@
   // is evidence for its address (explicit: a Street View photo match or an
   // EPC record; implicit: every building on the street fails the same test),
   // so a landlord is never accused on a guessed door.
+  // Numbers the method text quotes, from the published data (street_identity.public_fit),
+  // so the text can't drift from the model. The fallback is the model's own default.
+  function streetFit() {
+    const f = ((state.data || {}).method_numbers || {}).street_identity || {};
+    return { r: Number(f.r_used || 8), rMle: f.r_mle != null ? Number(f.r_mle) : null,
+             ci: Array.isArray(f.r_ci95) ? f.r_ci95.map(Number) : null,
+             nCases: f.n_mixed_street_cases != null ? Number(f.n_mixed_street_cases) : null,
+             pStreet: Number(f.p_street_known || 0.95) };
+  }
+
   function addressBasis(p) {
     const catalog = (state.data && state.data.rule_catalog) || {};
     const active = (p.calibrated_flags || []).filter((f) => f.status !== "paused");
@@ -184,7 +191,7 @@
       if (sw && sw.n_plausible != null) {
         const u = Math.max(0, sw.n_plausible - sw.n_compliant);
         how = ` Of ${sw.n_plausible} homes on ${street} that could hold a let this size, ${sw.n_compliant} could make it legal. `
-          + `A licensed home is counted as ${Number(sw.r || 8).toFixed(1)} times as likely to be the advert as each of the other ${u}, `
+          + `A licensed home is counted as ${Number(sw.r || streetFit().r).toFixed(1)} times as likely to be the advert as each of the other ${u}, `
           + `because licensed HMOs are the homes most often let room by room (fitted from adverts whose house is known; the cautious end of the fit).`;
         if (sw.n_holder_match) how += ` The licence on ${sw.n_holder_match === 1 ? "one of them" : `${sw.n_holder_match} of them`} is held by someone with the advertiser's name, so the advert is much more likely to be that licensed home.`;
       }
@@ -255,7 +262,9 @@
       return `Street View photo check run${when}: no single-house match, but it narrowed the advert photo to a few next-door houses. Photos under Street View below.`;
     }
     const why = sv.status === "refuted_wrong_uprn"
-      ? "the advert photo didn't match the suggested house, so it was ruled out"
+      ? (sv.has_exterior_photo
+        ? "the advert photo didn't match the suggested house, so it was ruled out"
+        : "the view from the advert's own Street View link points at a different house, so the suggested one was ruled out")
       : "it couldn't tell which house the advert shows";
     return `Street View photo check run${when}: no match (${why}). Details under Street View below.`;
   }
@@ -284,7 +293,7 @@
     toastTimer = setTimeout(() => el.classList.remove("show"), 4200);
   }
 
-  // Keep only non-refuted High Priority / Likely Illegal / Definitely Illegal properties.
+  // Keep only non-refuted High Priority / Likely Illegal properties.
   function isPublicAlertProperty(p) {
     if (!ALLOWED_TIERS.has(p.verdict_tier)) return false;
     const activeFlags = p.calibrated_flags || [];
@@ -418,7 +427,7 @@
       ] } },
       { title: "Score and publish", formula: "certainty = chance it's the right house × chance the breach is real × how current the register is", node: { q: "Each step above gives the doubt to the landlord. Then:", b: [
         B("At least 75%, a licence or house finding (not advert wording), and Street View confirmed the house or every building on the street fails", O("flag", "Likely Illegal: published")),
-        B("At least 50%, or two supporting findings of 60%+ with the house 85%+ certain", O("hp", "High Priority: published")),
+        B("A legal finding of at least 50%, or a supporting finding of 60%+ about a house 85%+ certain, backed by another finding", O("hp", "High Priority: published")),
         B("At least 20%", O("lead", "Needs Verification: not published")),
         B("Below 20%, cleared or paused", O("clear", "Not published")),
       ] } },
@@ -452,6 +461,12 @@
 
   // Native theme-matched SVG explainer cards for the "How This Was Worked Out" modal
   function buildMethodDiagramsHtml() {
+    const fit = streetFit();
+    // Chance an advert is one of the unlicensed homes when one home of n is licensed.
+    const oneOf = (n) => Math.round(100 * (n - 1) / (n - 1 + fit.r));
+    const fitTxt = fit.rMle != null
+      ? `they turned out to be licensed homes about ${fit.rMle.toFixed(1)} times as often as chance would give${fit.nCases ? ` (${fit.nCases} adverts)` : ""}. We use the cautious end of that estimate, ${fit.r.toFixed(1)}`
+      : `until there are enough of them we use a cautious ${fit.r.toFixed(1)}`;
     const svgStreet = `
       <svg viewBox="0 0 360 112" style="width:100%;height:auto;" aria-hidden="true">
         <rect x="4" y="4" width="352" height="104" rx="6" fill="var(--bg-1)" stroke="var(--border)"/>
@@ -538,8 +553,8 @@
       <div class="explainer-diagram-card">
         <h4>1. Street-Wide Check (No False Door Guesses)</h4>
         ${svgStreet}
-        <p>When adverts hide the door number, we check every building on the street in the advert's own postcode district. If none could make the listing legal, the finding holds whichever door it is; what's left to doubt is whether the advert names the right street, and confidence doesn't grow just because the street is long.</p>
-        <p>If some could, we don't guess a door. We count the homes that could hold a let of the advertised size (an EPC up to three rooms smaller still counts, and a home with no record counts) and weigh them. Each licensed home counts as several times as likely to be the advert as each unlicensed one, because licensed HMOs are the homes most often let room by room. That weight is fitted from adverts whose house we know (a house number in their photos, or a Street View match): they turned out to be licensed homes about 2.7 times as often as chance would give. We use the cautious end of that estimate, 4.7. So one licensed house among 30 leaves about an 85% chance the advert is an unlicensed one, and one among 5 leaves under half.</p>
+        <p>When adverts hide the door number, we check every building on the street in the advert's own postcode district. If none could make the listing legal, the finding holds whichever door it is; what's left to doubt is whether the advert names the right street (taken as ${Math.round(fit.pStreet * 100)}% for an advert that gives only the street) and how complete our copy of the register is, and confidence doesn't grow just because the street is long.</p>
+        <p>If some could, we don't guess a door. We count the homes that could hold a let of the advertised size (an EPC up to three rooms smaller still counts, and a home with no record counts) and weigh them. Each licensed home counts as several times as likely to be the advert as each unlicensed one, because licensed HMOs are the homes most often let room by room. That weight is fitted from adverts whose house we know (a house number in their photos, or a Street View match): ${fitTxt}. So one licensed house among 30 leaves about a ${oneOf(30)}% chance the advert is an unlicensed one, and one among 5 leaves ${oneOf(5)}%.</p>
         <p>Two more things move it. If a licensed home's licence holder has the advertiser's name, the advert is much more likely to be that home, and the finding drops. And if several separate lets by different landlords are advertised on the street at the same time, they can't all be in the licensed homes: at least the difference must be unlicensed, and no single let's chance of being a legal one can be more than the number of legal homes divided by the number of lets.</p>
         <p>A licensed house counts as a legal option only if the advert fits its licence. A house licensed for four people can't explain an advert for seven bedrooms: if the advert is that house, it is over its licence instead. An advert with fewer rooms than a licence allows still fits it.</p>
       </div>
@@ -553,7 +568,7 @@
         <h4>How we know the address</h4>
         <p>We never accuse a landlord on a guessed door. Every property says which of these applies:</p>
         <ul>
-          <li><strong>Address doesn't matter:</strong> no building on the street could make the advert legal, so it's illegal whichever house it is.</li>
+          <li><strong>Address doesn't matter:</strong> no building on the street could make the advert legal, so the finding doesn't depend on which house it is. What is left to doubt is whether the advert names the right street and how complete our register copy is.</li>
           <li><strong>Few legal options:</strong> some homes could make it legal, but weighed against all the homes that could hold the let, the chance it's an illegal one is still high (85%+).</li>
           <li><strong>Address locked by Street View:</strong> the advert's photo matches one house clearly better than its neighbours, so it can be checked directly.</li>
           <li><strong>Address from house number:</strong> the advert's own photos show a house number that fits a door on the advertised street. Street View of that door only has to not contradict the photo (at least 55% similar, and no more than 15 points behind a neighbour), because look-alike terraces often can't be told apart by photo.</li>
@@ -565,7 +580,7 @@
       <div class="explainer-diagram-card">
         <h4>Which numbers are checked, and which are set by hand</h4>
         <p><strong>Fitted from real outcomes:</strong> how much likelier a licensed home is to be the advert (from adverts whose house is known); how often a map pin falls on the right house; how closely Street View similarity tracks the right house (a blind test); and how complete each council's register copy is (against the council's own returns).</p>
-        <p><strong>Set by hand, not yet checked against outcomes:</strong> the "rule broken" score for each kind of evidence in the advert (for example 92% for a room let in a shared house, 85% for three or more signs of sharing, 65% for one), which is why the chart of findings shows horizontal bands; the 95% confidence that a street-only advert names the right street; and the weight given to a licence holder with the advertiser's name.</p>
+        <p><strong>Set by hand, not yet checked against outcomes:</strong> the "rule broken" score for each kind of evidence in the advert (92% for a room let in a shared house; 85% for two separate signs of sharing, or three for a whole-house let; 65% for one sign, or 55% for a whole-house let), which is why the chart of findings shows horizontal bands; the 95% confidence that a street-only advert names the right street; and the weight given to a licence holder with the advertiser's name.</p>
         <p>The About page's test cards include one that sets our right-house scores against what Street View found. So far its match rate barely rises with the score, so treat a street-level alert as a strong lead for the council to check against its live register, not as proof about a particular door. When councils or reviewers report outcomes, the hand-set values will be refitted from them.</p>
       </div>
       <div class="explainer-diagram-card">
@@ -647,7 +662,7 @@
     },
     {
       title: "2. How This Was Worked Out",
-      lead: "Because OpenRent hides exact door numbers, we check every building on the street first so no innocent landlord is accused by mistake.",
+      lead: "Because OpenRent hides exact door numbers, we check every building on the street first, so a finding doesn't rest on a guessed door.",
       graphic: `
         <div class="street-svg-strip" style="width:100%;">
           <svg viewBox="0 0 420 58" aria-hidden="true">
@@ -661,7 +676,7 @@
             }).join("")}
             <line x1="10" y1="48" x2="410" y2="48" stroke="var(--border-strong)" stroke-dasharray="4 3"/>
           </svg>
-          <div class="street-svg-caption">If 0 houses on the street hold an HMO licence, any door advertised is unlicensed — without guessing a house number.</div>
+          <div class="street-svg-caption">If no house on the street holds a licence that could cover the let, the finding holds whichever door it is, without guessing a house number (provided the advert names the right street and our register copy is complete).</div>
         </div>`,
       items: [
         ["Street-wide false-accusation safeguard", "If a house on the street could make the advert legal, confidence drops by how likely the advert is to be that house: licensed homes count several times as likely as the others, and a licence held in the advertiser's own name counts far more. Street View or a house number in the photos settles it."],
@@ -927,7 +942,7 @@
     const flagged = heldBack ? props.length + heldBack.length
       : (st.excluded_low_or_refuted != null ? props.length + Number(st.excluded_low_or_refuted) : null);
     document.getElementById("cnt-flagged").textContent = flagged != null ? flagged.toLocaleString("en-GB") : "–";
-    document.getElementById("cnt-illegal").textContent = (counts.definitely_illegal || 0) + (counts.likely_illegal || 0);
+    document.getElementById("cnt-illegal").textContent = (counts.likely_illegal || 0);
     document.getElementById("cnt-priority").textContent = counts.high_priority || 0;
   }
 
@@ -952,7 +967,8 @@
   }
 
   function renderFreshnessPill() {
-    const auditIso = (state.data && state.data.stats && state.data.stats.calibration_summary && state.data.stats.calibration_summary.audit_date) || "2026-11-27";
+    const auditIso = (state.data && state.data.stats && state.data.stats.calibration_summary && state.data.stats.calibration_summary.audit_date) || (state.data && state.data.generated_at) || null;
+    if (!auditIso) return;
     const days = daysBetween(auditIso);
     const activeCount = (state.data && state.data.properties && state.data.properties.length) || 0;
     const pill = document.getElementById("audit-freshness-pill");
@@ -962,7 +978,7 @@
 
   const HELD_BACK_REASONS = {
     low_confidence: ["Low confidence", "Below the High Priority bar: the evidence isn't strong enough to call it an alert."],
-    refuted: ["Ruled out by Street View", "The advert's photo didn't match the suggested house, so the house-specific finding doesn't stand."],
+    refuted: ["Suggested house ruled out", "Street View showed the suggested house isn't the advert's: by comparing the advert's outside photo where it has one, otherwise from the direction and house numbers in the advert's own Street View view. Findings from that house's records don't stand."],
     cleared: ["Cleared on checking", "Every finding was paused or cleared by later checks."],
   };
 
@@ -1195,7 +1211,7 @@
       }
 
       const marker = L.circleMarker([p.lat, p.lng], {
-        radius: isSelected ? 8.5 : (tier === "likely_illegal" || tier === "definitely_illegal" ? 7 : 6),
+        radius: isSelected ? 8.5 : (tier === "likely_illegal" ? 7 : 6),
         color: isSelected ? "#111827" : "#ffffff",
         weight: isSelected ? 2.4 : 1.5,
         fillColor: fillColor,
@@ -1230,9 +1246,6 @@
         ? ""
         : `<span class="chip ${ab.cls}" title="${esc(ab.text)}">${esc(ab.label)}</span>`;
 
-      const priorBadgeHtml = p.landlord_prior && p.landlord_prior.boosted
-        ? `<span class="chip landlord-prior-pill" title="Same landlord has other flagged properties">Portfolio Prior ×${p.landlord_prior.bayes_factor}</span>`
-        : "";
       const simBadgeHtml = p.simultaneous_room_cluster && p.simultaneous_room_cluster.simultaneous_room_count >= 3
         ? `<span class="chip purple" title="Co-occurring separate room ads by same operator at same pin">${p.simultaneous_room_cluster.simultaneous_room_count} Simultaneous Rooms</span>`
         : "";
@@ -1268,7 +1281,7 @@
           <span>Landlord: <strong>${esc(p.agent_name)}</strong>${portCount > 1 ? ` (${portCount})` : ""}</span>
           ${p.advert_last_seen ? `<span>Advert seen ${esc(fmtDate(p.advert_last_seen))}</span>` : ""}
         </div>
-        <div class="chips-row">${addrChipHtml}${p.sv_check_pending ? `<span class="chip sv-pending" title="A Street View photo check could settle the address but hasn't run yet">Street View check pending</span>` : ""}${svBadgeHtml}${priorBadgeHtml}${simBadgeHtml}${chips}</div>
+        <div class="chips-row">${addrChipHtml}${p.sv_check_pending ? `<span class="chip sv-pending" title="A Street View photo check could settle the address but hasn't run yet">Street View check pending</span>` : ""}${svBadgeHtml}${simBadgeHtml}${chips}</div>
         <div class="card-time">
           <span>${tier === "likely_illegal" ? "Classified" : "Flagged"} ${fmtDate(p.detected_at)} (${detectedDays}d ago)</span>
           <span class="chip ${regBadgeCls}">${esc(regText)}</span>
@@ -1483,7 +1496,7 @@
     const summaryNote = sv.status === "refuted_wrong_uprn" && runShown
       ? `<div class="sv-summary-box"><strong>No single house matched:</strong> the photo didn't match the first house suggested for this advert, but Street View narrowed it to the next-door houses shown above. We don't name one of them, so the location stays at street level (<strong>${esc(dispAddr)}</strong>).</div>`
       : sv.status === "refuted_wrong_uprn"
-      ? `<div class="sv-summary-box"><strong>Candidate door ruled out:</strong> Street View matching ruled out the first candidate door${sweep ? ` and compared ${sweep.houses_checked} candidate houses along the street without a clear match` : ""}, so the location stays at street level (<strong>${esc(dispAddr)}</strong>). ${(p.flag_kinds || []).some((k) => k.startsWith("no_licence_"))
+      ? `<div class="sv-summary-box"><strong>Candidate door ruled out:</strong> Street View ruled out the first candidate door${sv.has_exterior_photo ? " by photo" : " from the advert's own Street View view"}${sweep ? ` and compared ${sweep.houses_checked} candidate houses along the street without a clear match` : ""}, so the location stays at street level (<strong>${esc(dispAddr)}</strong>). ${(p.flag_kinds || []).some((k) => k.startsWith("no_licence_"))
           ? "The licence alert still stands because no building on this street holds a matching HMO licence."
           : "The remaining alert is about the advert itself, so it doesn't depend on which house it is."}</div>`
       : "";
@@ -1798,7 +1811,7 @@
     // [label, value]: every date once, here only.
     const evidenceDateLines = [
       p.advert_last_seen ? ["Advert last seen on OpenRent", `${fmtDate(p.advert_last_seen)} (${advertDays === 0 ? "today" : advertDays + "d ago"})`] : null,
-      [tier === "likely_illegal" || tier === "definitely_illegal" ? `Classified ${tierLabel}` : "Flagged High Priority", `${fmtDate(p.detected_at)} (${detectedDays}d ago)`],
+      [tier === "likely_illegal" ? `Classified ${tierLabel}` : "Flagged High Priority", `${fmtDate(p.detected_at)} (${detectedDays}d ago)`],
       ["Council register copy", p.register_snapshot_date ? `${fmtDate(p.register_snapshot_date)} (${regDaysToday}d old) · ${regStatusLabel}` : "None loaded for this area"],
       svDateStr ? [isSvMatched(p) ? (confirmBasis(p) === "number" ? "House number checked on Street View" : "Street View match confirmed") : "Street View photo check", svDateStr] : null,
     ].filter(Boolean);
@@ -1862,7 +1875,7 @@
     const evListHtml = (p.evidence || []).map((e) => `<li>${esc(e)}</li>`).join("");
 
     const monthly = Number(p.rent_pcm) || 0;
-    const annualRro = monthly ? `£${Math.round(monthly * 12).toLocaleString("en-GB")}` : "up to 12 months' rent";
+    const annualRro = monthly ? `£${Math.round(monthly * 24).toLocaleString("en-GB")}` : "up to 24 months' rent";
 
     panel.innerHTML = `
       <div class="dossier-header">
@@ -1958,7 +1971,7 @@
           <span class="chip fresh">Up to ${esc(annualRro)} rent back</span>
         </summary>
         <div class="expand-body">
-          <p>Tenants in an unlicensed HMO can claim back up to 12 months' rent through a <strong>Rent Repayment Order</strong> (about <strong>${esc(annualRro)}</strong>/yr here). Landlords cannot use a Section 21 no-fault eviction while unlicensed, and councils can fine up to £30,000.</p>
+          <p>Tenants in an unlicensed HMO can claim back up to 24 months' rent through a <strong>Rent Repayment Order</strong> (up to about <strong>${esc(annualRro)}</strong> here), and councils can impose a civil penalty of up to £40,000 (Renters' Rights Act 2025).</p>
         </div>
       </details>
     `;
@@ -2037,7 +2050,7 @@
         return {
           ...l,
           n_properties: active.length,
-          n_likely_illegal: active.filter((x) => x.verdict_tier === "likely_illegal" || x.verdict_tier === "definitely_illegal").length,
+          n_likely_illegal: active.filter((x) => x.verdict_tier === "likely_illegal").length,
           n_high_priority: active.filter((x) => x.verdict_tier === "high_priority").length,
           councils: Array.from(new Set(active.map((x) => x.council).filter((c) => c && c !== "Unresolved"))).sort(),
         };
@@ -2176,7 +2189,7 @@
       ["Adverts scanned", Number(st.total_listings_audited || 0), "checked in latest run", "accent"],
       ["Flagged by a check", published + Number(st.excluded_low_or_refuted || 0), "before confidence & register filters", "priority"],
       ["Published", published, "High Priority or Likely Illegal", "illegal"],
-      ["Likely Illegal", Number(st.likely_illegal || 0), "75%+ confidence on an active register", "illegal"],
+      ["Likely Illegal", Number(st.likely_illegal || 0), "75%+ on a legal finding, house or street settled", "illegal"],
     ];
     const max = Math.log10(Math.max(10, steps[0][1]));
     el.innerHTML = steps.map(([label, n, sub, tone], i) => {
@@ -2530,16 +2543,16 @@
     const metricsEl = document.getElementById("method-model-metrics");
     if (shadow.status === "trained_and_evaluated") {
       metricsEl.innerHTML = `
-        <div><strong>Zero-Leakage Shadow HMO Model Validation (${shadow.n_labelled} checked listings across ${shadow.n_unique_landlord_groups} landlord groups):</strong></div>
+        <div><strong>Shadow HMO model: agreement with the rule-based verdicts (${shadow.n_labelled} adverts the rules decided, across ${shadow.n_unique_landlord_groups} landlord groups, each landlord kept to one fold):</strong></div>
+        <div style="margin:4px 0 6px;">Its labels are the rules' own verdicts, not confirmed breaches, so these scores show how well it reproduces the rules, not how often it is right.</div>
         <div style="margin:4px 0 6px;">The Shadow HMO pattern never adds to other evidence. Where the usual checks already decide a property, it is shown but not counted. It only puts a property on the list when those checks got stuck (the house couldn't be pinned down, the register is missing or older than the advert, or the advert doesn't say how many people share) and the model scores the advert at ${pct(shadow.operating_threshold)} or more. The model reads only the advert's wording, price and terms; place names and postcodes are removed first.</div>
         <div class="model-bench-grid">
-          <div class="sv-metric-pill"><span>Grouped CV PR-AUC</span><strong>${gcv.pr_auc} (vs ${base.pr_auc} baseline)</strong></div>
-          <div class="sv-metric-pill"><span>Grouped CV ROC-AUC</span><strong>${gcv.roc_auc} (vs ${base.roc_auc} baseline)</strong></div>
-          <div class="sv-metric-pill"><span>LOCO Council PR-AUC</span><strong>${loco.pr_auc ?? "—"}</strong></div>
-          <div class="sv-metric-pill"><span>Precision@20 / @50</span><strong>${pct(gcv.precision_at_20)} / ${pct(gcv.precision_at_50)}</strong></div>
+          <div class="sv-metric-pill"><span>Agreement PR-AUC (grouped)</span><strong>${gcv.pr_auc} (vs ${base.pr_auc} baseline)</strong></div>
+          <div class="sv-metric-pill"><span>Agreement ROC-AUC (grouped)</span><strong>${gcv.roc_auc} (vs ${base.roc_auc} baseline)</strong></div>
+          <div class="sv-metric-pill"><span>Agreement PR-AUC, unseen council</span><strong>${loco.pr_auc ?? "—"}</strong></div>
+          <div class="sv-metric-pill"><span>Agreement in top 20 / 50</span><strong>${pct(gcv.precision_at_20)} / ${pct(gcv.precision_at_50)}</strong></div>
           <div class="sv-metric-pill"><span>Calibrated Brier / ECE</span><strong>${gcv.brier_score} / ${gcv.ece}</strong></div>
           <div class="sv-metric-pill"><span>Landlord prior (only lowers)</span><strong>mean factor ${lp.mean_bayes_factor ?? "—"} over ${lp.n_multi_property_evaluated || 0} homes</strong></div>
-          <div class="sv-metric-pill"><span>Prior LOO Brier</span><strong>${lp.loo_brier_before ?? "—"} → ${lp.loo_brier_after ?? "—"}</strong></div>
           ${fttVal.n_ftt_decisions ? `<div class="sv-metric-pill"><span>FTT RRO Streets (${fttVal.n_ftt_decisions} cases)</span><strong>${fttVal.matched_street_listings} matches (${fttVal.top_decile_enrichment ?? "—"}× lift)</strong></div>` : ""}
         </div>
       `;
@@ -2806,7 +2819,7 @@
       + `. Hover for the address; click to open it. `
       + `Bigger dots are several adverts at exactly the same spot. `
       + `The horizontal bands are real, not a drawing fault: the "rule breached" score comes from a few fixed values, one for each kind of evidence in the advert `
-      + `(a room let in a shared house, three or more signs of sharing, one sign), scaled by how sure we are which council it's in. `
+      + `(a room let in a shared house, two or more separate signs of sharing, one sign), scaled by how sure we are which council it's in and, for a missing licence, by how complete that council's register copy is. `
       + `Those values were set by hand and haven't yet been checked against what councils and reviewers find; "How we test the findings" on the About page tracks that check. `
       + `Within a band, alerts are ranked by both numbers multiplied together, so the right-house score breaks the tie.`;
     document.getElementById("scatter-legend").innerHTML = [

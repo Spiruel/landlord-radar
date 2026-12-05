@@ -146,7 +146,7 @@ RULE_CATALOG: dict[str, dict[str, str]] = {
         "statute": "Licensing of HMOs (Mandatory Conditions) Regs 2018",
         "plain_desc": (
             "Advert lists more bedrooms than the official EPC records as habitable rooms, "
-            "or floor area implies rooms below the 6.51 m² legal minimum."
+            "or floor area per bedroom suggests rooms below the 6.51 m² minimum for licensed HMOs."
         ),
     },
     "undersized_room_indicator": {
@@ -209,19 +209,23 @@ TIER_RANK: dict[str, int] = {
 TIER_META: dict[str, dict[str, str]] = {
     "likely_illegal": {
         "label": "Likely Illegal",
-        "detail": "Direct statutory breach on an active/verified register with ≥75% calibrated certainty",
+        "detail": "A legal finding about the home at 75%+ (a missing licence on a register under 180 days old, or one "
+                  "from the house's own records), with the house confirmed by Street View or no home on the street "
+                  "that could make the let legal",
     },
     "high_priority": {
         "label": "High Priority",
-        "detail": "Strong statutory breach or corroborated multi-signal breach (≥50% statutory or ≥60% multi-signal)",
+        "detail": "A legal finding at 50%+, or a supporting finding at 60%+ about a house 85%+ certain, backed by "
+                  "another finding",
     },
     "needs_review": {
         "label": "Needs Verification",
-        "detail": "Potential compliance issue requiring door-number or register verification",
+        "detail": "20%+ with an active finding; not published, kept for an officer to check the door or register",
     },
     "downgraded": {
         "label": "Downgraded / Cleared",
-        "detail": "Refuted by Street View verification or council register missing/stale (>180 days)",
+        "detail": "Below 20%, refuted (by a Street View match to a licensed house, or an exemption), or paused "
+                  "because the council register is missing or over 180 days old",
     },
 }
 
@@ -1293,7 +1297,10 @@ def _verdict_tier_for_property(
     # The Shadow HMO signature never counts as corroboration for another flag.
     conventional = [f for f in non_paused_active if f["kind"] != "shadow_hmo_indicator"]
     p_ind_conv = max((f["p_joint"] for f in conventional if f["category"] == "indicative"), default=0.0)
-    p_id_conv = conventional[0]["p_identity"] if conventional else 0.0
+    # The house certainty that goes with the strongest supporting finding (it used to be
+    # whichever finding happened to be listed first).
+    top_ind = max((f for f in conventional if f["category"] == "indicative"), key=lambda f: f["p_joint"], default=None)
+    p_id_conv = float(top_ind["p_identity"]) if top_ind is not None else 0.0
     active_licence_strong = any(
         f["category"] == "statutory"
         and f["scope"] == "licence"
@@ -1943,7 +1950,7 @@ def held_back_summary(
 def sanitise_public_payload(
     raw_data: dict[str, Any],
     *,
-    keep_tiers: tuple[str, ...] = ("definitely_illegal", "likely_illegal", "high_priority"),
+    keep_tiers: tuple[str, ...] = ("likely_illegal", "high_priority"),
     total_ew_authorities: int = TOTAL_EW_HOUSING_AUTHORITIES,
     name_map: dict[str, str] | None = None,
     used_aliases: set[str] | None = None,
@@ -1951,8 +1958,7 @@ def sanitise_public_payload(
     """Produce a public frontend payload:
     1. Removes all FOI / WhatDoTheyKnow fields.
     2. Excludes refuted, downgraded/cleared, and low-confidence review items,
-       keeping only high-confidence active flags (`likely_illegal`, `high_priority`,
-       or `definitely_illegal`).
+       keeping only the published tiers (`likely_illegal`, `high_priority`).
     3. Deterministically anonymises landlord/agent names to `<Adjective> <Noun>` labels.
     4. Adds England & Wales housing authority coverage stats.
     """
@@ -2196,6 +2202,9 @@ def sanitise_public_payload(
             sum(l["annual_rent_roll"] for l in rebuilt_landlords), 1
         )
         stats["landlord_benchmarks"]["repeat_landlords"] = len(rebuilt_landlords)
+        # The unsanitised count (before landlords were cut to the published alerts) would
+        # contradict repeat_landlords above.
+        stats["landlord_benchmarks"]["total_repeat_landlords"] = len(rebuilt_landlords)
 
     return _nonfinite_to_none(data)
 

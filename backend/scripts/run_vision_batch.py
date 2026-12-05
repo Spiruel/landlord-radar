@@ -147,7 +147,7 @@ def main() -> int:
             if needs_streetview_check(p):
                 targets.append(p)
             continue
-        if p.get("verdict_tier") not in ("definitely_illegal", "likely_illegal", "high_priority"):
+        if p.get("verdict_tier") not in ("likely_illegal", "high_priority"):
             continue
         lid = str(p["listing_id"])
         sv = p.get("sv_verification") or {}

@@ -53,7 +53,7 @@
             <span>High Priority</span>
             <strong id="cnt-priority">–</strong>
           </button>
-          <button type="button" class="tier-pill tier-flagged" data-tier="flagged" title="Every property with at least one finding. Click to browse the ones that aren't alerts: low confidence, ruled out by Street View, or cleared on checking">
+          <button type="button" class="tier-pill tier-flagged" data-tier="flagged" title="Every property with at least one finding. Click to browse the ones that aren't alerts: low confidence, suggested house ruled out by Street View, or cleared on checking">
             <span>Flagged</span>
             <strong id="cnt-flagged">–</strong>
           </button>
@@ -90,11 +90,11 @@
           <div class="list-meta-row">
             <span id="filtered-count" class="muted-count">0 properties</span>
             <div class="list-meta-actions">
-              <label class="saved-toggle" title="Show only homes where the advert's photo of the outside can be compared with Google Street View and a neighbouring house">
+              <label class="saved-toggle" title="Show only homes whose house Street View confirmed: the advert's outside photo matched it clearly better than the houses next door">
                 <input type="checkbox" id="chk-sv-only">
                 <span id="lbl-sv-only">Confirmed house</span>
               </label>
-              <label class="saved-toggle" title="Show only homes where an OpenRent exterior photo was compared against Google Street View">
+              <label class="saved-toggle" title="Show only homes where a Street View check ran: for alerts, the advert's outside photo was compared; for flagged adverts that aren't alerts, any check, by photo or from the advert's own Street View view">
                 <input type="checkbox" id="chk-sv-checked">
                 <span id="lbl-sv-checked">Street View checked</span>
               </label>
@@ -183,7 +183,7 @@
           <h3>Scale of the problem</h3>
           <ul class="sg-stat-list">
             <li><strong>~477,300 HMOs</strong> in England (458,855) and Wales (18,490). <span class="sg-src"><a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG LAHS 2024–25</a> · <a href="https://statswales.gov.wales/" target="_blank" rel="noopener">StatsWales 2024–25</a></span></li>
-            <li><strong>~38,500 (29%)</strong> of mandatory-licensable HMOs in England have no licence (~132,200 licensable vs 95,217 licensed). <span class="sg-src"><a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG LAHS 2024–25</a></span></li>
+            <li><strong>~37,000 (28%)</strong> of mandatory-licensable HMOs in England have no licence (councils' estimate of 132,246 licensable against 95,217 licensed). <span class="sg-src"><a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG LAHS 2024–25</a></span></li>
             <li><strong>22% (~1.1m)</strong> of private rented homes fail the Decent Homes Standard; 10% have a Category 1 hazard. <span class="sg-src"><a href="https://www.gov.uk/government/statistics/chapters-for-english-housing-survey-2024-to-2025-headline-findings-on-housing-quality-and-energy-efficiency/chapter-1-housing-quality" target="_blank" rel="noopener">English Housing Survey 2024–25</a></span></li>
             <li><strong>~190,500 (4.7%)</strong> of private rented homes are EPC F or G with no registered exemption. <span class="sg-src"><a href="https://assets.publishing.service.gov.uk/media/696b6c69749cbde8ccd36563/prs-mees-evaluation-final-report.pdf" target="_blank" rel="noopener">DESNZ MEES evaluation, 2026</a></span></li>
             <li><strong>115 of 252 councils</strong> brought zero landlord prosecutions in 2019–24; only <strong>51</strong> active entries sit on the national Rogue Landlord Database. <span class="sg-src"><a href="https://www.localgov.co.uk/Over-100-councils-report-not-prosecuting-rogue-landlords-/61524" target="_blank" rel="noopener">LocalGov FOI</a> · <a href="https://www.property118.com/landlord-compliance-high-as-rogue-database-shows-few-entries/" target="_blank" rel="noopener">HL15220</a></span></li>
@@ -194,7 +194,7 @@
           <h3>What it costs</h3>
           <ul class="sg-stat-list">
             <li><strong>£1.3bn–£1.6bn/year</strong> in rent paid into unlicensed mandatory HMOs in England; tenants can claim up to 24 months' rent back via Rent Repayment Orders. <span class="sg-src"><a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG LAHS 2024–25</a> · <a href="https://www.legislation.gov.uk/ukpga/2025/26/pdfs/ukpgaen_20250026_en.pdf" target="_blank" rel="noopener">Renters' Rights Act 2025</a></span></li>
-            <li><strong>£7m–£15m/year</strong> in uncollected council HMO licence fees (~38,500 HMOs × £870–£1,900 per 5-year licence). <span class="sg-src"><a href="https://www.barnet.gov.uk/housing/private-housing/property-licensing/hmo-licence-application/apply-hmo-licence/houses" target="_blank" rel="noopener">Barnet</a> · <a href="https://www.gloucester.gov.uk/housing/housing-and-multiple-occupancy-hmo/hmo-licensing-application-and-fees/" target="_blank" rel="noopener">Gloucester</a> · <a href="https://www.scambs.gov.uk/housing/houses-of-multiple-occupation-hmo/houses-in-multiple-occupation-hmo-guidance/license-fees" target="_blank" rel="noopener">South Cambs</a></span></li>
+            <li><strong>£6m–£14m/year</strong> in uncollected council HMO licence fees (~37,000 HMOs × £870–£1,900 per 5-year licence). <span class="sg-src"><a href="https://www.barnet.gov.uk/housing/private-housing/property-licensing/hmo-licence-application/apply-hmo-licence/houses" target="_blank" rel="noopener">Barnet</a> · <a href="https://www.gloucester.gov.uk/housing/housing-and-multiple-occupancy-hmo/hmo-licensing-application-and-fees/" target="_blank" rel="noopener">Gloucester</a> · <a href="https://www.scambs.gov.uk/housing/houses-of-multiple-occupation-hmo/houses-in-multiple-occupation-hmo-guidance/license-fees" target="_blank" rel="noopener">South Cambs</a></span></li>
             <li><strong>~£11m/year</strong> in issued civil penalties left uncollected (24.9% of £29.7m collected in 2023–25); statutory maximum is now £40,000. <span class="sg-src"><a href="https://www.nrla.org.uk/news/councils-letting-rogue-landlords-off-the-hook" target="_blank" rel="noopener">NRLA FOI, 2026</a> · <a href="https://www.gov.uk/government/publications/civil-penalties-under-the-renters-rights-act-2025-and-other-housing-legislation/civil-penalties-under-the-renters-rights-act-2025-and-other-housing-legislation" target="_blank" rel="noopener">GOV.UK guidance</a></span></li>
             <li><strong>£1.6bn–£3bn/year</strong> in housing benefit paid to non-decent private rentals, plus <strong>~£290m/year</strong> in first-year NHS costs from Category 1 hazards. <span class="sg-src"><a href="https://www.london.gov.uk/mayor-london-calls-national-action-new-analysis-reveals-private-landlords-receiving-billions-pounds" target="_blank" rel="noopener">GLA</a> · <a href="https://www.gov.uk/government/publications/a-fairer-private-rented-sector/a-fairer-private-rented-sector" target="_blank" rel="noopener">DLUHC</a> · <a href="https://bregroup.com/documents/d/bre-group/bre_cost-of-poor-housing-tenure-analysis-2023-pdf" target="_blank" rel="noopener">BRE 2023</a></span></li>
             <li><strong>£104m</strong> recovered by HMRC in 2024–25 from undeclared rental income. <span class="sg-src"><a href="https://propertyindustryeye.com/hmrc-nets-100m-in-landlord-tax-crackdown/" target="_blank" rel="noopener">Price Bailey FOI</a></span></li>
@@ -221,9 +221,9 @@
           <h3>How alerts are graded</h3>
           <p class="method-formula">certainty = right property × licence needed × current register</p>
           <ul class="sg-list">
-            <li><code>Likely Illegal</code> — 75%+ certainty on a register under 180 days old, with a Street View house match or every house on the street unlicensed for that size.</li>
-            <li><code>High Priority</code> — 50%+ certainty of a likely statutory breach worth officer review.</li>
-            <li>Listings below 50%, cleared, or refuted are excluded from public view.</li>
+            <li><code>Likely Illegal</code> — a legal finding about the home (a missing licence on a register under 180 days old, or a finding from the house's own records) at 75%+, with a Street View house match or no home on the street that could make the let legal. Advert wording alone never reaches this tier.</li>
+            <li><code>High Priority</code> — a legal finding at 50%+, or a supporting finding at 60%+ about a house we are 85%+ sure of, backed by at least one other finding.</li>
+            <li>Everything else is not published: <em>Needs Verification</em> (20%+ with an active finding, kept for officers to check), cleared, refuted, or paused for a missing or out-of-date register.</li>
             <li>Missing data lowers the score; listings are treated as compliant unless public records show otherwise.</li>
             <li>The "rule broken" scores are set by hand per kind of evidence and haven't yet been checked against council outcomes; the test cards below show what has been checked.</li>
           </ul>
