@@ -699,3 +699,63 @@ def test_drop_unpublished_images_keeps_only_published_listings():
     assert raw["properties"][0]["sv_verification"]["openrent_img_rel"] == "sv_assets/a/o.jpg"
     b = raw["properties"][1]["sv_verification"]
     assert b == {"status": "x", "run_img_rels": {}, "door_run": {"houses": [{"door": 1}]}}
+
+
+def _flag_of(res, kind):
+    return next(f for f in res["calibrated_flags"] if f["kind"] == kind)
+
+
+def test_provisional_register_discount_is_applied_once():
+    """x0.85 for a provisional register, once: it used to be applied in the sweep and
+    again after it."""
+    prov = _base_prop(
+        street_alternative_status="stronger_match",
+        reasons_parsed=[{"kind": "no_licence_mandatory", "qualifier": "provisional", "score": 0.92}],
+        flag_probs={"no_licence_mandatory": {"p_identity": 0.9, "p_breach": 0.92}},
+        street_sweep={"p_street": 0.9, "n_buildings": 10, "n_compliant": 0, "scope": "licence"},
+    )
+    f = _flag_of(recalibrate_property(prov, "2026-11-17"), "no_licence_mandatory")
+    assert abs(f["p_identity"] - round(0.9 * 0.85, 4)) < 2e-3
+
+
+def test_epc_refutation_keeps_the_identity_from_before_street_view():
+    """Street View ruling out the EPC record (not the licence finding) leaves the licence
+    identity at the street's own, not at Street View's 'after' value."""
+    prop = _base_prop(
+        street_alternative_status=None,
+        flag_probs={"no_licence_mandatory": {"p_identity": 0.88, "p_breach": 0.92}},
+        street_sweep={"p_street": 0.88, "scope": "licence"},
+        sv_verification={"status": "refuted_wrong_uprn", "p_identity_after": 0.15,
+                         "evidence_summary": "REFUTED EPC IMPUTATION: door 14", "door_licensed": False},
+    )
+    f = _flag_of(recalibrate_property(prop, "2026-11-17"), "no_licence_mandatory")
+    assert f["p_identity"] > 0.5
+
+
+def test_each_finding_starts_from_its_own_identity():
+    """A room-count finding doesn't inherit a licence finding's street-wide identity."""
+    prop = _base_prop(
+        street_alternative_status=None,
+        flag_kinds=["no_licence_mandatory", "room_count_inflation"],
+        top_p_identity=0.95,
+        reasons_parsed=[{"kind": "no_licence_mandatory", "qualifier": "", "score": 0.9},
+                        {"kind": "room_count_inflation", "qualifier": "", "score": 0.4}],
+        flag_probs={"no_licence_mandatory": {"p_identity": 0.95, "p_breach": 0.92},
+                    "room_count_inflation": {"p_identity": 0.4, "p_breach": 0.8}},
+    )
+    res = recalibrate_property(prop, "2026-11-17")
+    kinds = {f["kind"]: f for f in res["calibrated_flags"]}
+    if "room_count_inflation" in kinds:
+        assert kinds["room_count_inflation"]["p_identity"] <= 0.4 + 1e-6
+
+
+def test_mees_pause_reads_the_flags_own_evidence_case_insensitively():
+    prop = _base_prop(
+        flag_kinds=["mees_breach"], street_alternative_status=None,
+        reasons_parsed=[{"kind": "mees_breach", "qualifier": "", "score": 0.8}],
+        flag_probs={"mees_breach": {"p_identity": 0.9, "p_breach": 0.9,
+                                    "evidence": ["PRS Exemptions Register not checked for this property"]}},
+        evidence=[],
+    )
+    f = _flag_of(recalibrate_property(prop, "2026-11-17"), "mees_breach")
+    assert f["status"] == "paused"

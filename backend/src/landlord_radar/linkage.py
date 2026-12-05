@@ -25,6 +25,7 @@ from rapidfuzz import fuzz
 
 from .normalise import CanonAddress
 from .schema import SchemeType
+from .street_identity import P_STREET_KNOWN
 
 
 class Agreement(StrEnum):
@@ -503,13 +504,19 @@ def _street_licence_fit(
     return fit, small, p_min, largest
 
 
+def _street_identity(addr: CanonAddress) -> float:
+    """Identity when no licence on the street could cover the let: certain for a
+    numbered address, P_STREET_KNOWN for a street-only advert (is it on this street
+    at all?)."""
+    return P_STREET_KNOWN if addr.is_street_only else 1.0
+
+
 def absence_posterior(
     addr: CanonAddress,
     index: LicenceIndex,
     *,
     listing_seen: dt.date | None = None,
     plausible_dwellings: int | None = None,
-    register_completeness: float = 0.97,
     licensed_share_of_hmo_stock: float = 0.55,
     licences: dict | None = None,
     occupants: int | None = None,
@@ -520,13 +527,15 @@ def absence_posterior(
 ) -> AbsenceEvidence:
     """Posterior that the advertised property holds no licence.
 
-    ``register_completeness`` accounts for licences the council holds but did
-    not publish or export correctly; it caps how confident absence can make us.
-    It does **not** account for the register simply being older than the
-    listing - that is a different failure mode with a different remedy, and is
-    handled below as a hard gate (``stale``) rather than folded into this
-    probability. See CLAUDE.md invariant 5: never assert absence of a licence
-    past the register snapshot date.
+    ``p_unlicensed`` here is about identity only: how sure we are that the home is
+    one the register lookup covered. Licences the council holds but our copy lacks
+    (export omissions) are applied once, later, by calibration from each register's
+    measured completeness (constants.p_unlicensed_given_not_found); an earlier
+    version also put a flat 0.97 here and so counted them twice. Nor does it
+    account for the register being older than the listing - that is a different
+    failure mode with a different remedy, handled below as a hard gate (``stale``).
+    See CLAUDE.md invariant 5: never assert absence of a licence past the register
+    snapshot date.
 
     ``licensed_share_of_hmo_stock`` is the base rate used when the property
     cannot be pinned to a building: HMO-sized lets are far more likely to be
@@ -611,7 +620,8 @@ def absence_posterior(
         reasoning = (
             "No licence exists anywhere on this street in the register, so "
             "the listing is unlicensed regardless of which building it is. "
-            "Remaining doubt is register completeness, not identification."
+            "Remaining doubt is whether the advert's street is right, and how "
+            "complete the register copy is (applied at calibration)."
         )
         if no_coverage:
             reasoning = (
@@ -630,7 +640,7 @@ def absence_posterior(
         return AbsenceEvidence(
             licences_on_street=0,
             plausible_dwellings=plausible_dwellings,
-            p_unlicensed=round(register_completeness, 4),
+            p_unlicensed=_street_identity(addr),
             reasoning=reasoning,
             is_street_level_only=False,
             stale=stale,
@@ -663,7 +673,7 @@ def absence_posterior(
             return AbsenceEvidence(
                 licences_on_street=n_lic,
                 plausible_dwellings=plausible_dwellings,
-                p_unlicensed=round(register_completeness, 4),
+                p_unlicensed=_street_identity(addr),
                 reasoning=(
                     f"Every licensed house on this street ({small}) is licensed for fewer people than "
                     f"this advert offers (largest: {largest}). The let is unlicensed, or, if it is one "

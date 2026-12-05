@@ -26,6 +26,7 @@ from typing import Any
 import duckdb
 import pandas as pd
 
+from .constants import DISTRICT_COUNCIL_MAJORITY, REGISTER_MAX_AGE_DAYS
 from landlord_radar.address_checks import pin_agrees
 from landlord_radar.sv_assets import (
     copy_published_assets,
@@ -82,7 +83,8 @@ from .calibration import (
     recalibrate_payload,
     sanitise_public_payload,
 )
-from .street_identity import fitted_r, holder_matches_advertiser, plausible, street_let_groups
+from .normalise import normalise_address
+from .street_identity import P_STREET_KNOWN, fitted_r, holder_matches_advertiser, plausible, street_let_groups
 from .text_rules import detect_hmo_statutory_exemption
 from .schema import Tenure
 from .store import (
@@ -455,13 +457,21 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
     flag_probs_by_id: dict[str, dict[str, dict[str, float]]] = defaultdict(dict)
     try:
         q = ",".join("?" * len(run_ids))
-        for lid_, kind_, pid_, pbr_ in conn.execute(
-            f"SELECT listing_id, kind, max_by(p_identity, p_joint), max_by(p_breach, p_joint) "
-            f"FROM flags WHERE run_id IN ({q}) GROUP BY 1, 2",
+        for lid_, kind_, pid_, pbr_, ev_ in conn.execute(
+            f"SELECT listing_id, kind, max_by(p_identity, p_joint), max_by(p_breach, p_joint), "
+            f"max_by(evidence, p_joint) FROM flags WHERE run_id IN ({q}) GROUP BY 1, 2",
             run_ids,
         ).fetchall():
             if pid_ is not None and pbr_ is not None:
-                flag_probs_by_id[str(lid_)][str(kind_)] = {"p_identity": float(pid_), "p_breach": float(pbr_)}
+                entry: dict[str, Any] = {"p_identity": float(pid_), "p_breach": float(pbr_)}
+                if kind_ == "mees_breach" and ev_:
+                    # Its own evidence, for calibration's exemption and band checks.
+                    try:
+                        parsed = json.loads(ev_)
+                        entry["evidence"] = [str(x) for x in parsed] if isinstance(parsed, list) else [str(ev_)]
+                    except (TypeError, ValueError):
+                        entry["evidence"] = [str(ev_)]
+                flag_probs_by_id[str(lid_)][str(kind_)] = entry
     except Exception:
         flag_probs_by_id = defaultdict(dict)
 
@@ -1112,8 +1122,20 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             fpec_doors = [cand.door_id for cand in plaus if any(_clears(cand, k) for k in addr_flags)]
             holder_doors = [c.door_id for c in plaus if c.door_id in fpec_doors
                             and any(holder_matches_advertiser(h, agent) for h in c.holders)]
+            # Where the sweep starts. For a street-only advert's licence finding, the only
+            # question before the sweep is whether the street is right (P_STREET_KNOWN):
+            # triage's own number there is a base rate of licensing, which the sweep's
+            # weighing replaces. Otherwise, the address-dependent findings' own identity as
+            # triage scored it, never the value after a Street View check (calibration
+            # applies those itself).
+            own_ids = [v["p_identity"] for k, v in flag_probs_by_id.get(lid, {}).items() if k in addr_flags]
+            sweep_is_licence = any(k.startswith("no_licence_") for k in addr_flags)
+            street_only = normalise_address(str(row.get("address_raw") or "")).is_street_only
+            p_street_sweep = (P_STREET_KNOWN if (sweep_is_licence and street_only)
+                              else (max(own_ids) if own_ids else p_id))
+            p_id = p_street_sweep
             street_sweep = {
-                "p_street": round(p_id, 4),  # identity before the sweep: calibration starts here
+                "p_street": round(p_street_sweep, 4),  # identity before the sweep: calibration starts here
                 "n_buildings": len(candidates),
                 "n_plausible": len(plaus),
                 "n_compliant": len(fpec_doors),
@@ -1452,7 +1474,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             "n_licences": n_lic_total,
             "n_hmo_licences": n_hmo_lic,
             "age_days": age_d,
-            "is_stale": bool(age_d is not None and age_d > 180),
+            "is_stale": bool(age_d is not None and age_d > REGISTER_MAX_AGE_DAYS),
             "schemes": sorted(schemes_by_council.get(council_name, [])),
             "scheme_counts": c_counts,
             "expected_hmos": expected_hmos_for_council(council_name, expected_hmos_data),
@@ -5803,7 +5825,7 @@ class _CouncilResolver:
             [street_key, ow],
         ).fetchall()
         total = sum(int(r[1]) for r in rows)
-        return str(rows[0][0]) if rows and total and int(rows[0][1]) / total >= 0.97 else None
+        return str(rows[0][0]) if rows and total and int(rows[0][1]) / total >= DISTRICT_COUNCIL_MAJORITY else None
 
     def _outward(self, ow: str) -> str | None:
         if ow not in self._ow:
@@ -5812,7 +5834,7 @@ class _CouncilResolver:
                 [f"{ow} %"],
             ).fetchall()
             total = sum(int(r[1]) for r in rows)
-            self._ow[ow] = str(rows[0][0]) if rows and total and int(rows[0][1]) / total >= 0.97 else None
+            self._ow[ow] = str(rows[0][0]) if rows and total and int(rows[0][1]) / total >= DISTRICT_COUNCIL_MAJORITY else None
         return self._ow[ow]
 
     def resolve(self, outward: str | None, inward: str | None, street_key: str | None = None) -> str | None:

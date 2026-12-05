@@ -19,6 +19,7 @@ from typing import Any
 
 from uidgen.data import adjectives as _UIDGEN_ADJECTIVES, nouns as _UIDGEN_NOUNS
 
+from landlord_radar.constants import NATIONAL_UNLICENSED_SHARE, REGISTER_MAX_AGE_DAYS, p_unlicensed_given_not_found
 from landlord_radar.normalise import display_address, display_street, normalise_address
 from landlord_radar.street_identity import street_identity
 from landlord_radar.sv_assets import public_door_run, short_house_label
@@ -244,7 +245,7 @@ def register_freshness_survival(
     if not council or council == "Unresolved" or not snapshot_date or age_days is None:
         return 0.0, "missing"
     age = max(0, int(age_days))
-    if age > 180:
+    if age > REGISTER_MAX_AGE_DAYS:
         return 0.0, "stale"
     survival = round(math.exp(-FRESHNESS_LAMBDA_PER_DAY * age), 4)
     if age <= 30:
@@ -705,7 +706,6 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
     top_p_id = float(p.get("top_p_identity") or 0.0)
     top_p_br = float(p.get("top_p_breach") or 0.0)
     max_p_joint = float(p.get("max_p_joint") or 0.0)
-    has_blind_spot = bool(p.get("has_closer_non_epc_uprn"))
     council = p.get("council") or "Unresolved"
     evasion_score = p.get("evasion_score")
 
@@ -773,6 +773,10 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
         is_prov_flag = "provisional" in qualifier.lower()
 
         stored = flag_probs.get(kind)
+        # Each finding starts from its own identity as triage scored it, so one finding
+        # doesn't inherit another's (a licence finding's street-wide confidence isn't a
+        # room-count finding's). top_p_identity is only a fallback for older payloads.
+        own_id = float(stored["p_identity"]) if stored is not None and stored.get("p_identity") is not None else top_p_id
         if stored is not None and kind != "shadow_hmo_indicator":
             # The flag's own breach probability as triage scored it.
             p_breach = round(_clamp(float(stored["p_breach"]), 0.0, 0.95), 4)
@@ -845,13 +849,16 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 and not is_prov_flag
                 and (n_checked is None or n_checked > 0)
             )
+            # Identity is built in one order, each step once: the street sweep or Street
+            # View, then the photo's probabilities over the houses it viewed, then the
+            # provisional-register discount (x0.85) last.
             if solid_sweep:
                 if n_checked is not None and n_checked > 0:
                     p_id_eff, _ = bayesian_street_identity_posterior(
                         p_street, n_checked, 0, scope="licence", is_provisional=False
                     )
                 else:
-                    p_id_eff = max(top_p_id, 0.92)
+                    p_id_eff = max(p_street, 0.92)
                 if sv_status == "refuted_wrong_uprn" and not sv_epc_refutation:
                     # Candidate frontage did not match; cap at 0.85 to reflect residual
                     # geocoding risk that the OpenRent pin fell near an adjacent street.
@@ -859,15 +866,16 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             elif sv_status == "confirmed_match":
                 # Knowing the house raises the licence finding only once that house has
                 # actually been looked up on the register and isn't there.
-                p_id_eff = max(top_p_id, 0.95) if sv.get("door_licensed") is False else top_p_id
+                p_id_eff = max(own_id, 0.95) if sv.get("door_licensed") is False else own_id
                 vsi = view_set_identity(sv, p_conf=p_id_eff, kind=kind, scope=scope)
                 if vsi is not None:
                     p_id_eff, identity_note = vsi
             elif sv_epc_refutation:
                 # Street View ruled out the EPC record, not the licence finding: the door
                 # it points at was checked against the register (door_licensed) and is
-                # not on it, so the licence evidence stands as it was.
-                p_id_eff = top_p_id
+                # not on it, so the licence evidence stands as it was: the identity from
+                # before the check (and the sweep, if one ran), not the refuted house's.
+                p_id_eff = p_street
             elif sv_status == "refuted_wrong_uprn":
                 sv_after = sv.get("p_identity_after")
                 p_id_eff = float(sv_after) if sv_after is not None else 0.15
@@ -875,21 +883,25 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 eff_n = n_checked if (n_checked is not None and n_checked > 0) else 20
                 eff_k = k_comp if k_comp > 0 else 1
                 p_id_eff, _ = bayesian_street_identity_posterior(
-                    p_street, eff_n, eff_k, scope="licence", is_provisional=is_prov_flag,
+                    p_street, eff_n, eff_k, scope="licence", is_provisional=False,
                     holder_matches=n_holder, competing_lets=n_competing,
                 )
+            elif street_alt == "stronger_match":
+                # No compliant home on the street, but the register is provisional: the
+                # street's own confidence, not promoted (the discount comes below).
+                p_id_eff = p_street
             else:
-                p_id_eff = top_p_id
-
-            if is_prov_flag and not solid_sweep:
-                p_id_eff *= 0.85
+                p_id_eff = own_id
 
             if sv_status != "confirmed_match":
-                cl = vision_posterior_identity(sv, p_old=p_id_eff, p_in_set=top_p_id, requirement="unlicensed")
+                cl = vision_posterior_identity(sv, p_old=p_id_eff, p_in_set=p_street, requirement="unlicensed")
                 if cl is not None:
-                    # A stale register makes "none of them is licensed" provisional too. The
-                    # photo's probabilities can lower a finding as well as raise it.
-                    p_id_eff, identity_note = cl[0] * (0.85 if is_prov_flag else 1.0), cl[1]
+                    # The photo's probabilities can lower a finding as well as raise it.
+                    p_id_eff, identity_note = cl[0], cl[1]
+
+            if is_prov_flag:
+                # A provisional register makes "none of them is licensed" provisional too.
+                p_id_eff *= 0.85
 
             sol = p.get("street_over_licence")
             if sol and solid_sweep and kind.startswith("no_licence_"):
@@ -909,19 +921,24 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 scheme = "mandatory" if kind == "no_licence_mandatory" else "other"
                 comp = register_completeness(council, registers, scheme)
                 if comp is not None and comp < 1.0:
-                    p_breach = round(p_breach * comp, 4)
+                    f_c = p_unlicensed_given_not_found(comp)
+                    p_breach = round(p_breach * f_c, 4)
                     identity_note = ((identity_note + " ") if identity_note else "") + (
                         f"Our copy of {council}'s register holds about {comp:.0%} of the licences it should, going "
-                        "by the council's own count and by gaps in the licences' issue dates, so this finding "
-                        "is scaled down by the same share.")
+                        "by the council's own count and by gaps in the licences' issue dates. With about "
+                        f"{NATIONAL_UNLICENSED_SHARE:.0%} of licensable HMOs in England unlicensed, a home missing "
+                        f"from a copy that complete is unlicensed about {f_c:.0%} of the time, so this finding "
+                        "is scaled by that.")
                 elif comp is None and registers is not None and council in registers:
                     comp = default_completeness(registers)
                     if comp is not None and comp < 1.0:
-                        p_breach = round(p_breach * comp, 4)
+                        f_c = p_unlicensed_given_not_found(comp)
+                        p_breach = round(p_breach * f_c, 4)
                         identity_note = ((identity_note + " ") if identity_note else "") + (
                             f"We can't measure how complete our copy of {council}'s register is, so it is assumed "
-                            f"to hold {comp:.0%} of the council's licences (the median where we can measure it), "
-                            "and this finding is scaled down by the same share.")
+                            f"to hold {comp:.0%} of the council's licences (the median where we can measure it). "
+                            f"A home missing from a copy that complete is unlicensed about {f_c:.0%} of the time, "
+                            "so this finding is scaled by that.")
             if paused_reason is not None:
                 pass
             elif register_status == "missing":
@@ -949,8 +966,8 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             cl = None
             if kind == "mees_breach" and sv_status != "confirmed_match":
                 cl = vision_posterior_identity(
-                    sv, p_old=0.05 if sv_status == "refuted_wrong_uprn" else top_p_id,
-                    p_in_set=top_p_id, requirement="below_e",
+                    sv, p_old=0.05 if sv_status == "refuted_wrong_uprn" else own_id,
+                    p_in_set=own_id, requirement="below_e",
                 )
             if cl is not None:
                 # Weighted by the photo's probabilities over the houses viewed, so the MEES
@@ -966,28 +983,30 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                     "belongs to a different door."
                 )
             elif sv_status == "confirmed_match":
-                p_id_eff = max(top_p_id, 0.95)
+                p_id_eff = max(own_id, 0.95)
                 vsi = view_set_identity(sv, p_conf=p_id_eff, kind=kind, scope=scope)
                 if vsi is not None:
                     p_id_eff, identity_note = vsi
             else:
-                p_id_eff = top_p_id
-                if has_blind_spot:
-                    p_id_eff *= 0.88
-                if street_alt == "weaker_match":
+                # A closer UPRN with no EPC (has_blind_spot) is surfaced, not scored:
+                # uprn.geo_match_epc measured a discount for it as an over-correction.
+                p_id_eff = own_id
+                if street_alt == "weaker_match" and (p.get("street_sweep") or {}).get("scope") == "door":
                     eff_n = n_checked if (n_checked is not None and n_checked > 0) else 20
                     eff_k = k_comp if k_comp > 0 else 1
                     p_id_eff, _ = bayesian_street_identity_posterior(
-                        p_street if p_street != top_p_id else p_id_eff, eff_n, eff_k, scope="door",
-                        is_provisional=is_prov_flag,
+                        own_id, eff_n, eff_k, scope="door", is_provisional=False,
                     )
 
         if kind == "mees_breach":
-            ev_text = " ".join(str(x) for x in p.get("evidence") or [])
-            if "Exemptions register NOT checked" in ev_text and not paused_reason:
+            # This finding's own evidence (stored per flag by the export), not the top
+            # flag's; matched case-insensitively, as triage writes "not checked".
+            own_ev = (stored or {}).get("evidence") if stored is not None else None
+            ev_text = " ".join(str(x) for x in (own_ev if own_ev else (p.get("evidence") or []))).lower()
+            if "exemptions register not checked" in ev_text and not paused_reason:
                 # A registered exemption would defeat the finding, so it waits for that check.
                 paused_reason = "Paused: the MEES exemptions register hasn't been checked for this home."
-            if "does NOT match the matched record's band" in ev_text:
+            if "does not match the matched record's band" in ev_text:
                 # The advert's own EPC band contradicts the record: maybe not this house.
                 p_id_eff = min(p_id_eff, 0.5)
                 identity_note = ("The advert's own EPC band doesn't match the matched record's, "
@@ -1719,7 +1738,7 @@ def _compute_authority_coverage(
             age = max(0, (ref_day - dt.date.fromisoformat(snap)).days)
         except ValueError:
             age = 9999
-        if age <= 180:
+        if age <= REGISTER_MAX_AGE_DAYS:
             active_councils += 1
             if est is not None:
                 active_expected_hmos += int(est)

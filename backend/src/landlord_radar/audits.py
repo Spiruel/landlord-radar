@@ -21,7 +21,7 @@ The question each one answers:
   the same address parser and street lookup. Any that land on a "street with no
   licences" would be falsely called unlicensed.
 * Expected rates. The share of large lets flagged, per council and overall, against
-  the national estimate of unlicensed licensable HMOs (MHCLG LAHS 2023-24: ~29%).
+  the national estimate of unlicensed licensable HMOs (MHCLG LAHS 2024-25: 28%; landlord_radar.constants).
   The published share must sit below it (we publish only the confident ones); a
   council far above it points at a register problem, not a crime wave.
 * Confounders. Flag rates by street size, house-number knowledge, bedrooms, register
@@ -37,7 +37,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-NATIONAL_UNLICENSED_SHARE = 0.29  # LAHS 2023-24: licensable HMOs without a licence (283 councils)
+from .constants import DISTRICT_COUNCIL_MAJORITY, LAHS_YEAR, NATIONAL_UNLICENSED_SHARE
+
 
 LIMITS = {
     "negative_control_max_rate": 0.0,        # findings that must never happen
@@ -145,7 +146,7 @@ def attach_council(conn, df: pd.DataFrame) -> pd.DataFrame:
         SELECT ow, arg_max(council, n), max(n) / sum(n) FROM t GROUP BY 1
         """
     ).fetchall()
-    by_ow = {o: c for o, c, share in ow if share >= 0.97}
+    by_ow = {o: c for o, c, share in ow if share >= DISTRICT_COUNCIL_MAJORITY}
     res = _CouncilResolver(conn)
     cache: dict[tuple, str | None] = {}
     out = []
@@ -1329,14 +1330,14 @@ def public_summary(report: dict[str, Any], pin: dict[str, Any] | None = None) ->
         pub = er.get("published") or {}
         card(G3, "national_rate", "Alert rate against the national gap",
              "Is the share of homes we flag believable?",
-             "About 29% of licensable HMOs in England are thought to be unlicensed (MHCLG local authority "
-             "housing statistics). We publish only confident findings, so our share must sit well below that. "
+             f"About {NATIONAL_UNLICENSED_SHARE:.0%} of licensable HMOs in England are thought to be unlicensed "
+             f"(MHCLG local authority housing statistics, {LAHS_YEAR}). We publish only confident findings, so our share must sit well below that. "
              "A council far above it points at a broken register, not a crime wave.",
              f"{_pct(pub.get('rate'))} of large lets are published as alerts; {_pct(er['mandatory_strong']['rate'])} "
              "have a strong internal signal.",
-             "Publishing stops if the published share passes 29%, or one council's strong share passes 60%.",
+             f"Publishing stops if the published share passes {NATIONAL_UNLICENSED_SHARE:.0%}, or one council's strong share passes 60%.",
              "pass" if pub.get("ok", True) and all(r.get("ok", True) for r in er.get("by_council", [])) else "fail",
-             gate=True, bars=[_bar("Unlicensed (England, estimate)", er["national_unlicensed_share"], "muted", "≈29%"),
+             gate=True, bars=[_bar("Unlicensed (England, estimate)", er["national_unlicensed_share"], "muted", f"≈{NATIONAL_UNLICENSED_SHARE:.0%}"),
                               _bar("Strong internal signal", er["mandatory_strong"]["rate"], "priority"),
                               _bar("Published alerts", pub.get("rate"), "illegal")])
     if pin:

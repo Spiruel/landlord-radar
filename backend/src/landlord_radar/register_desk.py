@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .constants import REGISTER_MAX_AGE_DAYS
 from landlord_radar.metastreet import (
     ALL_REGISTERS,
     CAPTURE_FORMAT,
@@ -42,7 +43,7 @@ from landlord_radar.metastreet import (
 
 UPLOAD_SUFFIXES = (".csv", ".xlsx", ".xls", ".pdf")
 FRESH_DAYS = 30  # a register newer than this isn't offered as "next"
-PAUSE_DAYS = 180
+PAUSE_DAYS = REGISTER_MAX_AGE_DAYS
 
 
 def slugify(name: str) -> str:

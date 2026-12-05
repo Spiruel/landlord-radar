@@ -51,8 +51,9 @@ def test_scoring_uses_the_measured_completeness_for_every_licence_finding():
                  flag_probs={"no_licence_mandatory": {"p_breach": 0.92}, "no_licence_selective": {"p_breach": 0.6}})
     res = recalibrate_property(_base_prop(council="Bristol, City of", **flags), "2026-11-17", {"Bristol, City of": reg})
     f = {x["kind"]: x for x in res["calibrated_flags"]}
-    assert abs(f["no_licence_mandatory"]["p_breach"] - 0.92 * 0.9) < 1e-3
-    assert abs(f["no_licence_selective"]["p_breach"] - 0.6 * 0.8) < 1e-3
+    from landlord_radar.constants import p_unlicensed_given_not_found as f_c
+    assert abs(f["no_licence_mandatory"]["p_breach"] - 0.92 * f_c(0.9)) < 1e-3
+    assert abs(f["no_licence_selective"]["p_breach"] - 0.6 * f_c(0.8)) < 1e-3
 
 
 def test_load_expected_hmos_combines_england_and_wales_totals():

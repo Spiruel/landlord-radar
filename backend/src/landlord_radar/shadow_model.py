@@ -31,6 +31,7 @@ from sklearn.model_selection import LeaveOneGroupOut, StratifiedGroupKFold
 from sklearn.preprocessing import StandardScaler
 from scipy import sparse
 
+from .constants import REGISTER_MAX_AGE_DAYS
 from .normalise import normalise_address
 from .openrent import extract_listing_id, parse_price
 from .room_aggregation import aggregate_simultaneous_room_ads
@@ -626,7 +627,7 @@ def train_evaluate_and_score_shadow_model(
                 for k in flag_kinds
             )
             reg_age = rec.get("register_age_days")
-            active_reg = reg_age is None or int(reg_age) <= 180
+            active_reg = reg_age is None or int(reg_age) <= REGISTER_MAX_AGE_DAYS
             max_hmo_score = max(
                 (
                     float(r.get("score") or 0.0)

@@ -105,8 +105,31 @@ def test_incomplete_register_scales_down_a_missing_mandatory_licence():
     prop = _base_prop(council="Birmingham", flag_probs={"no_licence_mandatory": {"p_identity": 0.99, "p_breach": 0.92}})
     res = recalibrate_property(prop, "2026-11-17", regs)
     f = _flag(res, "no_licence_mandatory")
-    assert abs(f["p_breach"] - round(0.92 * 1293 / 2437, 4)) < 1e-3
+    # Bayes, not a straight multiply: a licensed home is missing from a copy holding c
+    # of the licences with probability 1 - c; an unlicensed one always is.
+    from landlord_radar.constants import p_unlicensed_given_not_found
+    c = round(1293 / 2437, 4)
+    assert abs(f["p_breach"] - round(0.92 * p_unlicensed_given_not_found(c), 4)) < 1e-3
+    assert f["p_breach"] < 0.92 * c  # stricter than the old straight scaling at this completeness
     assert res["verdict_tier"] != "likely_illegal"
+
+
+def test_completeness_is_counted_once():
+    """The street lookup's identity no longer carries a flat 0.97 for register omissions;
+    calibration applies the measured completeness once."""
+    from landlord_radar.constants import p_unlicensed_given_not_found
+    from landlord_radar.linkage import LicenceIndex, absence_posterior
+    from landlord_radar.normalise import normalise_address
+    from landlord_radar.street_identity import P_STREET_KNOWN
+
+    idx = LicenceIndex()
+    idx.add("X", normalise_address("4 Other Road, Liverpool L7 1AA"))
+    numbered = absence_posterior(normalise_address("12 Empress Road, Liverpool L7 2BB"), idx, street_known=True)
+    assert numbered.licences_on_street == 0 and numbered.p_unlicensed == 1.0
+    street = absence_posterior(normalise_address("Empress Road, Liverpool L7"), idx, street_known=True)
+    assert street.p_unlicensed == P_STREET_KNOWN
+    assert p_unlicensed_given_not_found(1.0) == 1.0
+    assert 0.92 < p_unlicensed_given_not_found(0.97) < 0.94
 
 
 def test_building_named_advert_sees_the_blocks_licences():

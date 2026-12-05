@@ -1353,7 +1353,7 @@ def test_triage_listing_geo_derived_absence_flag_when_no_licence_at_resolved_add
         f for f in result.flags if f.kind is FlagKind.NO_LICENCE_MANDATORY and f.geo_matched
     ]
     assert len(geo_absence_flags) == 1
-    assert geo_absence_flags[0].p_identity == pytest.approx(0.9 * 0.97, rel=1e-2)  # 0.97 = register_completeness
+    assert geo_absence_flags[0].p_identity == pytest.approx(0.9, rel=1e-2)  # completeness is applied at calibration, not here
 
 
 def test_triage_listing_no_geo_derived_flags_without_a_geo_match():
