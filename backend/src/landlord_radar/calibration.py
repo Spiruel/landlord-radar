@@ -113,11 +113,36 @@ RULE_CATALOG: dict[str, dict[str, str]] = {
         "category": "advisory",
         "family": "equality",
         "scope": "advert",
-        "label": "Blanket Benefit Ban ('No DSS')",
-        "statute": "Equality Act 2010, s.19",
+        "label": "Blanket Ban on Tenants on Benefits or with Children",
+        "statute": "Renters' Rights Act 2025 ss.33-34 (from 1 May 2026); Equality Act 2010, s.19 before",
         "plain_desc": (
-            "Advert text applies a blanket refusal to Housing Benefit or Universal Credit claimants, "
-            "which courts have ruled unlawful indirect discrimination."
+            "Advert text refuses tenants on benefits ('No DSS') or with children. From 1 May 2026 the "
+            "Renters' Rights Act bans both (civil penalty up to £7,000); before then courts had ruled "
+            "blanket benefit bans unlawful indirect discrimination."
+        ),
+    },
+    "rental_bidding": {
+        "category": "advisory",
+        "family": "advert_terms",
+        "scope": "advert",
+        "label": "Invites Offers Above the Rent",
+        "statute": "Renters' Rights Act 2025 s.56(3)(a) (from 1 May 2026)",
+        "plain_desc": (
+            "The advert invites offers above its stated rent ('offers over', 'best offer'). From 1 May "
+            "2026 landlords and agents must state one rent and not invite or accept more (civil penalty "
+            "up to £7,000, s.57)."
+        ),
+    },
+    "rent_in_advance": {
+        "category": "advisory",
+        "family": "advert_terms",
+        "scope": "advert",
+        "label": "Asks for Months of Rent Up Front",
+        "statute": "Renters' Rights Act 2025 ss.8-9 (from 1 May 2026)",
+        "plain_desc": (
+            "The advert asks for several months' rent before the tenancy. From 1 May 2026 rent paid "
+            "before the tenancy is a prohibited payment under the Tenant Fees Act 2019, and terms making "
+            "rent due in advance have no effect."
         ),
     },
     "lapsed_licence": {

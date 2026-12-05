@@ -54,7 +54,7 @@ LIMITS = {
 STATUTORY_KINDS = (
     "no_licence_mandatory", "no_licence_additional", "no_licence_selective", "over_occupancy",
     "lapsed_licence", "mees_breach", "prohibited_fee", "excessive_deposit", "excessive_holding_deposit",
-    "discriminatory_terms",
+    "discriminatory_terms", "rental_bidding", "rent_in_advance",
 )
 
 

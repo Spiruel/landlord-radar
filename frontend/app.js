@@ -1580,7 +1580,14 @@
         "Rooms that meet the 6.51 m² minimum for one adult despite the low rent. A cheap room is a warning sign, not a measurement.",
       ],
       discriminatory_terms: [
-        "Affordability checked case by case rather than a blanket refusal of tenants on benefits (Equality Act 2010, s.19; indirect discrimination can be justified only as a proportionate means to a legitimate aim).",
+        "Seen before 1 May 2026, and affordability checked case by case rather than a blanket refusal of tenants on benefits (Equality Act 2010, s.19; indirect discrimination can be justified only as a proportionate means to a legitimate aim).",
+        "From 1 May 2026: insurance or mortgage terms that bar children or benefit claimants, where the Renters' Rights Act's own exceptions apply (ss.33-35).",
+      ],
+      rental_bidding: [
+        "The words don't invite more than the stated rent (for example \"offers\" about the move-in date). Accepting the advertised rent is lawful.",
+      ],
+      rent_in_advance: [
+        "The rent is asked for after the tenancy starts, or it is only the first rent payment allowed before the tenancy (Housing Act 1988 s.4B(2)).",
       ],
     };
     const kinds = Array.from(new Set((p.calibrated_flags || [])

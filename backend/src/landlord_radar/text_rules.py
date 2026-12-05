@@ -163,11 +163,52 @@ def check_holding_deposit(listing: Listing) -> list[Flag]:
     ]
 
 
+# Renters' Rights Act 2025 provisions on advertising and letting, in force in England
+# from 1 May 2026 (Commencement No. 2 Regulations 2026, SI 2026/421, regs 2-3).
+RRA_IN_FORCE = dt.date(2026, 5, 1)
+
+_CHILDREN_PATTERNS: list[tuple[str, str]] = [
+    (r"\bno\s+(?:children|kids)\b", "no children"),
+    (r"\bnot\s+suitable\s+for\s+(?:children|kids)\b", "not suitable for children"),
+    (r"\b(?:adults?|no\s+one\s+under\s+18)\s+only\b", "adults only"),
+]
+
+
+def _rra_in_force(listing: Listing) -> bool:
+    seen = listing.seen.date() if isinstance(listing.seen, dt.datetime) else listing.seen
+    return seen is not None and seen >= RRA_IN_FORCE
+
+
 def check_discriminatory_terms(listing: Listing) -> list[Flag]:
+    """Blanket refusals of tenants on benefits, or (from 1 May 2026) with children.
+
+    From 1 May 2026 the Renters' Rights Act 2025 forbids a landlord or agent to bar
+    enquiries, viewings or tenancies because a child would live with or visit the tenant
+    (s.33) or because the tenant claims benefits (s.34), or to apply a practice that makes
+    them less likely to rent (civil penalty up to £7,000, s.40). The bare publisher of
+    someone else's advert is carved out (ss.33(3)(a)(i), 34(3)(a)(i)), but an OpenRent
+    advert is written by the landlord or agent letting the home. Before then only the
+    Equality Act route existed: county court rulings in 2020 held blanket "No DSS" to be
+    indirect discrimination, not appellate authority."""
     hits = _matches(listing.description, _DSS_PATTERNS)
+    kids = _matches(listing.description, _CHILDREN_PATTERNS) if _rra_in_force(listing) else []
     soft = _matches(listing.description, _SOFT_EXCLUSION_PATTERNS)
     flags: list[Flag] = []
-    if hits:
+    if (hits or kids) and _rra_in_force(listing):
+        sections = [s for s, h in (("s.33 (children)", kids), ("s.34 (benefits)", hits)) if h]
+        flags.append(
+            Flag(
+                listing_id=listing.listing_id,
+                kind=FlagKind.DISCRIMINATORY_TERMS,
+                p_identity=1.0,
+                p_breach=0.85,
+                severity=Severity.REVIEW,
+                evidence=[f"Blanket exclusion in the advert: {', '.join(hits + kids)}",
+                          "Seen on or after 1 May 2026, when the Renters' Rights Act 2025 bans it."],
+                statute=f"Renters' Rights Act 2025 {' and '.join(sections)}; civil penalty s.40",
+            )
+        )
+    elif hits:
         flags.append(
             Flag(
                 listing_id=listing.listing_id,
@@ -196,6 +237,70 @@ def check_discriminatory_terms(listing: Listing) -> list[Flag]:
             )
         )
     return flags
+
+
+_BIDDING_PATTERNS: list[tuple[str, str]] = [
+    (r"\boffers?\s+(?:over|above|in\s+excess\s+of|exceeding)\s+£", "offers over a stated rent"),
+    (r"\b(?:best|highest)\s+(?:offers?|bids?|bidder)\b", "best or highest offer"),
+    (r"\bo\.?i\.?e\.?o\b", "offers in excess of"),
+    (r"\b(?:bidding|bids?)\s+(?:war|process|welcome|invited)\b", "invites bids"),
+]
+
+
+def check_rental_bidding(listing: Listing) -> list[Flag]:
+    """Inviting offers above the advertised rent, from 1 May 2026.
+
+    Renters' Rights Act 2025 s.56(3)(a): a landlord or anyone acting for them must not
+    invite or encourage offers of rent above the rent the advert states (s.56(2) makes
+    stating one a requirement). Civil penalty up to £7,000, s.57."""
+    if not _rra_in_force(listing):
+        return []
+    hits = _matches(listing.description, _BIDDING_PATTERNS)
+    if not hits:
+        return []
+    return [Flag(
+        listing_id=listing.listing_id, kind=FlagKind.RENTAL_BIDDING, p_identity=1.0, p_breach=0.80,
+        severity=Severity.REVIEW,
+        evidence=[f"The advert invites offers: {', '.join(hits)}",
+                  "Seen on or after 1 May 2026, when the Renters' Rights Act 2025 bans rental bidding."],
+        statute="Renters' Rights Act 2025 s.56(3)(a); civil penalty s.57",
+    )]
+
+
+_NUM_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+              "ten": 10, "eleven": 11, "twelve": 12}
+_ADVANCE_RE = re.compile(
+    r"\b(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+months?'?s?\s+"
+    r"(?:of\s+)?rent\s+(?:paid\s+|payable\s+|required\s+)?(?:in\s+advance|up\s*front|upfront)\b"
+    r"|\b(?:full\s+(?:year|term)'?s?|annual|year'?s)\s+rent\s+(?:paid\s+|payable\s+)?(?:in\s+advance|up\s*front|upfront)\b",
+    re.IGNORECASE)
+
+
+def check_rent_in_advance(listing: Listing) -> list[Flag]:
+    """Asks for more than a month's rent before the tenancy, from 1 May 2026.
+
+    Renters' Rights Act 2025 s.9 makes rent paid before the tenancy is entered into a
+    prohibited payment under the Tenant Fees Act 2019 (new s.5A, Sch 1 para 1(1A)), and
+    s.8 inserts Housing Act 1988 s.4B, under which a term making rent due in advance has
+    no effect beyond the initial rent permitted before the tenancy. An advert asking for
+    several months up front asks for what can no longer be required."""
+    if not _rra_in_force(listing):
+        return []
+    m = _ADVANCE_RE.search(listing.description or "")
+    if not m:
+        return []
+    if m.group(1):
+        n = _NUM_WORDS.get(m.group(1).lower()) or int(m.group(1))
+        if n < 2:
+            return []
+    return [Flag(
+        listing_id=listing.listing_id, kind=FlagKind.RENT_IN_ADVANCE, p_identity=1.0, p_breach=0.70,
+        severity=Severity.REVIEW,
+        evidence=[f"The advert asks for rent up front: \"{m.group(0)}\"",
+                  "Seen on or after 1 May 2026, when the Renters' Rights Act 2025 limits rent in advance."],
+        statute=("Renters' Rights Act 2025 ss.8-9 (Housing Act 1988 s.4B; Tenant Fees Act 2019 s.5A, "
+                 "Sch 1 para 1(1A))"),
+    )]
 
 
 # ---------------------------------------------------------------------------
@@ -274,6 +379,8 @@ ALL_TEXT_RULES = (
     check_deposit_cap,
     check_holding_deposit,
     check_discriminatory_terms,
+    check_rental_bidding,
+    check_rent_in_advance,
 )
 
 

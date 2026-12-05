@@ -168,6 +168,8 @@ class FlagKind(StrEnum):
     EXCESSIVE_DEPOSIT = "excessive_deposit"
     EXCESSIVE_HOLDING_DEPOSIT = "excessive_holding_deposit"
     DISCRIMINATORY_TERMS = "discriminatory_terms"
+    RENTAL_BIDDING = "rental_bidding"
+    RENT_IN_ADVANCE = "rent_in_advance"
     ROOM_COUNT_INFLATION = "room_count_inflation"
     UNDERSIZED_ROOM_INDICATOR = "undersized_room_indicator"
     SHADOW_HMO_INDICATOR = "shadow_hmo_indicator"

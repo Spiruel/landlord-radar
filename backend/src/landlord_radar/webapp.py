@@ -264,27 +264,54 @@ GLOSSARY_ITEMS: list[dict[str, str]] = [
     },
     {
         "key": "discriminatory_terms",
-        "label": "Refuses Benefit Claimants ('No DSS' Wording)",
-        "short_label": "Refuses Benefit Claimants ('No DSS')",
+        "label": "Refuses Tenants on Benefits or with Children",
+        "short_label": "Refuses Benefits / Children",
         "badge_class": "tag-dss",
         "plain_summary": (
-            "The advert text explicitly turns away people who receive Universal Credit or Housing Benefit "
-            "(using phrases like 'No DSS' or 'No Housing Benefit'). UK courts have ruled that blanket bans "
-            "on benefit claimants unlawfully discriminate against women and disabled renters."
+            "The advert turns away people who claim Universal Credit or Housing Benefit ('No DSS'), or "
+            "families with children ('no children'). Since 1 May 2026 the Renters' Rights Act 2025 bans "
+            "both. Before then, courts had ruled blanket benefit bans unlawful indirect discrimination."
         ),
         "tenant_guidance": (
-            "Save a screenshot of the advert wording. Blanket 'No DSS' policies can be challenged under the "
-            "Equality Act 2010 with support from Shelter, Citizens Advice, or local renter unions."
+            "Save a screenshot of the advert wording and report it to the council, which can fine a landlord "
+            "or agent up to £7,000. Shelter and Citizens Advice can help."
         ),
-        "statute": "Equality Act 2010 ss.19 & 33 (Indirect Sex & Disability Discrimination)",
+        "statute": ("Renters' Rights Act 2025 s.33 (children), s.34 (benefits), civil penalty s.40, from "
+                    "1 May 2026; Equality Act 2010 s.19 before then"),
         "summary": (
-            "Advert text contains explicit blanket exclusions of benefit recipients ('No DSS', 'No Universal "
-            "Credit', 'No Housing Benefit'). UK courts (e.g. York / Bromford county court rulings) have held "
-            "blanket 'No DSS' bans to constitute unlawful indirect discrimination against women and disabled tenants."
+            "Advert text contains blanket exclusions of benefit claimants ('No DSS', 'No Universal Credit') "
+            "or of children ('no children', 'adults only'). Children are checked only from 1 May 2026."
         ),
-        "enforcement": (
-            "Actionable under the Equality Act 2010; also prohibited under the Renters' Rights rental discrimination provisions."
+        "enforcement": "Council civil penalty up to £7,000 (RRA 2025 s.40); before May 2026, the Equality Act 2010.",
+    },
+    {
+        "key": "rental_bidding",
+        "label": "Invites Offers Above the Rent",
+        "short_label": "Rental Bidding",
+        "badge_class": "tag-dss",
+        "plain_summary": (
+            "The advert invites offers above its rent ('offers over £...', 'best offer'). Since 1 May 2026 "
+            "a landlord or agent must state one rent and must not invite or accept more."
         ),
+        "tenant_guidance": "You only have to pay the advertised rent. Report bidding to the council.",
+        "statute": "Renters' Rights Act 2025 s.56(3)(a); civil penalty up to £7,000, s.57",
+        "summary": "Advert text invites offers above the stated rent, in an advert seen from 1 May 2026.",
+        "enforcement": "Council civil penalty up to £7,000 (s.57).",
+    },
+    {
+        "key": "rent_in_advance",
+        "label": "Asks for Months of Rent Up Front",
+        "short_label": "Rent Up Front",
+        "badge_class": "tag-dss",
+        "plain_summary": (
+            "The advert asks for two or more months' rent before the tenancy. Since 1 May 2026 rent paid "
+            "before a tenancy starts is a prohibited payment, and terms making rent due in advance have no effect."
+        ),
+        "tenant_guidance": "Don't pay months up front. A prohibited payment can be recovered; the council enforces.",
+        "statute": ("Renters' Rights Act 2025 s.8 (Housing Act 1988 s.4B) and s.9 (Tenant Fees Act 2019 s.5A, "
+                    "Sch 1 para 1(1A))"),
+        "summary": "Advert text asks for two or more months' rent in advance, in an advert seen from 1 May 2026.",
+        "enforcement": "Tenant Fees Act 2019 enforcement by the council (ss.6-10 as amended).",
     },
     {
         "key": "undersized_room_indicator",
