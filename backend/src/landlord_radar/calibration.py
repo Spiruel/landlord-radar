@@ -1445,10 +1445,11 @@ def _shadow_role(
     return ("indicative" if shadow_flag is not None else None), reasons
 
 
-# Only the top tier is published: a finding at least this likely on numbers that are
-# measured where they can be and lean towards the landlord where they can't. "High
-# priority" (from 0.50) stays in the local review queue.
-PUBLISH_MIN_P_STATUTORY = 0.75
+# Only the top tier is published: more likely than not illegal (the balance of
+# probabilities) on numbers measured where they can be and taken at the end that
+# favours the landlord, with a licence finding on a street where no home could make the
+# let legal. Everything else stays in the local review queue.
+PUBLISH_MIN_P_STATUTORY = 0.50
 PUBLISHED_TIERS: tuple[str, ...] = ("likely_illegal",)
 
 

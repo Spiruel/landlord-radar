@@ -67,7 +67,12 @@ def test_larger_or_unsized_licence_on_the_street_explains_the_advert():
         assert doors == ["4"]
 
 
-def test_street_of_smaller_licences_uses_the_weaker_of_the_two_offences():
+MEASURED_CAPS = {"routes": {"licence": {"lo": 0.67}, "house": {"lo": 0.0}, "confirmed": {"lo": 0.38}}}
+
+
+def test_street_of_smaller_licences_uses_the_weaker_of_the_two_offences(monkeypatch):
+    import landlord_radar.identity_fit as idf
+    monkeypatch.setattr(idf, "load_fit", lambda path=None: MEASURED_CAPS)
     sol = {"doors": ["4", "10"], "n": 2, "largest": 5, "basis": "permitted persons", "p_breach": 0.55}
     plain = recalibrate_property(_base_prop(), "2026-11-17")
     either = recalibrate_property(_base_prop(street_over_licence=sol), "2026-11-17")
@@ -85,7 +90,9 @@ def _confirmed(size, beds):
     return _base_prop(bedrooms=beds, sv_verification=sv)
 
 
-def test_confirmed_licensed_house_is_checked_against_its_licence_size():
+def test_confirmed_licensed_house_is_checked_against_its_licence_size(monkeypatch):
+    import landlord_radar.identity_fit as idf
+    monkeypatch.setattr(idf, "load_fit", lambda path=None: MEASURED_CAPS)
     res = recalibrate_property(_confirmed({"units": 1, "max_persons": 4, "licensed_rooms": None}, 7), "2026-11-17")
     kinds = {f["kind"]: f for f in res["calibrated_flags"]}
     assert "no_licence_mandatory" not in kinds  # it is licensed

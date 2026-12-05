@@ -1,0 +1,29 @@
+{
+ "fitted_at": "2026-12-05",
+ "routes": {
+  "licence": {
+   "k": 112,
+   "n": 151,
+   "rate": 0.7417,
+   "lo": 0.6665,
+   "hi": 0.8049,
+   "note": "Street View photo checks of licence findings: the house it lands on is not licensed."
+  },
+  "confirmed": {
+   "k": 4,
+   "n": 5,
+   "rate": 0.8,
+   "lo": 0.3755,
+   "hi": 0.9638,
+   "note": "Street View confirmations of adverts whose house is known from labelled photos."
+  },
+  "house": {
+   "k": 0,
+   "n": 0,
+   "rate": null,
+   "lo": 0.0,
+   "hi": null,
+   "note": "Not measurable yet (see scripts/fit_identity.py): no credit until confirmed."
+  }
+ }
+}

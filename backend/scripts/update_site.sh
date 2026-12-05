@@ -14,6 +14,7 @@
 #      (+ pull-registers and sync_wdtk_registers.py with --registers)
 #   2. run_openrent_pipeline.py             load listings and registers into data/landlord_radar.duckdb
 #      fit_register_staleness.py            each council's export lag and grant rate (register_staleness)
+#      fit_identity.py                      how often each kind of finding names the right house (identity_fit)
 #   3. run_vision_batch.py --only-unverified --street-sweep
 #                                           Street View on alerts not yet checked; ends by rebuilding
 #                                           frontend/api/v1 (the static API) and pruning unreferenced sv_assets
@@ -72,6 +73,9 @@ uv run python scripts/run_openrent_pipeline.py --epc-csv data/epc --resolve-coun
 # How fast each council's "no licence" ages (export lag, grant rate): refit from the
 # registers just loaded, before calibration reads it.
 uv run python scripts/fit_register_staleness.py > /dev/null
+# How often each kind of finding names the right house, from the Street View checks so far;
+# calibration caps identity at the cautious end of it.
+uv run python scripts/fit_identity.py
 
 if [ "$VISION" = 1 ]; then
   step "3. Street View batch (new alerts) + rebuild site data"
