@@ -13,9 +13,10 @@ citation is not actionable by a reviewer.
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 
-from .schema import Flag, FlagKind, Listing, Severity
+from .schema import Flag, FlagKind, Listing, Severity, Tenure
 
 # ---------------------------------------------------------------------------
 # Tenant Fees Act 2019: prohibited payments
@@ -210,10 +211,38 @@ def check_discriminatory_terms(listing: Listing) -> list[Flag]:
 MEES_FLOOR_BANDS = {"F", "G"}
 
 
+EPC_VALID_YEARS = 10
+_EPC_NOT_REQUIRED_RE = re.compile(r"\bEPC\s*(?:is\s*)?not\s*required\b", re.IGNORECASE)
+
+
+def mees_applies(listing: Listing, lodgement_date: dt.date | None = None) -> tuple[bool, str | None]:
+    """Whether the MEES regulations can bite on this let at all, and why not if they can't.
+
+    The 2015 Regulations apply to a property let on a relevant tenancy that is legally
+    required to have an EPC (reg 20, by way of the Energy Performance of Buildings
+    (England and Wales) Regulations 2012). A room let on its own in a shared house is not
+    a building or building unit and needs no EPC, and the advert saying "EPC not required"
+    says the same. An EPC more than ten years old is no longer valid: a new letting needs
+    a new one, which may rate better, so an old band F/G is not evidence of a breach now.
+    This is not an exemption (those are registered on the PRS Exemptions Register, which
+    is checked separately): it is whether the rules apply in the first place."""
+    if listing.tenure is Tenure.ROOM_ONLY:
+        return False, "A room let on its own needs no EPC, so the MEES rules don't apply to it."
+    if _EPC_NOT_REQUIRED_RE.search(listing.description or ""):
+        return False, "The advert says no EPC is required, so the MEES rules don't apply to it."
+    if lodgement_date is not None and listing.seen is not None:
+        if (listing.seen - lodgement_date).days > EPC_VALID_YEARS * 365.25:
+            return False, (f"The EPC was lodged {lodgement_date.isoformat()}, over {EPC_VALID_YEARS} years before "
+                           "the advert: it has expired, and a new letting needs a new one.")
+    return True, None
+
+
 def check_mees(listing: Listing, *, exempt_uprns: set[str] | None = None,
                uprn: str | None = None) -> list[Flag]:
     band = (listing.epc_band or "").strip().upper()[:1]
     if band not in MEES_FLOOR_BANDS:
+        return []
+    if not mees_applies(listing)[0]:
         return []
     if exempt_uprns and uprn and uprn in exempt_uprns:
         return []

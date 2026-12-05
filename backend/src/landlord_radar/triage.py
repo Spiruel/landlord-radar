@@ -18,7 +18,7 @@ from .address_checks import pin_agrees
 from .licensing import Designation, Requirement, infer_households, required_licences
 from .linkage import AbsenceEvidence, LicenceIndex, MatchScore, absence_posterior, licence_occupancy_test  # noqa: F401
 from .schema import EpcRecord, Flag, FlagKind, Licence, Listing, Severity, SchemeType, Tenure
-from .text_rules import MEES_FLOOR_BANDS, run_text_rules
+from .text_rules import MEES_FLOOR_BANDS, mees_applies, run_text_rules
 
 if TYPE_CHECKING:
     from .epc import EpcStreetMatch
@@ -493,6 +493,8 @@ def check_mees_epc(
     band = (epc.current_band or "").strip().upper()[:1]
     if band not in MEES_FLOOR_BANDS:
         return []
+    if not mees_applies(listing, epc.lodgement_date)[0]:
+        return []  # a room let, "EPC not required", or an expired EPC: the rules don't apply
     if exempt_uprns and epc.uprn and epc.uprn in exempt_uprns:
         return []
     exemption_note = (
@@ -1378,7 +1380,17 @@ def street_level_discrepancy_flags(
             days_stale_group = max((_effective_seen(l) - snap_date).days for l in deduped)
             if days_stale_group > max_stale_days:
                 continue
-        n = len(deduped)
+        # Homes advertised at the same time: a licensed house re-let months apart by two
+        # agents is one home at a time, so the count is the most homes live on any one day
+        # (each home's window from its first sighting to its last).
+        windows = []
+        for members in cand_groups.values():
+            windows.append((min(_effective_seen(l) for l in members), max(l.seen for l in members)))
+        events = sorted([(a, 0) for a, _ in windows] + [(b, 1) for _, b in windows])
+        live = n = 0
+        for _, end in events:
+            live = live - 1 if end else live + 1
+            n = max(n, live)
         # Only licences that can cover an HMO: a selective licence can't (s.85(1)).
         m = sum(1 for lid in index.on_street(group[0].address)
                 if not (licences is not None and lid in licences
@@ -1463,8 +1475,9 @@ def street_level_discrepancy_flags(
                             f"{n - shortfall} HMO licence(s) exist for that street in the register - "
                             f"at least {shortfall} must be unlicensed, though not necessarily this one."
                             + stale_note + portfolio_note,
-                            f"This listing carries a {p_identity:.0%} chance of being among the "
-                            "unlicensed subset." + reweight_note,
+                            f"On this count alone, before the street-wide check of every home, a "
+                            f"{p_identity:.0%} share of the unlicensed lets falls on this advert."
+                            + reweight_note,
                             req.reason,
                         ],
                         statute=req.statute + "; offence under s.72(1) Housing Act 2004",

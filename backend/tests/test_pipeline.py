@@ -2044,3 +2044,33 @@ def test_street_combinations_does_not_clear_mandatory_hmo_with_selective_licence
     assert flag.kind.value == "no_licence_mandatory"
     assert street_alternatives([sel_only_bldg], [flag.kind.value], listing.bedrooms)[1] == []
     assert street_alternatives([hmo_bldg], [flag.kind.value], listing.bedrooms)[1] == ["72"]
+
+
+def test_mees_applies_only_where_an_epc_is_required_and_valid():
+    """Not an exemption: whether the MEES rules apply at all. A room let on its own needs
+    no EPC; an advert saying "EPC not required" says so; an EPC over ten years old has
+    expired and a new letting needs a new one."""
+    from landlord_radar.text_rules import mees_applies
+
+    whole = _listing(listing_id="W", bedrooms=3, tenure=Tenure.WHOLE_PROPERTY, description="Three bed house.")
+    assert mees_applies(whole)[0]
+    assert not mees_applies(_listing(listing_id="R", bedrooms=5, tenure=Tenure.ROOM_ONLY))[0]
+    assert not mees_applies(_listing(listing_id="N", bedrooms=3, tenure=Tenure.WHOLE_PROPERTY,
+                                     description="Features: EPC Not Required: Shared Accommodation"))[0]
+    old = whole.seen - dt.timedelta(days=11 * 365)
+    assert not mees_applies(whole, old)[0] and mees_applies(whole, whole.seen - dt.timedelta(days=3 * 365))[0]
+
+
+def test_street_count_counts_homes_live_at_the_same_time():
+    """One licence on the street and two HMO adverts months apart: one home at a time,
+    so no shortfall. Live together, one of them must be unlicensed."""
+    idx = _index("1 Example Road, Leeds, LS6 1AA")
+    street_addr = normalise_address("Example Road, Leeds LS6")
+    a = _listing(listing_id="A", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=street_addr, agent="Ann B.",
+                 description="Five bed house share, bills included, pppw.", seen=dt.date(2026, 3, 1))
+    b = _listing(listing_id="B", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=street_addr, agent="Carl D.",
+                 description="Six bed house share, bills included, pppw.", seen=dt.date(2026, 9, 1))
+    first = {"A": dt.date(2026, 2, 1), "B": dt.date(2026, 8, 1)}
+    assert street_level_discrepancy_flags([a, b], idx, [], first_seen_by_id=first) == []
+    first_overlap = {"A": dt.date(2026, 2, 1), "B": dt.date(2026, 2, 15)}
+    assert street_level_discrepancy_flags([a, b], idx, [], first_seen_by_id=first_overlap)
