@@ -981,6 +981,7 @@
     low_confidence: ["Low confidence", "Below the High Priority bar: the evidence isn't strong enough to call it an alert."],
     refuted: ["Suggested house ruled out", "Street View showed the suggested house isn't the advert's: by comparing the advert's outside photo where it has one, otherwise from the direction and house numbers in the advert's own Street View view. Findings from that house's records don't stand."],
     cleared: ["Cleared on checking", "Every finding was paused or cleared by later checks."],
+    duplicate: ["Same home, advertised again", "Another advert for this home (the same words or photos, or an overlapping advertiser name) is the one shown as an alert."],
   };
 
   // Flagged properties that aren't alerts. Published lean (no photos or evidence), so they

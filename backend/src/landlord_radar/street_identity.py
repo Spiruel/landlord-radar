@@ -339,8 +339,67 @@ def possibly_same_home(x: dict[str, Any], y: dict[str, Any]) -> bool:
     bx, by = x.get("bedrooms"), y.get("bedrooms")
     if bx is not None and by is not None and bx != by:
         return False
-    return names_overlap(x.get("landlord"), y.get("landlord")) or photos_overlap(
-        x.get("photo_hashes"), y.get("photo_hashes"))
+    return (names_overlap(x.get("landlord"), y.get("landlord"))
+            or photos_overlap(x.get("photo_hashes"), y.get("photo_hashes"))
+            or same_text(x.get("text_hash"), y.get("text_hash")))
+
+
+def same_text(a: str | None, b: str | None) -> bool:
+    """Word-for-word the same advert text (advert_text_hash), a copy like a shared photo."""
+    return bool(a) and a == b
+
+
+def advert_text_hash(text: str | None) -> str | None:
+    """Fingerprint of an advert's words (case, spacing and punctuation ignored), or None
+    for text too short to say two adverts are copies of each other."""
+    words = re.findall(r"[a-z0-9]+", str(text or "").lower())
+    if len(" ".join(words)) < 60:
+        return None
+    import hashlib
+    return hashlib.sha1(" ".join(words).encode()).hexdigest()[:16]
+
+
+def duplicate_homes(props: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """Adverts on one street that are one home published more than once: {kept id: [the
+    other ids]}. Same home means sizes agree and the photos or words are copies, or (two
+    different names) the names overlap. One landlord's adverts need copied photos or words:
+    a landlord can let two homes of one size on a street. The map pin plays no part. The
+    kept advert is the one with the highest confidence. Each prop: {"id", "street",
+    "landlord", "bedrooms", "photo_hashes", "text_hash", "p"}."""
+    by_street: dict[Any, list[dict[str, Any]]] = {}
+    for x in props:
+        if x.get("street"):
+            by_street.setdefault(x["street"], []).append(x)
+    parent: dict[str, str] = {}
+
+    def find(a: str) -> str:
+        while parent.get(a, a) != a:
+            a = parent[a]
+        return a
+
+    for xs in by_street.values():
+        for i, x in enumerate(xs):
+            for y in xs[i + 1:]:
+                bx, by = x.get("bedrooms"), y.get("bedrooms")
+                if bx is not None and by is not None and bx != by:
+                    continue
+                copied = (photos_overlap(x.get("photo_hashes"), y.get("photo_hashes"))
+                          or same_text(x.get("text_hash"), y.get("text_hash")))
+                names = (x.get("landlord") != y.get("landlord")
+                         and names_overlap(x.get("landlord"), y.get("landlord")))
+                if copied or names:
+                    parent[find(x["id"])] = find(y["id"])
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for x in props:
+        if x["id"] in parent or any(v == x["id"] for v in parent.values()):
+            groups.setdefault(find(x["id"]), []).append(x)
+    out: dict[str, list[str]] = {}
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        keep = max(members, key=lambda m: (float(m.get("p") or 0.0), str(m["id"])))
+        out[keep["id"]] = sorted(m["id"] for m in members if m is not keep)
+    return out
 
 
 def street_let_groups(lets: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -359,7 +418,7 @@ def street_let_groups(lets: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                             let's landlord holding the licence
 
     Lets with no landlord name, never live alongside a let by a different landlord, or
-    possibly the same home as every such let (names or photos overlap:
+    possibly the same home as every such let (names, photos or words overlap:
     possibly_same_home), are left out: there's
     nothing to say they are different homes. A group holds only lets that are pairwise
     separate, so a let that could be another's home is not counted twice.

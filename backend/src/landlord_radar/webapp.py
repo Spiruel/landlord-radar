@@ -86,6 +86,8 @@ from .calibration import (
 from .normalise import normalise_address
 from .advert_photos import load_hashes as load_photo_hashes
 from .street_identity import (
+    advert_text_hash,
+    duplicate_homes,
     P_STREET_KNOWN, fitted_r, holder_matches_advertiser, licence_counts, street_alternatives, street_let_groups,
 )
 from .text_rules import detect_hmo_statutory_exemption
@@ -1276,6 +1278,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             "epc_btn_text": epc_btn_text,
             "hmo_exemption_code": ex_code,
             "hmo_exemption_reason": ex_reason,
+            "advert_text_hash": advert_text_hash(desc_val),
         })
 
     # Separate lets on the same street at the same time (street_identity, scenario 3):
@@ -1297,8 +1300,25 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             "capacity": sw.get("compliant_capacity") or {},
             "bedrooms": p.get("bedrooms"),
             "photo_hashes": photo_hashes.get(str(p["listing_id"])),
+            "text_hash": p.get("advert_text_hash"),
         })
+    # One home advertised more than once (two accounts, copied words or photos): publish
+    # it once, with the other adverts' ids, so it isn't counted as two homes or two
+    # landlords' breaches (street_identity.duplicate_homes).
+    dups = duplicate_homes([
+        {"id": p["listing_id"], "street": (p.get("street_key"), str(p.get("postcode_outward") or "").upper()),
+         "landlord": None if p.get("agent_name") in (None, "", "Unattributed Agent") else p.get("agent_name"),
+         "bedrooms": p.get("bedrooms"), "photo_hashes": photo_hashes.get(str(p["listing_id"])),
+         "text_hash": p.get("advert_text_hash"), "p": p.get("max_p_joint")}
+        for p in properties_list if p.get("street_key")])
+    dup_of = {other: kept for kept, others in dups.items() for other in others}
+    for p in properties_list:
+        if p["listing_id"] in dups:
+            p["also_advertised_as"] = dups[p["listing_id"]]
+        if p["listing_id"] in dup_of:
+            p["duplicate_of"] = dup_of[p["listing_id"]]
     for lets in by_street.values():
+        lets[:] = [x for x in lets if x["id"] not in dup_of]
         if len(lets) < 2:
             continue
         groups = street_let_groups(lets)

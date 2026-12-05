@@ -1980,7 +1980,8 @@ def held_back_summary(
     """A flagged property that isn't a public alert, cut down to what a list and a map pin
     need: no photos, Street View, evidence text or EPC details. `reason` is why it was held
     back: "low_confidence" (below the High Priority bar), "refuted" (Street View ruled the
-    suggested house out) or "cleared" (checks paused or cleared every finding)."""
+    suggested house out), "cleared" (checks paused or cleared every finding) or
+    "duplicate" (the same home, published under another of its adverts)."""
     # The rules it tripped, including any a Street View refutation later struck out.
     kinds = sorted(
         {str(f.get("kind")) for f in (p.get("calibrated_flags") or []) if f.get("kind")}
@@ -2141,6 +2142,10 @@ def sanitise_public_payload(
         # about the advert, and the address is shown only at street level.
         if sv.get("status") == "refuted_wrong_uprn" and float(p.get("p_statutory") or 0.0) < 0.50 and not is_shadow_lead:
             held_back.append(held_back_summary(p, "refuted", name_map, used_aliases))
+            continue
+        if p.get("duplicate_of"):
+            # The same home is published once, under the advert kept (also_advertised_as).
+            held_back.append(held_back_summary(p, "duplicate", name_map, used_aliases))
             continue
         if p.get("verdict_tier") not in keep_tiers:
             held_back.append(held_back_summary(p, "low_confidence", name_map, used_aliases))

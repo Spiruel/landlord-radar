@@ -183,3 +183,27 @@ def test_dhash_survives_resizing_and_tells_photos_apart():
     ImageDraw.Draw(b).ellipse((200, 20, 390, 120), fill="black")
     assert photos_overlap([dhash(a)], [dhash(a.resize((200, 150)))])
     assert not photos_overlap([dhash(a)], [dhash(b)])
+
+
+def test_one_home_advertised_twice_is_published_once():
+    from landlord_radar.street_identity import advert_text_hash, duplicate_homes
+
+    text = "Large double room in a friendly shared house, bills included, close to the station and shops."
+    h = advert_text_hash(text)
+    assert h == advert_text_hash(text.upper().replace(",", "")) and advert_text_hash("Room.") is None
+
+    def prop(i, landlord, beds=5, th=None, photos=None, p=0.6, street=("katherine rd", "E6")):
+        return {"id": i, "street": street, "landlord": landlord, "bedrooms": beds,
+                "text_hash": th, "photo_hashes": photos, "p": p}
+
+    # Two accounts, word-for-word the same advert: one home, kept at the higher confidence.
+    assert duplicate_homes([prop("a", "Ann B.", th=h, p=0.6), prop("b", "Carl D.", th=h, p=0.7)]) == {"b": ["a"]}
+    # Same photo, different words.
+    assert duplicate_homes([prop("a", "Ann B.", photos=[5]), prop("b", "Carl D.", photos=[4])]) != {}
+    # Overlapping names of two accounts.
+    assert duplicate_homes([prop("a", "Ann B."), prop("b", "Ann Bell")]) != {}
+    # One landlord, two homes of one size on a street, nothing copied: two homes.
+    assert duplicate_homes([prop("a", "Ann B."), prop("b", "Ann B.")]) == {}
+    # Copies but different sizes, or different streets: not merged.
+    assert duplicate_homes([prop("a", "Ann B.", th=h), prop("b", "Carl D.", beds=7, th=h)]) == {}
+    assert duplicate_homes([prop("a", "Ann B.", th=h), prop("b", "Carl D.", th=h, street=("grange rd", "E13"))]) == {}
