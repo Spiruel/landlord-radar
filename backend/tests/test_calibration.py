@@ -208,7 +208,9 @@ def test_sanitise_public_payload_anonymises_removes_foi_and_filters_tiers():
         "generated_at": "2026-11-17T00:00:00",
         "properties": [p_illegal_1, p_illegal_2, p_review, p_refuted],
         "landlords": [{"agent_name": "Jane Doe", "n_properties": 2}],
-        "clusters": [{"cluster_id": "listing:1", "canonical_name": "Jane Doe", "member_names": "Jane Doe, J. Doe"}],
+        "clusters": [{"cluster_id": "listing:1", "canonical_name": "Jane Doe", "member_names": "Jane Doe, J. Doe",
+                      "n_flagged_listings": 9, "councils": "Liverpool, Leeds"}],
+        "stats": {"landlord_benchmarks": {"total_portfolio_properties": 40, "cohort_median_rent_per_bed": 117.0}},
         "registers": [
             {"council": "Liverpool", "snapshot_date": "2026-11-17", "n_licences": 2831},
             {"council": "Stockport", "snapshot_date": "2026-04-10", "n_licences": 134},
@@ -256,6 +258,12 @@ def test_sanitise_public_payload_anonymises_removes_foi_and_filters_tiers():
 
     assert len(pub["landlords"]) == 1
     assert pub["landlords"][0]["agent_name"] == alias_1
+    # Aggregates count published alerts only, not held-back adverts.
+    (cl,) = pub["clusters"]
+    assert cl["n_flagged_listings"] == 2 and cl["councils"] == "Liverpool"
+    bench = pub["stats"]["landlord_benchmarks"]
+    assert "cohort_median_rent_per_bed" not in bench
+    assert bench["total_portfolio_properties"] == sum(l["n_properties"] for l in pub["landlords"])
     cov = pub["stats"]["authority_coverage"]
     assert cov["total_ew_authorities"] == TOTAL_EW_HOUSING_AUTHORITIES
     assert cov["indexed_councils"] == 2

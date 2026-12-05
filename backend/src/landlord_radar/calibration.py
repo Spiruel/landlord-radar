@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import re
+import statistics
 import urllib.parse
 from collections import Counter
 from pathlib import Path
@@ -2307,7 +2308,17 @@ def sanitise_public_payload(
             c["cluster_id"] = f"alias:{canon_alias}"
         c["canonical_name"] = canon_alias
         c["member_names"] = ", ".join(dict.fromkeys(members))
+        # Counts from the published alerts only: the raw ones count held-back adverts
+        # and name councils where nothing is published.
+        names = {canon_alias, *members}
+        cprops = [p for p in kept_props if p.get("agent_name") in names]
+        c["n_flagged_listings"] = len(cprops)
+        c["n_strong_flags"] = sum(1 for p in cprops if p.get("severity") == "strong")
+        c["max_p_joint"] = round(max((p.get("max_p_joint") or 0.0 for p in cprops), default=0.0), 4)
+        c["councils"] = ", ".join(sorted({p["council"] for p in cprops
+                                          if p.get("council") and p["council"] != "Unresolved"}))
         public_clusters.append(c)
+    public_clusters.sort(key=lambda x: (-x["n_flagged_listings"], -x["n_strong_flags"], -x["max_p_joint"]))
 
     data["properties"] = kept_props
     data["held_back"] = held_back
@@ -2331,15 +2342,32 @@ def sanitise_public_payload(
     }
     stats["authority_coverage"] = coverage
     if isinstance(stats.get("landlord_benchmarks"), dict):
-        stats["landlord_benchmarks"]["total_annual_rro"] = round(
-            sum(l["annual_rent_roll"] for l in rebuilt_landlords), 1
-        )
-        stats["landlord_benchmarks"]["repeat_landlords"] = len(rebuilt_landlords)
-        # The unsanitised count (before landlords were cut to the published alerts) would
-        # contradict repeat_landlords above.
-        stats["landlord_benchmarks"]["total_repeat_landlords"] = len(rebuilt_landlords)
+        stats["landlord_benchmarks"] = _published_benchmarks(kept_props, rebuilt_landlords)
 
     return _nonfinite_to_none(data)
+
+
+def _published_benchmarks(props: list[dict[str, Any]], landlords: list[dict[str, Any]]) -> dict[str, Any]:
+    """The landlord benchmarks, over the published alerts and the landlords rebuilt from
+    them; the raw ones counted held-back adverts. No rent per bedroom: a room advert's
+    rent is one room's, so dividing it by the house's bedrooms means nothing."""
+    n = len(props)
+    beds = [p["bedrooms"] for p in props if p.get("bedrooms")]
+    return {
+        "total_repeat_landlords": len(landlords),
+        "repeat_landlords": len(landlords),
+        "total_portfolio_properties": sum(l.get("n_properties") or 0 for l in landlords),
+        "total_annual_rro": round(sum(l.get("annual_rent_roll") or 0 for l in landlords), 1),
+        "median_span_km": (round(float(statistics.median([l.get("max_span_km") or 0 for l in landlords])), 1)
+                           if landlords else None),
+        "multi_council_pct": (round(sum(1 for l in landlords if l.get("is_multi_council")) / len(landlords) * 100, 1)
+                              if landlords else None),
+        "cohort_room_inflation_pct": (round(sum(1 for p in props if "room_count_inflation" in (p.get("flag_kinds") or []))
+                                            / n * 100, 1) if n else None),
+        "cohort_shadow_hmo_pct": (round(sum(1 for p in props if "shadow_hmo_indicator" in (p.get("flag_kinds") or []))
+                                        / n * 100, 1) if n else None),
+        "cohort_mean_bedrooms": round(float(statistics.mean(beds)), 1) if beds else None,
+    }
 
 
 def _nonfinite_to_none(obj: Any) -> Any:
