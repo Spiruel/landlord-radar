@@ -358,7 +358,7 @@ def main() -> None:
         for lid, d in conn.execute("SELECT listing_id, min(seen) FROM listings GROUP BY 1").fetchall()
         if d is not None
     }
-    sibling_sharing_by_id = build_home_sharing_evidence(listings)
+    sibling_sharing_by_id = build_home_sharing_evidence(listings, first_seen_by_id)
 
     if not listings:
         console.print("[yellow]No listings to triage - exiting.[/yellow]")

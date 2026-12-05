@@ -1939,6 +1939,22 @@ def test_home_sharing_evidence_propagates_across_whole_property_and_room_adverts
     assert reqs_family == []  # family-only exclusion still holds
 
 
+def test_room_adverts_months_before_a_whole_house_let_do_not_make_it_shared():
+    street_addr = normalise_address("Example Road, Leeds LS6")
+    kw = dict(bedrooms=5, address=street_addr, agent="Alice A.", property_type="House")
+    old_room = _listing(listing_id="R1", tenure=Tenure.ROOM_ONLY, seen=dt.date(2026, 3, 1),
+                        description="Double room to let in shared house.", **kw)
+    whole = _listing(listing_id="W1", tenure=Tenure.WHOLE_PROPERTY, seen=dt.date(2026, 11, 1),
+                     description="Spacious five bedroom terraced house.", **kw)
+    first = {"R1": dt.date(2026, 2, 1), "W1": dt.date(2026, 10, 20)}
+    assert build_home_sharing_evidence([old_room, whole], first) == {}
+    # Live together (or within a month of each other): one shared house.
+    near_room = _listing(listing_id="R2", tenure=Tenure.ROOM_ONLY, seen=dt.date(2026, 9, 25),
+                         description="Double room to let in shared house.", **kw)
+    first["R2"] = dt.date(2026, 9, 1)
+    assert build_home_sharing_evidence([old_room, near_room, whole], first)["W1"] == ("R2", 0.92)
+
+
 def test_triage_uses_first_seen_when_advert_spans_register_snapshot():
     snap = dt.date(2026, 10, 26)
     idx = LicenceIndex()

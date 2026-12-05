@@ -12,7 +12,7 @@ import datetime as dt
 import re
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .address_checks import pin_agrees
 from .licensing import Designation, Requirement, infer_households, required_licences
@@ -696,10 +696,36 @@ def _annotate_mees_corroboration(flags: list[Flag]) -> None:
         )
 
 
-def build_home_sharing_evidence(listings: list[Listing]) -> dict[str, tuple[str, float]]:
+SIBLING_GAP_DAYS = 30
+
+
+def build_home_sharing_evidence(
+    listings: list[Listing], first_seen: dict[str, dt.date] | None = None,
+) -> dict[str, tuple[str, float]]:
     """Map listing_id -> (sibling_listing_id, confidence) when sibling adverts for the
     same candidate home establish multi-household sharing (room-only or 2+ households).
+
+    Only between adverts live at about the same time (windows from ``first_seen`` to the
+    sighting, within SIBLING_GAP_DAYS of each other): rooms let together share a house,
+    but a room advert from months back says nothing about a later whole-house let, which
+    may well be to one family.
     """
+    first_seen = first_seen or {}
+
+    def _d(v: Any) -> dt.date | None:
+        return v.date() if isinstance(v, dt.datetime) else v
+
+    def span(m: Listing) -> tuple[dt.date | None, dt.date | None]:
+        last = _d(m.seen)
+        return _d(first_seen.get(m.listing_id)) or last, last
+
+    def near(a: Listing, b: Listing) -> bool:
+        (a0, a1), (b0, b1) = span(a), span(b)
+        if None in (a0, a1, b0, b1):
+            return False
+        gap = dt.timedelta(days=SIBLING_GAP_DAYS)
+        return a0 <= b1 + gap and b0 <= a1 + gap
+
     groups: dict[str, list[Listing]] = defaultdict(list)
     for listing in listings:
         if listing.address.street_key and (listing.agent_phone or listing.agent):
@@ -710,24 +736,20 @@ def build_home_sharing_evidence(listings: list[Listing]) -> dict[str, tuple[str,
         distinct_ids = {m.listing_id for m in members}
         if len(distinct_ids) < 2:
             continue
-        best: tuple[float, str] | None = None
+        sources: list[tuple[float, str, Listing]] = []
         for m in members:
             if m.tenure is Tenure.ROOM_ONLY:
-                cand = (0.92, m.listing_id)
+                sources.append((0.92, m.listing_id, m))
             else:
                 hh, conf = infer_households(m)
                 if hh is not None and hh >= 2 and conf >= 0.85:
-                    cand = (conf, m.listing_id)
-                else:
-                    continue
-            if best is None or cand[0] > best[0] or (cand[0] == best[0] and cand[1] < best[1]):
-                best = cand
-        if best is None:
-            continue
-        best_conf, best_lid = best
+                    sources.append((conf, m.listing_id, m))
         for m in members:
-            if m.listing_id != best_lid:
-                out[m.listing_id] = (best_lid, best_conf)
+            # The strongest sharing advert live alongside this one (ties: lowest id).
+            cands = [(-c, lid) for c, lid, src in sources if lid != m.listing_id and near(m, src)]
+            if cands:
+                neg_conf, lid = min(cands)
+                out[m.listing_id] = (lid, -neg_conf)
     return out
 
 
