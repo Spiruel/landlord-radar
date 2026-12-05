@@ -78,6 +78,15 @@ def main() -> int:
         report["negative_controls"]["published_licence_finding_without_own_register"] = {
             "n": int(len(published)), "hits": len(bad), "rate": round(len(bad) / len(published), 4),
             "examples": bad[:5], "ok": not bad}
+        # Adverts carry no house numbers, so the homes known to hold a licence are the ones
+        # Street View confirmed (photo or door number). Triage never sees Street View, so
+        # the check is on what is published, after calibration.
+        known = set(df.loc[df["sv_licensed"], "listing_id"])
+        pop = published["listing_id"].isin(known)
+        hit = published[pop & lic]["listing_id"].tolist()
+        report["negative_controls"]["published_no_licence_on_street_view_licensed_home"] = {
+            "n": len(known), "hits": len(hit), "rate": round(len(hit) / len(known), 4) if known else None,
+            "examples": hit[:5], "ok": not hit}
     report["register_parse_quality"] = A.register_parse_quality(conn)
     report["licence_uprn_validity"] = A.licence_uprn_validity(conn)
     report["licensed_address_placebo"] = A.licensed_address_placebo(conn)
@@ -119,7 +128,11 @@ def main() -> int:
     fails += [f"council {r['council']}: {r['rate']:.0%} of large lets strongly flagged"
               for r in report["expected_rates"]["by_council"] if not r["ok"]]
     pub = report["expected_rates"].get("published")
-    if pub and not pub["ok"]:
+    if pub is None:
+        # The site is rebuilt before the audits run, so a missing payload means the
+        # published share (and the published negative controls) went unchecked.
+        fails.append(f"published share not checked: no published payload at {args.published}")
+    elif not pub["ok"]:
         fails.append(f"published share {pub['rate']:.1%} above national unlicensed share")
     fails += [f"address variant {k}: {v['rate']:.1%} of licensed houses called unlicensed"
               for k, v in report["address_variant_robustness"]["variants"].items() if not v["ok"]]

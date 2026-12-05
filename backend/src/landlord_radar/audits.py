@@ -109,6 +109,12 @@ def load_listing_frame(conn, run_id: str | None = None) -> pd.DataFrame:
             WHERE l2.primary_number IS NOT NULL AND lower(coalesce(x.scheme, '')) != 'selective'
               AND (x.expires IS NULL OR x.expires >= CAST(l2.seen AS DATE))
         ),
+        sv AS (
+            -- A Street View photo or door number confirmed the house, and it holds a
+            -- licence. Adverts withhold numbers, so this is now most of the population.
+            SELECT DISTINCT listing_id FROM streetview_verifications
+            WHERE status = 'confirmed_match' AND door_licensed
+        ),
         lic AS (
             SELECT street_key, postcode_outward, count(*) AS street_licences
             FROM licences
@@ -125,12 +131,14 @@ def load_listing_frame(conn, run_id: str | None = None) -> pd.DataFrame:
                coalesce(f.mandatory_strong, false) AS mandatory_strong,
                coalesce(f.additional_any, false) AS additional_any,
                coalesce(f.matched_licence, false) OR (n.listing_id IS NOT NULL) AS matched_licence,
+               v.listing_id IS NOT NULL AS sv_licensed,
                coalesce(f.licence_strong_text, false) AS licence_strong_text,
                coalesce(s.street_dwellings, 0) AS street_dwellings,
                coalesce(c.street_licences, 0) AS street_licences
         FROM l
         LEFT JOIN f USING (listing_id)
         LEFT JOIN numbered n ON n.listing_id = l.listing_id
+        LEFT JOIN sv v ON v.listing_id = l.listing_id
         LEFT JOIN street s ON s.street_key = l.street_key AND s.postcode_outward = l.postcode_outward
         LEFT JOIN lic c ON c.street_key = l.street_key AND c.postcode_outward = l.postcode_outward
         """,
@@ -1116,8 +1124,14 @@ def identity_label(p: dict[str, Any]) -> tuple[float, bool, str] | None:
     st, before = sv.get("status"), sv.get("p_identity_before")
     if st not in ("confirmed_match", "refuted_wrong_uprn") or not sv.get("has_exterior_photo") or before is None:
         return None
-    f = _top_active_flag(p.get("calibrated_flags")) or {}
-    if f.get("scope") == "licence" or any(str(k).startswith("no_licence_") for k in (p.get("flag_kinds") or [])[:1]):
+    # Held-back rows carry no flag_kinds, and a refuted finding has no active flag: fall
+    # back to the strongest flag of any status, struck ones included, so a licence finding
+    # Street View refuted is still judged as a licence finding.
+    every = [*(p.get("calibrated_flags") or []), *(p.get("struck_flags") or [])]
+    f = (_top_active_flag(p.get("calibrated_flags"))
+         or max(every, key=lambda x: x.get("p_joint") or 0, default=None) or {})
+    kinds = p.get("flag_kinds") or p.get("all_flag_kinds") or ([f["kind"]] if f.get("kind") else [])
+    if f.get("scope") == "licence" or any(str(k).startswith("no_licence_") for k in kinds[:1]):
         dl = sv.get("door_licensed")
         if dl is None:
             return None
@@ -1498,6 +1512,7 @@ def public_summary(report: dict[str, Any], pin: dict[str, Any] | None = None) ->
             "strong_street_claim_on_unknown_street": "A street-wide claim on a street not in the address data",
             "strong_street_claim_when_pin_disagrees": "A street-wide claim when the map pin is 150 m+ from the street",
             "published_licence_finding_without_own_register": "A published licence alert without that council's own register",
+            "published_no_licence_on_street_view_licensed_home": "A published \"no licence\" alert on a house Street View showed is licensed",
         }
         items = [{"label": labels.get(k, k) + ("" if v["n"] else " (not tested: no such adverts this run)"),
                   "hits": v["hits"], "n": v["n"], "ok": v["ok"], "tested": bool(v["n"])} for k, v in nc.items()]

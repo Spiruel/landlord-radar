@@ -55,7 +55,7 @@ def test_reliability_bins_identity_and_counts_breach_values():
         return {"listing_id": lid,
                 "sv_verification": {"status": "confirmed_match" if matched else "refuted_wrong_uprn",
                                     "has_exterior_photo": True, "p_identity_before": before},
-                "calibrated_flags": [{"kind": "no_licence_mandatory", "status": "active",
+                "calibrated_flags": [{"kind": "mees_breach", "scope": "door", "status": "active",
                                       "p_identity": 0.5, "p_breach": pb, "p_joint": 0.5 * pb}]}
 
     props = [prop(f"a{i}", 0.4, i < 1, 0.92) for i in range(10)] + [prop(f"b{i}", 0.9, i < 8, 0.66) for i in range(10)]

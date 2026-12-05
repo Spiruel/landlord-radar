@@ -45,6 +45,18 @@ def test_identity_label_follows_the_finding():
     assert A.identity_label({**house, "sv_verification": {**sv, "match_source": "photo"}})[1] is True
 
 
+def test_identity_label_reads_a_held_back_licence_finding_as_a_licence_finding():
+    # Held back after Street View: no flag_kinds and no active flag, only struck ones.
+    held = {"calibrated_flags": [{"kind": "no_licence_mandatory", "scope": "licence", "status": "refuted",
+                                  "p_identity": 0.1, "p_breach": 0.9, "p_joint": 0.09}],
+            "sv_verification": {"status": "confirmed_match", "has_exterior_photo": True,
+                                "p_identity_before": 0.8, "match_source": "photo", "door_licensed": True}}
+    assert A.identity_label(held) == (0.8, False, "licence")
+    struck = {"calibrated_flags": [], "struck_flags": held["calibrated_flags"],
+              "sv_verification": held["sv_verification"]}
+    assert A.identity_label(struck) == (0.8, False, "licence")
+
+
 def test_untested_negative_control_is_said_so():
     report = {"negative_controls": {"no_licence_on_licence_matched_home": {"n": 0, "hits": 0, "ok": True},
                                     "mandatory_on_1_2_bed": {"n": 10, "hits": 0, "ok": True}}}
