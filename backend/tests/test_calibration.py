@@ -73,19 +73,18 @@ def test_bayesian_street_identity_posterior_bounds_and_monotonicity():
     p_vac, st_vac = bayesian_street_identity_posterior(0.55, 0, 0)
     assert p_vac == 0.55 and st_vac == "neutral"
 
-    # K=0 scales smoothly with N via N/(N+1), never promoting provisional checks
+    # K=0: the house doesn't matter, only the street; confidence doesn't grow with N
     p_small, st_s = bayesian_street_identity_posterior(0.50, 3, 0)
     p_large, st_l = bayesian_street_identity_posterior(0.50, 120, 0)
     assert st_s == "stronger_match" and st_l == "stronger_match"
-    assert abs(p_small - 0.75) < 1e-3
-    assert p_large > 0.98
+    assert p_small == p_large == 0.95
 
     p_prov, _ = bayesian_street_identity_posterior(0.60, 50, 0, is_provisional=True)
     assert p_prov < 0.60
 
     # K>=1 shrinks monotonically as compliant alternatives increase
-    p_k1, st1 = bayesian_street_identity_posterior(0.80, 20, 1, scope="licence")
-    p_k4, st4 = bayesian_street_identity_posterior(0.80, 20, 4, scope="licence")
+    p_k1, st1 = bayesian_street_identity_posterior(0.80, 20, 1, scope="licence", r=8)
+    p_k4, st4 = bayesian_street_identity_posterior(0.80, 20, 4, scope="licence", r=8)
     assert st1 == "weaker_match" and st4 == "weaker_match"
     assert p_k4 < p_k1 < 0.80
 

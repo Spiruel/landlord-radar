@@ -1800,6 +1800,7 @@ class StreetBuildingProfile:
     n_licences: int = 0
     on_epc: bool = True  # False for a building known only from the licence register
     has_hmo_licence: bool | None = None
+    holders: tuple[str, ...] = ()  # licence holders' names, as the register gives them
 
     @property
     def has_effective_hmo_licence(self) -> bool:
@@ -1828,6 +1829,12 @@ class StreetAlternativeContext:
     n_compliant_epcs: int = 0
     n_noncompliant_epcs: int = 0
     max_habitable_rooms: int | None = None
+
+
+def _street_identity(p: float, n: int, k: int) -> tuple[float, str]:
+    from landlord_radar.street_identity import street_identity  # the one definition
+
+    return street_identity(p, n, k)
 
 
 def evaluate_street_combinations(
@@ -1906,7 +1913,8 @@ def evaluate_street_combinations(
         )
         notes.append(note)
         for f in flags:
-            new_p_id = round(f.p_identity * 0.60, 4) if f in addr_flags else f.p_identity
+            new_p_id = (_street_identity(f.p_identity, len(street_buildings), len(fpec_doors))[0]
+                        if f in addr_flags else f.p_identity)
             new_sev = Severity.REVIEW if f in addr_flags and f.severity == Severity.STRONG else f.severity
             updated_flags.append(
                 Flag(
@@ -1932,7 +1940,8 @@ def evaluate_street_combinations(
         )
         notes.append(note)
         for f in flags:
-            new_p_id = max(f.p_identity, 0.92) if f in addr_flags else f.p_identity
+            new_p_id = (_street_identity(f.p_identity, len(street_buildings), 0)[0]
+                        if f in addr_flags else f.p_identity)
             new_sev = Severity.STRONG if f in addr_flags and not f.stale_ground_truth else f.severity
             updated_flags.append(
                 Flag(

@@ -176,10 +176,24 @@
       const nTxt = counts.n ? `all ${counts.n} buildings` : "every building";
       return {
         key: "street", label: "Address doesn't matter", cls: "fresh",
-        text: `${ruledOut}The advert names the street but not the door. We checked ${nTxt} on ${street} and none of them could make this legal (for example by holding a matching HMO licence). So the finding holds whichever house it is; we don't need, or claim, the exact door.${landlordLine}`,
+        text: `${ruledOut}The advert names the street but not the door. We checked ${nTxt} on ${street} and none of them could make this legal (for example by holding a matching HMO licence). So the finding holds whichever house it is; we don't need, or claim, the exact door. What's left to doubt is whether the advert names the right street.${landlordLine}`,
       };
     }
     if (p.street_alternative_status === "weaker_match") {
+      const sw = p.street_sweep || null;
+      const lets = p.street_lets || null;
+      // How the percentage is worked out, from the sweep (street_identity.py).
+      let how = "";
+      if (sw && sw.n_plausible != null) {
+        const u = Math.max(0, sw.n_plausible - sw.n_compliant);
+        how = ` Of ${sw.n_plausible} homes on ${street} that could hold a let this size, ${sw.n_compliant} could make it legal. `
+          + `A licensed home is counted as ${Math.round(sw.r || 8)} times as likely to be the advert as each of the other ${u}, `
+          + `because licensed HMOs are the homes most often let room by room (fitted from adverts whose house is known; the cautious end of the fit).`;
+        if (sw.n_holder_match) how += ` The licence on ${sw.n_holder_match === 1 ? "one of them" : `${sw.n_holder_match} of them`} is held by someone with the advertiser's name, so the advert is much more likely to be that licensed home.`;
+      }
+      if (lets && lets.at_least_unlicensed > 0) {
+        how += ` ${lets.n_lets} separate lets by different landlords were advertised on ${street} at the same time, and only ${lets.n_legal_places} of them could be in a home that makes it legal, so at least ${lets.at_least_unlicensed} of these lets ${lets.at_least_unlicensed === 1 ? "is" : "are"} unlicensed whichever houses they are.`;
+      }
       const k = kMatch ? Number(kMatch[1]) : null;
       const doors = doorMatch ? ` (e.g. door ${doorMatch[1]})` : "";
       const kTxt = k ? `${k} building${k === 1 ? "" : "s"}` : "Some buildings";
@@ -187,13 +201,13 @@
       if (pIdAddr >= 0.85) {
         return {
           key: "few", label: "Few legal options on this street", cls: "fresh",
-          text: `${ruledOut}Only ${kTxt.toLowerCase()} on ${street}${doors} could make this legal, so there is still a ${Math.round(pIdAddr * 100)}% chance the advert is one of the non-compliant houses. A Street View match would lock in the exact house.${landlordLine}`,
+          text: `${ruledOut}Only ${kTxt.toLowerCase()} on ${street}${doors} could make this legal, so there is still a ${Math.round(pIdAddr * 100)}% chance the advert is one of the non-compliant houses.${how} A Street View match would lock in the exact house.${landlordLine}`,
         };
       }
       const tried = "";
       return {
         key: "unsettled", label: "Address not settled", cls: "aging",
-        text: `${ruledOut}${kTxt} on ${street}${doors} could make this legal, and we can't yet tell which house the advert is, so findings that depend on the address carry reduced confidence (${Math.round(pIdAddr * 100)}% chance it's a non-compliant one). Street View settles cases like this: if it matches the advert to a different house that isn't licensed, the finding stands; if it lands on a compliant house, the listing is cleared.${tried}${landlordLine}`,
+        text: `${ruledOut}${kTxt} on ${street}${doors} could make this legal, and we can't yet tell which house the advert is, so findings that depend on the address carry reduced confidence (${Math.round(pIdAddr * 100)}% chance it's a non-compliant one).${how} Street View settles cases like this: if it matches the advert to a different house that isn't licensed, the finding stands; if it lands on a compliant house, the listing is cleared.${tried}${landlordLine}`,
       };
     }
     // (c) Other routes to an address.

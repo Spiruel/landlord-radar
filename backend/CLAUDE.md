@@ -148,6 +148,19 @@ this note.
   resolution (below) is the next layer up - this only collapses ads for
   the same property, not a landlord's distinct properties.
 
+- **Street-only adverts (which house is it?).** `street_identity.py` is the one
+  definition, with the scenarios in its docstring. If no home on the street could make
+  the let legal, confidence is the street's, not the street's length. If some could, a
+  weighted mixture is used: a licensed home counts r times an unlicensed home that could
+  hold the let. r is fitted from adverts whose house is known
+  (`scripts/fit_street_identity.py` -> `data/street_identity_fit.json`), using the upper
+  end of its 95% interval. Separate lets by different landlords, live at the same time,
+  can't all sit in the K legal homes, so each is capped at K / M (`street_lets`). A
+  licence holder with the advertiser's name weights that home up (`R_HOLDER_MATCH`,
+  hand-set). The export records the identity before the sweep (`street_sweep.p_street`)
+  so calibration applies the sweep once; it was applied twice before 5 Dec 2026.
+  Re-run the fit after a large Street View or door-number batch.
+
 ## Backlog, in priority order
 
 1. **Landlord-level entity resolution.** Cluster on agent, phone and licence

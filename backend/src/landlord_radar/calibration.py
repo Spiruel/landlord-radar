@@ -20,6 +20,7 @@ from typing import Any
 from uidgen.data import adjectives as _UIDGEN_ADJECTIVES, nouns as _UIDGEN_NOUNS
 
 from landlord_radar.normalise import display_address, display_street, normalise_address
+from landlord_radar.street_identity import street_identity
 from landlord_radar.sv_assets import public_door_run, short_house_label
 
 PRS_EXEMPTIONS_URL = "https://www.view-energy-efficiency-exemptions.service.gov.uk/"
@@ -260,34 +261,16 @@ def bayesian_street_identity_posterior(
     *,
     scope: str = "licence",
     is_provisional: bool = False,
+    holder_matches: int = 0,
+    competing_lets: int = 1,
+    r: float | None = None,
 ) -> tuple[float, str]:
-    """Update address-identity certainty using street-level building evidence.
+    """Identity for a street-only advert from the street sweep: see street_identity.
 
-    - N == 0: vacuous sweep gives zero information -> return (p0, "neutral").
-    - K == 0, N >= 1: Beta-Binomial Laplace coverage smoothing N/(N+1).
-      Non-provisional checks elevate to max(p0, coverage); provisional checks
-      are not promoted to >= 0.92.
-    - K >= 1, N >= 1: smooth Bayesian odds shrinkage O1 = O0 / (1 + k_eff).
-    """
-    p0_clamped = _clamp(float(p0), 0.02, 0.99)
-    if n_checked <= 0:
-        return round(p0_clamped, 4), "neutral"
-
-    if k_compliant <= 0:
-        if is_provisional:
-            return round(_clamp(p0_clamped * 0.85, 0.02, 0.95), 4), "stronger_match"
-        coverage = min(0.99, float(n_checked) / (float(n_checked) + 1.0))
-        return round(max(p0_clamped, coverage), 4), "stronger_match"
-
-    p_prior = _clamp(p0_clamped, 0.02, 0.98)
-    odds_prior = p_prior / (1.0 - p_prior)
-    if scope == "licence":
-        k_eff = float(k_compliant)
-    else:
-        k_eff = float(k_compliant) / max(1.0, float(n_checked) / 5.0)
-    odds_post = odds_prior / (1.0 + k_eff)
-    p_post = odds_post / (1.0 + odds_post)
-    return round(_clamp(p_post, 0.02, 0.98), 4), "weaker_match"
+    n_checked is the number of homes that could be the advert, k_compliant how many of
+    them could make it legal. Kept under this name for its callers."""
+    return street_identity(p0, n_checked, k_compliant, r=r, holder_matches=holder_matches,
+                           competing_lets=competing_lets, is_provisional=is_provisional, scope=scope)
 
 
 def resolve_council_register_url(council: str | None) -> str | None:
@@ -301,6 +284,19 @@ def resolve_council_register_url(council: str | None) -> str | None:
         if cleaned in COUNCIL_REGISTER_URLS:
             return COUNCIL_REGISTER_URLS[cleaned]
     return None
+
+
+def _sweep_context(prop: dict[str, Any]) -> tuple[int | None, int, int, int]:
+    """(homes that could be the advert, how many could make it legal, of those how many
+    have a holder with the advertiser's name, separate live lets competing for them)
+    from the structured sweep, else from the note of an older payload."""
+    sw = prop.get("street_sweep")
+    if isinstance(sw, dict) and sw.get("n_plausible") is not None:
+        lets = prop.get("street_lets") or {}
+        return (int(sw["n_plausible"]), int(sw.get("n_compliant") or 0), int(sw.get("n_holder_match") or 0),
+                int(lets.get("competing") or 1))
+    n, k = _extract_sweep_counts(prop)
+    return n, k, 0, 1
 
 
 def _extract_sweep_counts(prop: dict[str, Any]) -> tuple[int | None, int]:
@@ -713,7 +709,10 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
     council = p.get("council") or "Unresolved"
     evasion_score = p.get("evasion_score")
 
-    n_checked, k_comp = _extract_sweep_counts(p)
+    n_checked, k_comp, n_holder, n_competing = _sweep_context(p)
+    # The sweep's starting point: identity before the export applied the sweep (which
+    # top_p_identity already includes), so the sweep isn't counted twice.
+    p_street = float((p.get("street_sweep") or {}).get("p_street") or top_p_id)
     # Fix vacuous 0-building street-wide confirmation from legacy payloads
     if street_alt == "stronger_match" and n_checked == 0:
         street_alt = "neutral"
@@ -849,7 +848,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             if solid_sweep:
                 if n_checked is not None and n_checked > 0:
                     p_id_eff, _ = bayesian_street_identity_posterior(
-                        top_p_id, n_checked, 0, scope="licence", is_provisional=False
+                        p_street, n_checked, 0, scope="licence", is_provisional=False
                     )
                 else:
                     p_id_eff = max(top_p_id, 0.92)
@@ -876,7 +875,8 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 eff_n = n_checked if (n_checked is not None and n_checked > 0) else 20
                 eff_k = k_comp if k_comp > 0 else 1
                 p_id_eff, _ = bayesian_street_identity_posterior(
-                    top_p_id, eff_n, eff_k, scope="licence", is_provisional=is_prov_flag
+                    p_street, eff_n, eff_k, scope="licence", is_provisional=is_prov_flag,
+                    holder_matches=n_holder, competing_lets=n_competing,
                 )
             else:
                 p_id_eff = top_p_id
@@ -978,7 +978,8 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                     eff_n = n_checked if (n_checked is not None and n_checked > 0) else 20
                     eff_k = k_comp if k_comp > 0 else 1
                     p_id_eff, _ = bayesian_street_identity_posterior(
-                        p_id_eff, eff_n, eff_k, scope="door", is_provisional=is_prov_flag
+                        p_street if p_street != top_p_id else p_id_eff, eff_n, eff_k, scope="door",
+                        is_provisional=is_prov_flag,
                     )
 
         if kind == "mees_breach":

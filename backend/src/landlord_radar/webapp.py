@@ -82,6 +82,7 @@ from .calibration import (
     recalibrate_payload,
     sanitise_public_payload,
 )
+from .street_identity import fitted_r, holder_matches_advertiser, plausible, street_let_groups
 from .text_rules import detect_hmo_statutory_exemption
 from .schema import Tenure
 from .store import (
@@ -485,7 +486,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                max_by(tenure, seen) AS tenure,
                max_by(description, seen) AS description,
                max_by(street_pin_m, seen) AS street_pin_m,
-               max(seen) AS advert_last_seen
+               max(seen) AS advert_last_seen,
+               min(seen) AS advert_first_seen
         FROM listings
         GROUP BY listing_id
         """
@@ -692,7 +694,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                    count(*) > 0 as has_any_licence,
                    max(l.max_persons) FILTER (WHERE lower(coalesce(l.scheme, '')) != 'selective') as lic_max_persons,
                    max(l.licensed_rooms) FILTER (WHERE lower(coalesce(l.scheme, '')) != 'selective') as lic_rooms,
-                   count(DISTINCT coalesce(l.sub_building, '')) as n_licences  -- separate units (flats); a renewal is the same unit
+                   count(DISTINCT coalesce(l.sub_building, '')) as n_licences,  -- separate units (flats); a renewal is the same unit
+                   list(DISTINCT l.licence_holder) FILTER (WHERE l.licence_holder IS NOT NULL) as holders
             FROM lic_match l
             GROUP BY t_street, l.postcode_outward, door_id
         )
@@ -710,6 +713,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                coalesce(l.has_any_licence, false) as has_any_licence,
                l.lic_max_persons, l.lic_rooms,
                coalesce(l.n_licences, 0) as n_licences,
+               l.holders,
                e.door_id IS NOT NULL as on_epc
         FROM target_epc e
         FULL OUTER JOIN target_lic l
@@ -740,6 +744,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                 n_licences=int(r["n_licences"] or 0),
                 on_epc=bool(r["on_epc"]),
                 has_hmo_licence=bool(r["has_hmo_licence"]),
+                holders=tuple(str(h) for h in (r.get("holders") if r.get("holders") is not None else []) if h),
             )
             street_buildings_by_key[(sk, pco)].append(prof)
     except duckdb.CatalogException:
@@ -1041,6 +1046,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
         street_alt_label = None
         street_alt_note = None
         street_over_licence = None
+        street_sweep = None
 
         addr_flags = [
             k for k in active_flag_kinds
@@ -1100,7 +1106,23 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                     return hr is None or hr >= (b_val or 1)
                 return True
 
-            fpec_doors = [cand.door_id for cand in candidates if any(_clears(cand, k) for k in addr_flags)]
+            # Homes that could be the advert (street_identity.plausible): a home whose EPC
+            # can't hold this many bedrooms is left out, unless it is licensed.
+            plaus = [c for c in candidates if c.has_any_licence or plausible(c.habitable_rooms, b_val)]
+            fpec_doors = [cand.door_id for cand in plaus if any(_clears(cand, k) for k in addr_flags)]
+            holder_doors = [c.door_id for c in plaus if c.door_id in fpec_doors
+                            and any(holder_matches_advertiser(h, agent) for h in c.holders)]
+            street_sweep = {
+                "p_street": round(p_id, 4),  # identity before the sweep: calibration starts here
+                "n_buildings": len(candidates),
+                "n_plausible": len(plaus),
+                "n_compliant": len(fpec_doors),
+                "compliant_doors": fpec_doors[:50],
+                "n_holder_match": len(holder_doors),
+                "holder_match_doors": holder_doors[:10],
+                "scope": "licence" if any(k.startswith("no_licence_") for k in addr_flags) else "door",
+                "r": fitted_r(),
+            }
             has_hmo_flag = any(k in ("no_licence_mandatory", "no_licence_additional") for k in addr_flags)
             over_kind = "no_licence_mandatory" if has_hmo_flag else "no_licence_selective"
             over_licence = [
@@ -1123,7 +1145,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                     "Confidence updated via Bayesian street-alternative shrinkage."
                 )
                 p_id, _ = bayesian_street_identity_posterior(
-                    p_id, len(candidates), len(fpec_doors), scope=sweep_scope, is_provisional=is_provisional
+                    p_id, len(plaus), len(fpec_doors), scope=sweep_scope, is_provisional=is_provisional,
+                    holder_matches=len(holder_doors),
                 )
                 p_jt = round(p_id * p_br, 4)
                 if sev == "strong":
@@ -1134,12 +1157,12 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                 street_alt_status = "stronger_match"
                 street_alt_label = "Stronger Match (Zero Compliant Addresses on Street - Worth Follow-Up)"
                 street_alt_note = (
-                    f"Checked all {len(candidates)} building(s) on {sk_norm or 'this street'}. "
+                    f"Checked all {len(plaus)} building(s) on {sk_norm or 'this street'}. "
                     f"0 buildings could clear any of the flagged criteria ({combo_disp}). "
                     "Because no address on the street could remove this potential breach, the match is even stronger and worth a follow-up."
                 )
                 p_id, _ = bayesian_street_identity_posterior(
-                    p_id, len(candidates), 0, scope=sweep_scope, is_provisional=is_provisional
+                    p_id, len(plaus), 0, scope=sweep_scope, is_provisional=is_provisional
                 )
                 p_jt = round(p_id * p_br, 4)
                 if over_licence:
@@ -1214,6 +1237,12 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             "street_alternative_label": street_alt_label,
             "street_alternative_note": street_alt_note,
             "street_over_licence": street_over_licence,
+            "street_sweep": street_sweep,
+            "advert_first_seen": (
+                str(c_info.get("advert_first_seen"))[:10]
+                if c_info.get("advert_first_seen") is not None and pd.notna(c_info.get("advert_first_seen"))
+                else None
+            ),
             "is_sv_confirmed": is_sv_confirmed,
             "reasons_parsed": active_reasons,
             "flag_probs": {k: v for k, v in flag_probs_by_id.get(lid, {}).items() if k in active_flag_kinds},
@@ -1246,6 +1275,31 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             "hmo_exemption_code": ex_code,
             "hmo_exemption_reason": ex_reason,
         })
+
+    # Separate lets on the same street at the same time (street_identity, scenario 3):
+    # more lets than homes that could make them legal means some must be unlicensed.
+    by_street: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for p in properties_list:
+        sw = p.get("street_sweep")
+        if not sw or sw.get("scope") != "licence" or not p.get("street_key") or not p.get("postcode_outward"):
+            continue
+        landlord = p.get("agent_name")
+        holders = set(sw.get("holder_match_doors") or [])
+        by_street[(p["street_key"], str(p["postcode_outward"]).upper())].append({
+            "id": p["listing_id"],
+            "landlord": None if landlord in (None, "", "Unattributed Agent") else landlord,
+            "window": (p.get("advert_first_seen"), p.get("advert_last_seen")),
+            "compliant": set(sw.get("compliant_doors") or []),
+            "holder_homes": holders,
+        })
+    for lets in by_street.values():
+        if len(lets) < 2:
+            continue
+        groups = street_let_groups(lets)
+        for p in properties_list:
+            g = groups.get(p["listing_id"])
+            if g:
+                p["street_lets"] = g
 
     # Build landlord portfolio summaries (2+ properties in properties_list)
     by_agent: dict[str, list[dict[str, Any]]] = {}

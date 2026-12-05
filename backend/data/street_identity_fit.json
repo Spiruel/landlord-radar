@@ -1,0 +1,14 @@
+{
+ "fitted_at": "2026-12-05",
+ "n_known_houses": 131,
+ "n_mixed_street_cases": 67,
+ "n_licensed_hits": 21,
+ "r_default": 8.0,
+ "r_mle": 2.7183,
+ "r_ci95": [
+  1.5683,
+  4.7115
+ ],
+ "r_used": 4.712,
+ "expected_hits_if_r_1": 11.18
+}

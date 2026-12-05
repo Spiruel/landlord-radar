@@ -1,0 +1,106 @@
+"""Which house on the street is the advert (street_identity): the scenarios in its docstring."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from landlord_radar.street_identity import (
+    P_STREET_KNOWN,
+    fitted_r,
+    holder_matches_advertiser,
+    max_matching,
+    plausible,
+    street_identity,
+    street_let_groups,
+    windows_overlap,
+)
+
+
+def test_no_compliant_home_depends_on_the_street_not_its_length():
+    assert street_identity(0.6, 2, 0)[0] == street_identity(0.6, 80, 0)[0] == P_STREET_KNOWN
+    assert street_identity(0.99, 2, 0)[0] == 0.99
+
+
+def test_street_length_now_matters_when_a_home_is_licensed():
+    short, _ = street_identity(0.96, 3, 1, r=8)
+    long_, _ = street_identity(0.96, 60, 1, r=8)
+    assert short < 0.3 < long_  # 2 unlicensed vs 59 unlicensed homes against one licensed
+    # 59 / (59 + 8) of 0.96
+    assert long_ == pytest.approx(0.96 * 59 / 67, abs=1e-3)
+
+
+def test_a_larger_r_favours_the_landlord():
+    assert street_identity(0.96, 30, 1, r=20)[0] < street_identity(0.96, 30, 1, r=4)[0]
+
+
+def test_door_scope_weighs_homes_evenly():
+    assert street_identity(0.9, 10, 2, scope="door", r=50)[0] == pytest.approx(0.9 * 8 / 10, abs=1e-3)
+
+
+def test_holder_match_lowers_identity():
+    base, _ = street_identity(0.96, 30, 1, r=8)
+    matched, _ = street_identity(0.96, 30, 1, r=8, holder_matches=1)
+    assert matched < base / 2
+
+
+def test_competing_lets_cap_the_chance_of_being_the_legal_one():
+    alone, _ = street_identity(0.96, 3, 1, r=8)  # alone it is probably the licensed home
+    two, _ = street_identity(0.96, 3, 1, r=8, competing_lets=2)
+    assert alone < 0.2 and two == pytest.approx(0.96 * 0.5, abs=1e-3)
+
+
+def test_plausible_keeps_unknown_sizes_and_allows_a_shortfall():
+    assert plausible(None, 6) and plausible(3, 6) and not plausible(2, 6) and plausible(2, None)
+
+
+@pytest.mark.parametrize("holder,advertiser,expected", [
+    ("Mr Giovanni Piccolo", "Giovanni P.", True),
+    ("Giovanni Piccolo", "Giovanni P", True),
+    ("Piccolo Giovanni", "Giovanni P.", False),
+    ("Abc Lettings Ltd", "Giovanni P.", False),
+    ("Jo Smith", "Jo S.", False),  # a first name this short is too common to match on
+    ("Sarah Jones", "Sarah Jones", True),
+    (None, "Sarah J.", False),
+])
+def test_holder_matches_advertiser(holder, advertiser, expected):
+    assert holder_matches_advertiser(holder, advertiser) is expected
+
+
+def test_max_matching_and_windows():
+    assert max_matching({"a": {"d50"}, "b": {"d50"}}) == 1
+    assert max_matching({"a": {"d1", "d2"}, "b": {"d1"}}) == 2
+    assert windows_overlap(("2026-11-01", "2026-11-20"), ("2026-11-15", "2026-12-01"))
+    assert not windows_overlap(("2026-09-01", "2026-09-20"), ("2026-11-15", "2026-12-01"))
+    assert not windows_overlap((None, "2026-11-20"), ("2026-11-15", "2026-12-01"))
+
+
+def _let(i, landlord, compliant, window=("2026-11-01", "2026-12-01"), holder_homes=()):
+    return {"id": i, "landlord": landlord, "window": window, "compliant": set(compliant),
+            "holder_homes": set(holder_homes)}
+
+
+def test_two_landlords_one_licence_means_one_must_be_unlicensed():
+    g = street_let_groups([_let("a", "Ann B.", {"50"}), _let("b", "Carl D.", {"50"})])
+    assert g["a"] == {"n_lets": 2, "n_legal_places": 1, "at_least_unlicensed": 1, "competing": 2, "compliant": ["50"]}
+
+
+def test_same_landlord_or_different_times_are_not_separate_lets():
+    assert street_let_groups([_let("a", "Ann B.", {"50"}), _let("b", "Ann B.", {"50"})]) == {}
+    assert street_let_groups([_let("a", "Ann B.", {"50"}, ("2026-06-01", "2026-06-10")),
+                              _let("b", "Carl D.", {"50"})]) == {}
+    assert street_let_groups([_let("a", None, {"50"}), _let("b", "Carl D.", {"50"})]) == {}
+
+
+def test_a_holder_claims_their_licensed_home_from_the_other_lets():
+    g = street_let_groups([_let("a", "Ann B.", {"50"}, holder_homes={"50"}), _let("b", "Carl D.", {"50"})])
+    assert g["b"]["compliant"] == [] and g["a"]["compliant"] == ["50"]
+    assert g["b"]["at_least_unlicensed"] == 1
+
+
+def test_fitted_r_reads_the_fit_and_falls_back(tmp_path):
+    f = tmp_path / "fit.json"
+    f.write_text(json.dumps({"r_used": 12.5}))
+    assert fitted_r(f) == 12.5
+    assert fitted_r(tmp_path / "missing.json") == 8.0

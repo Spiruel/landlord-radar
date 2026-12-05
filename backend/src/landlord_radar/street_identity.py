@@ -1,0 +1,238 @@
+"""Which house on the street is the advert? The identity half of a street-only finding.
+
+An advert that names a street but not a door ("Southbank Road, L7") could be any home
+on that street that could hold it. A licence finding ("no HMO licence") holds for some
+of those homes and not for others: a home that holds a fitting licence would make the
+let legal. This module turns the street sweep (webapp: every building on the advert's
+street in its district, from the EPC register and the licence register) into
+p_identity: the probability that the advert is a home the finding holds for.
+
+Scenarios, and how each is scored:
+
+1. No home on the street could make the let legal (K = 0). The finding holds whichever
+   house it is, so the exact house doesn't matter; what remains is whether the street
+   is right. Confidence is max(p_street, P_STREET_KNOWN). It does not grow with the
+   number of homes on the street: a long street is no likelier to be the right street.
+
+2. K homes could make it legal, among N homes that could be the advert. A weighted
+   mixture over the homes:
+
+       p_identity = p_street * U / (U + r * K)
+
+   U is the number of plausible homes that couldn't make it legal. r is how much
+   likelier a licensed home is to be the advertised one than an unlicensed home that
+   could hold the let: a licensed HMO is a known shared house and is re-let often,
+   while most homes on a street are family homes. r is fitted from adverts whose
+   house is known (door numbers read from the photos, Street View matches;
+   scripts/fit_street_identity.py -> data/street_identity_fit.json), taking the upper
+   end of its 95% interval so that uncertainty about r favours the landlord. Homes'
+   own features (size, tenure) are not used: they were tried and don't tell a
+   licensed HMO from the unlicensed large rentals around it
+   (scripts/house_posterior_rejected.py).
+
+   A home is only plausible if it could hold the let: one whose EPC records fewer
+   habitable rooms than the advert's bedrooms minus MAX_ROOMS_SHORTFALL is left out
+   (licensed HMOs' EPCs record up to three rooms fewer than the licence, from
+   conversions after the EPC). Missing room counts keep a home in. Licensed homes are
+   always kept. Both choices lower p_identity, never raise it.
+
+3. Several separate lets on the street at once, more than the homes that could make
+   them legal. They can't all be licensed: at most K of them can sit in the K licensed
+   homes, so on average each of the M lets that compete for the same K homes is in one
+   of them at most K / M of the time. Each let's chance of being a legal one is capped
+   at that. Lets only count as separate when they have different landlords and were
+   live at the same time (webapp.street_let_groups): the same house advertised room by
+   room or re-posted would otherwise fake the count.
+
+4. The licence holder's name matches the advertiser. That licensed home is much likelier
+   to be the advert: its weight is multiplied by R_HOLDER_MATCH (hand-set; not yet
+   fitted). A holder who matches a different live advert on the street is taken as
+   that advert's home, and stops counting as a legal home for the others. A holder who
+   simply has a different name is not used as evidence: agents and companies often
+   hold licences for landlords.
+
+5. Street View or a door number read from the photos identifies the house: the sweep
+   is not used (calibration handles that first).
+
+Every hand-set value here is named, and the reliability audit (audits.reliability)
+checks p_identity against Street View outcomes.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+# Confidence that a street-only advert is on the street it names, when the street sweep
+# found no home that could make the let legal. Hand-set.
+P_STREET_KNOWN = 0.95
+# Relative weight of a licensed home against a plausible unlicensed one, used only when
+# there is no fit (data/street_identity_fit.json). Cautious: high favours the landlord.
+# The first fit (5 Dec 2026, 67 known houses) found 2.7, 95% interval 1.6-4.7.
+R_LICENSED_DEFAULT = 8.0
+# A compliant home whose licence holder has the advertiser's name. Hand-set.
+R_HOLDER_MATCH = 10.0
+# An EPC may record up to this many habitable rooms fewer than the let has bedrooms.
+MAX_ROOMS_SHORTFALL = 3
+
+FIT_PATH = Path(__file__).resolve().parents[2] / "data" / "street_identity_fit.json"
+_fit_cache: dict[str, Any] | None = None
+
+
+def fitted_r(path: Path | None = None) -> float:
+    """r from data/street_identity_fit.json (upper 95% bound), else the default."""
+    global _fit_cache
+    if path is None and _fit_cache is not None:
+        return float(_fit_cache.get("r_used") or R_LICENSED_DEFAULT)
+    p = path or FIT_PATH
+    try:
+        fit = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        fit = {}
+    if path is None:
+        _fit_cache = fit
+    return float(fit.get("r_used") or R_LICENSED_DEFAULT)
+
+
+def plausible(habitable_rooms: int | None, bedrooms: int | None) -> bool:
+    """Could a home with this EPC room count hold a let of this many bedrooms?"""
+    if habitable_rooms is None or not bedrooms:
+        return True
+    return habitable_rooms >= bedrooms - MAX_ROOMS_SHORTFALL
+
+
+def street_identity(
+    p_street: float,
+    n_plausible: int,
+    k_compliant: int,
+    *,
+    r: float | None = None,
+    holder_matches: int = 0,
+    competing_lets: int = 1,
+    is_provisional: bool = False,
+    scope: str = "licence",
+) -> tuple[float, str]:
+    """p_identity for a street-only advert, and the sweep's verdict
+    ("neutral", "stronger_match" or "weaker_match"). See the module docstring.
+
+    n_plausible counts every home that could be the advert, compliant or not;
+    k_compliant of them could make it legal, holder_matches of those have a licence
+    holder with the advertiser's name. competing_lets is how many separate live lets on
+    the street could each be in those compliant homes (this one included).
+
+    scope "door" (an EPC finding, e.g. band F/G): a compliant home is one whose record
+    clears it, with no reason to think the advert likelier to be one, so r = 1.
+    """
+    p0 = min(0.99, max(0.02, float(p_street)))
+    if n_plausible <= 0:
+        return round(p0, 4), "neutral"
+    if k_compliant <= 0:
+        if is_provisional:
+            return round(min(0.95, max(0.02, p0 * 0.85)), 4), "stronger_match"
+        return round(max(p0, P_STREET_KNOWN), 4), "stronger_match"
+    rr = 1.0 if scope == "door" else (fitted_r() if r is None else float(r))
+    k = int(k_compliant)
+    h = max(0, min(int(holder_matches), k))
+    u = max(0, int(n_plausible) - k)
+    w_comp = rr * (k - h) + rr * R_HOLDER_MATCH * h
+    q_comp = w_comp / (u + w_comp) if (u + w_comp) > 0 else 1.0
+    if competing_lets > 1:
+        q_comp = min(q_comp, k / float(competing_lets))
+    p = p0 * (1.0 - q_comp)
+    return round(min(0.98, max(0.02, p)), 4), "weaker_match"
+
+
+# --- Licence holder against advertiser -------------------------------------------------
+
+_TITLES = {"mr", "mrs", "ms", "miss", "dr", "mx", "prof", "sir", "rev"}
+
+
+def _name_tokens(name: str) -> list[str]:
+    toks = re.findall(r"[a-z]+", str(name or "").lower())
+    return [t for t in toks if t not in _TITLES]
+
+
+def holder_matches_advertiser(holder: str | None, advertiser: str | None) -> bool:
+    """Whether a licence holder's name is the advertiser's.
+
+    OpenRent shows a landlord as a first name and an initial ("Giovanni P."). A holder
+    matches when one of its words is that first name and a later word starts with the
+    initial, or when the full names are the same. Companies and agents rarely match,
+    which is right: they say nothing either way.
+    """
+    h, a = _name_tokens(holder or ""), _name_tokens(advertiser or "")
+    if not h or not a:
+        return False
+    if h == a:
+        return True
+    if len(a) == 2 and len(a[1]) == 1 and len(a[0]) >= 3:
+        first, initial = a
+        for i, t in enumerate(h):
+            if t == first and any(u.startswith(initial) for u in h[i + 1:]):
+                return True
+    return False
+
+
+# --- Separate lets on one street (scenario 3) ------------------------------------------
+
+def max_matching(compatible: dict[str, set[str]]) -> int:
+    """Largest number of lets that can each sit in a different compliant home
+    (bipartite matching, augmenting paths). compatible: let -> homes it could be in."""
+    owner: dict[str, str] = {}
+
+    def augment(let: str, seen: set[str]) -> bool:
+        for home in compatible.get(let, ()):
+            if home in seen:
+                continue
+            seen.add(home)
+            if home not in owner or augment(owner[home], seen):
+                owner[home] = let
+                return True
+        return False
+
+    return sum(1 for let in compatible if augment(let, set()))
+
+
+def windows_overlap(a: tuple[str | None, str | None], b: tuple[str | None, str | None]) -> bool:
+    """Whether two adverts were live at the same time (ISO dates; unknown = no)."""
+    a0, a1 = a
+    b0, b1 = b
+    if not (a0 and a1 and b0 and b1):
+        return False
+    return str(a0)[:10] <= str(b1)[:10] and str(b0)[:10] <= str(a1)[:10]
+
+
+def street_let_groups(lets: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """For lets on one street, each {"id", "landlord", "window": (first, last),
+    "compliant": set of homes that could make it legal, "holder_homes": set of
+    compliant homes whose holder has this let's landlord's name}, return per let id:
+
+        n_lets              separate lets live alongside it (itself included)
+        n_legal_places      the most of those that could all be legal at once
+        at_least_unlicensed n_lets - n_legal_places: lets that must be unlicensed
+        competing           lets that could be in any of this let's compliant homes
+        compliant           this let's compliant homes, less any taken by another
+                            let's landlord holding the licence
+
+    Lets with no landlord name, or never live alongside a let by a different landlord,
+    are left out: there's nothing to say they are different homes.
+    """
+    named = [x for x in lets if x.get("landlord")]
+    out: dict[str, dict[str, Any]] = {}
+    for x in named:
+        group = [y for y in named
+                 if y is x or (y["landlord"] != x["landlord"] and windows_overlap(x["window"], y["window"]))]
+        if len(group) < 2:
+            continue
+        # A compliant home held by another let's landlord is that let's home.
+        claimed = {h: y["id"] for y in group for h in y.get("holder_homes") or ()}
+        comp = {y["id"]: {h for h in y["compliant"] if claimed.get(h, y["id"]) == y["id"]} for y in group}
+        n = len(group)
+        legal = max_matching(comp)
+        mine = comp[x["id"]]
+        competing = sum(1 for y in group if mine and mine <= comp[y["id"]])
+        out[x["id"]] = {"n_lets": n, "n_legal_places": legal, "at_least_unlicensed": n - legal,
+                        "competing": max(1, competing), "compliant": sorted(mine)}
+    return out
