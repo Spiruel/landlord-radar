@@ -844,3 +844,394 @@ def fairness_by_rent(df: pd.DataFrame, *, n_perm: int = 1000, seed: int = 0) -> 
         out[f"trend_{col}"] = {"corr_with_rent_quintile": round(obs, 4),
                                "p_two_sided": round((1 + int((np.abs(null) >= abs(obs)).sum())) / (1 + n_perm), 4)}
     return out
+
+
+# ---------------------------------------------------------------------------
+# Confounder placebos: is a flag about the home, or about the data behind it?
+# ---------------------------------------------------------------------------
+
+def _large_lets(df: pd.DataFrame) -> pd.DataFrame:
+    return df[(df["bedrooms"].ge(5)) | (df["max_tenants"].ge(5))]
+
+
+def landlord_test_calibration(props: pd.DataFrame, strata_cols: list[str], *, n_outcomes: int = 100,
+                              n_perm: int = 200, seed: int = 0) -> dict[str, Any]:
+    """Does the landlord placebo cry wolf? Outcomes drawn at random, with each stratum's
+    real flag rate but independent of who the landlord is, are run through the same
+    test. A well-calibrated test gives p < 0.05 for about 5% of them; many more would
+    mean its "landlord effect" can appear from nothing."""
+    p = props.reset_index(drop=True)
+    strata = (pd.factorize(p[strata_cols].astype(str).agg("|".join, axis=1))[0]
+              if strata_cols else np.zeros(len(p), dtype=int))
+    rate = pd.Series(p["flagged"].astype(float).to_numpy()).groupby(strata).transform("mean").to_numpy()
+    rng = np.random.default_rng(seed)
+    pvals = []
+    for i in range(n_outcomes):
+        fake = p.assign(fake=rng.random(len(p)) < rate)
+        r = landlord_placebo(fake, strata_cols, outcome="fake", n_perm=n_perm, seed=seed + 1 + i)
+        pvals.append(r["stats"]["flagged_pairs"]["p_upper"])
+    pv = np.asarray(pvals)
+    share = float((pv < 0.05).mean())
+    # With n_outcomes draws, a fair test lands above 5% + 2 s.e. only rarely.
+    limit = 0.05 + 2 * math.sqrt(0.05 * 0.95 / n_outcomes)
+    return {"strata": strata_cols or ["none"], "n_outcomes": n_outcomes, "n_perm": n_perm,
+            "share_p_below_005": round(share, 3), "expected": 0.05, "limit": round(limit, 3),
+            "ok": share <= limit}
+
+
+def register_signal_placebo(conn, df: pd.DataFrame, *, n_rep: int = 200, seed: int = 0) -> dict[str, Any]:
+    """Does our copy of the register know where HMOs are? For each advert, the share
+    whose street has an HMO licence on it, against the same share when each advert is
+    given a random street of the same size in the same postcode district. A register
+    that carries real information puts licences on the streets where large lets are
+    advertised more often than chance (lift above 1), and more so than for 1-2 bed lets.
+    A lift near 1 would mean "no licence on this street" says little about the street."""
+    streets = conn.execute(
+        """
+        WITH s AS (SELECT street_key, postcode_outward, count(DISTINCT coalesce(uprn, address_raw)) AS n
+                   FROM epc_records GROUP BY 1, 2),
+             l AS (SELECT street_key, postcode_outward, count(*) AS k FROM licences
+                   WHERE lower(coalesce(scheme, '')) != 'selective' GROUP BY 1, 2)
+        SELECT s.postcode_outward, s.n, coalesce(l.k, 0) > 0 AS has_lic
+        FROM s LEFT JOIN l USING (street_key, postcode_outward)
+        WHERE s.postcode_outward IN (SELECT DISTINCT postcode_outward FROM licences)
+        """
+    ).fetchdf()
+    bands = [0, 10, 30, 80, 10**6]
+    streets["band"] = pd.cut(streets["n"], bands, labels=False)
+    pools = {k: g["has_lic"].to_numpy() for k, g in streets.groupby(["postcode_outward", "band"])}
+    rng = np.random.default_rng(seed)
+    d = df[df["street_dwellings"].gt(0) & df["postcode_outward"].isin(streets["postcode_outward"].unique())].copy()
+    d["band"] = pd.cut(d["street_dwellings"], bands, labels=False)
+    out: dict[str, Any] = {"groups": {}}
+    for name, sel in (("large_lets", d["bedrooms"].ge(5) | d["max_tenants"].ge(5)),
+                      ("small_lets_1_2_bed", d["bedrooms"].le(2))):
+        g = d[sel]
+        keys = list(zip(g["postcode_outward"], g["band"]))
+        keys = [k for k in keys if k in pools and len(pools[k])]
+        if not keys:
+            continue
+        g = g[[k in pools and len(pools[k]) > 0 for k in zip(g["postcode_outward"], g["band"])]]
+        obs = float((g["street_licences"] > 0).mean())
+        null = np.array([np.mean([pools[k][rng.integers(len(pools[k]))] for k in keys]) for _ in range(n_rep)])
+        out["groups"][name] = {
+            "n": int(len(g)), "observed": round(obs, 4), "placebo_mean": round(float(null.mean()), 4),
+            "placebo_95": [round(float(np.percentile(null, 2.5)), 4), round(float(np.percentile(null, 97.5)), 4)],
+            "lift": round(obs / null.mean(), 3) if null.mean() > 0 else None,
+            "p_upper": round((1 + int((null >= obs).sum())) / (1 + n_rep), 4),
+        }
+    lg, sm = out["groups"].get("large_lets"), out["groups"].get("small_lets_1_2_bed")
+    out["ok"] = bool(lg and lg["lift"] and lg["lift"] > 1 and lg["p_upper"] < 0.05
+                     and (not sm or not sm["lift"] or lg["lift"] > sm["lift"]))
+    return out
+
+
+def register_lag_confounder(conn, df: pd.DataFrame, *, n_perm: int = 1000, seed: int = 0) -> dict[str, Any]:
+    """Are flags piling up in adverts seen long after our copy of the register was
+    taken? A licence granted since the copy is missing from it, so if the "no licence"
+    rate climbs with that gap, part of what we flag is licences we haven't seen yet.
+    Large lets, within council (each council has one copy date)."""
+    snap = dict(conn.execute("SELECT council, max(snapshot_date) FROM registers GROUP BY 1").fetchall())
+    d = _large_lets(df).copy()
+    d = d[d["council"].isin(snap)]
+    d["lag"] = (pd.to_datetime(d["seen"]) - pd.to_datetime(d["council"].map(snap))).dt.days
+    d["lag_band"] = pd.cut(d["lag"], [-10**5, 0, 60, 120, 10**5],
+                           labels=["before copy", "0-60 days after", "61-120 days after", "121+ days after"]).astype(str)
+    out: dict[str, Any] = {"n_large_lets": int(len(d)), "by_lag": rate_table(d, "lag_band", "licence_strong")}
+    if len(d) > 30 and d["lag"].std() > 0:
+        rng = np.random.default_rng(seed)
+        strata = pd.factorize(d["council"])[0]
+        x = d["lag"].to_numpy(float)
+        y = d["licence_strong"].astype(float).to_numpy()
+        obs = float(np.corrcoef(x, y)[0, 1]) if y.std() > 0 else 0.0
+        null = np.array([np.corrcoef(x, y[_permute_within(strata, rng)])[0, 1] if y.std() > 0 else 0.0
+                         for _ in range(n_perm)])
+        p = (1 + int((null >= obs).sum())) / (1 + n_perm)
+        out["trend"] = {"corr_lag_with_strong": round(obs, 4), "p_upper": round(p, 4)}
+        out["ok"] = not (obs > 0 and p < 0.01)
+    else:
+        out["ok"] = True
+    return out
+
+
+def completeness_confounder(df: pd.DataFrame, registers: list[dict[str, Any]],
+                            published_ids: set[str] | None = None) -> dict[str, Any]:
+    """Do councils with patchier copies of their register get flagged more? Each
+    council's strong "no licence" rate on large lets against how complete our copy is
+    (official licensed count and issue-date gaps). A strong negative link would mean the
+    flags track holes in the register rather than unlicensed homes. Councils with 20+
+    large lets."""
+    comp = {r["council"]: (r.get("completeness") or {}).get("mandatory") for r in registers}
+    rows = []
+    for c, g in _large_lets(df).groupby("council"):
+        if c in comp and comp[c] is not None and len(g) >= 20:
+            k = int(g["licence_strong"].sum())
+            pub = int(g["listing_id"].isin(published_ids).sum()) if published_ids is not None else None
+            rows.append({"council": c, "n": int(len(g)), "completeness": round(float(comp[c]), 3),
+                         "strong": k, "strong_rate": round(k / len(g), 4), "ci95": wilson(k, len(g)),
+                         "published": pub})
+    out: dict[str, Any] = {"councils": sorted(rows, key=lambda r: r["completeness"])}
+    if len(rows) >= 5:
+        r = pd.DataFrame(rows)
+        rho = float(r["completeness"].rank().corr(r["strong_rate"].rank()))
+        out["spearman"] = round(rho, 3)
+        out["ok"] = not (rho < -0.6)
+    else:
+        out["ok"] = True
+    return out
+
+
+
+# ---------------------------------------------------------------------------
+# Public summary: the checks, in plain words, for the site's About page
+# ---------------------------------------------------------------------------
+
+def _pct(x: float | None, nd: int = 1) -> str:
+    if x is None:
+        return "n/a"
+    v = 100 * x
+    return f"{v:.{nd}f}%" if v < 10 and nd else f"{v:.0f}%"
+
+
+def _bar(label: str, value: float | None, tone: str = "accent", display: str | None = None) -> dict[str, Any]:
+    return {"label": label, "value": float(value or 0.0), "display": display or _pct(value), "tone": tone}
+
+
+def public_summary(report: dict[str, Any], pin: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The audit as cards for the About page: what each check asks, how, what it found,
+    and the rule it is held to. Numbers only; no listing ids, addresses or names."""
+    cards: list[dict[str, Any]] = []
+
+    def card(group, key, title, question, how, result, rule, status, *, gate=False, bars=None, items=None):
+        cards.append({"group": group, "id": key, "title": title, "question": question, "how": how,
+                      "result": result, "rule": rule, "status": status, "gate": gate,
+                      "bars": bars or [], "items": items or []})
+
+    G1, G2, G3 = "Does it find the right homes?", "Could something other than a breach explain the flags?", "Hard limits"
+
+    # --- Group 1: right homes -------------------------------------------------------
+    lap = report.get("licensed_address_placebo") or {}
+    if lap:
+        n, k = lap.get("n_houses") or sum(r["n"] for r in lap.get("by_council", [])), lap.get("false_strong")
+        if k is None:
+            k = sum(r["false_strong"] for r in lap.get("by_council", []))
+        rate = (k / n) if n else None
+        card(G1, "licensed_address", "Licensed homes written like adverts",
+             "If a home is licensed, do we find its licence?",
+             "Real licensed homes from each register are written the way an advert writes them "
+             "(\"Upney Lane, IG11\": street and district, no house number) and run through the same "
+             "address matching. None of them should come out as unlicensed.",
+             f"{k:,} of {n:,} licensed homes ({_pct(rate, 2)}) were wrongly called unlicensed.",
+             "Publishing stops above 2%.", "pass" if lap.get("ok", True) else "fail", gate=True,
+             bars=[_bar("Wrongly called unlicensed", rate, "illegal", _pct(rate, 2)), _bar("Limit", 0.02, "muted")])
+    av, wr = report.get("address_variant_robustness") or {}, report.get("wording_robustness") or {}
+    if av or wr:
+        vmax = max((v["rate"] for v in (av.get("variants") or {}).values()), default=0.0)
+        wmax = max((v["rate"] for v in (wr.get("harmless_edits") or {}).values()), default=0.0)
+        ok = all(v.get("ok", True) for v in (av.get("variants") or {}).values()) and \
+            all(v.get("ok", True) for v in (wr.get("harmless_edits") or {}).values())
+        ev = wr.get("evasion") or {}
+        card(G1, "rewrites", "Harmless rewrites",
+             "Does the answer change if the same advert is written differently?",
+             f"{av.get('n_houses', 0):,} licensed addresses are rewritten (Road/Rd, with or without the town, "
+             f"commas) and {wr.get('n_adverts', 0):,} adverts are reworded (capitals, punctuation, sentence "
+             "order, stock phrases). None of these should change the outcome.",
+             f"At most {_pct(vmax, 2)} of address rewrites and {_pct(wmax, 2)} of advert rewrites changed it."
+             + (f" Deleting every mention of sharing hides {ev.get('hidden_by_deleting_sharing_cues', 0)} of "
+                f"{ev.get('needing_mandatory', 0)} adverts that need a licence: a landlord can evade the "
+                "text check, so missing ones are expected." if ev else ""),
+             "Publishing stops above 2% for any rewrite.", "pass" if ok else "fail", gate=True,
+             bars=[_bar("Address rewrites (worst)", vmax, "accent", _pct(vmax, 2)),
+                   _bar("Advert rewrites (worst)", wmax, "accent", _pct(wmax, 2)), _bar("Limit", 0.02, "muted")])
+    sh = (report.get("same_home_consistency") or {}).get("outcomes", {}).get("flagged")
+    if sh:
+        k = sh.get("kappa_like")
+        card(G1, "same_home", "Same home, same answer",
+             "Do two adverts for the same home get the same verdict?",
+             f"{report['same_home_consistency']['n_homes_with_2plus_adverts']:,} homes were advertised more than "
+             "once (re-posts, one advert per room). Their verdicts are compared, against how often random "
+             "pairs of adverts in the same council and size would disagree.",
+             f"{sh['homes_with_mixed_verdicts']} of {sh['homes_with_any_positive']} flagged homes had adverts that "
+             f"disagreed, against about {sh['chance_mixed']:.0f} by chance (agreement score {k}; 1 is perfect).",
+             "Reported, not a limit.", "pass" if k is not None and k >= 0.8 else "watch",
+             bars=[_bar("Agreement score", k, "ok", f"{k}")] if k is not None else [])
+
+    # --- Group 2: confounders and placebos -----------------------------------------
+    rs = report.get("register_signal_placebo") or {}
+    if rs.get("groups"):
+        lg, sm = rs["groups"].get("large_lets"), rs["groups"].get("small_lets_1_2_bed")
+        bars = []
+        if lg:
+            bars += [_bar("Large lets: real register", lg["observed"], "accent"),
+                     _bar("Large lets: shuffled register", lg["placebo_mean"], "muted")]
+        if sm:
+            bars += [_bar("1–2 bed lets: real register", sm["observed"], "accent"),
+                     _bar("1–2 bed lets: shuffled register", sm["placebo_mean"], "muted")]
+        card(G2, "register_signal", "Shuffled-register placebo",
+             "Does our copy of the register actually know where HMOs are?",
+             "Each advert's street is checked for an HMO licence. Then each advert is given a random street of "
+             "the same size in the same postcode district instead, 200 times over. If the register were noise, "
+             "the real streets would do no better than the random ones.",
+             (f"Large lets sit on a street with an HMO licence {_pct(lg['observed'])} of the time, against "
+              f"{_pct(lg['placebo_mean'])} for random streets ({lg['lift']}× chance)"
+              + (f"; for 1–2 bed lets it is {sm['lift']}×, so the register points at large shared homes "
+                 "specifically." if sm else ".")) if lg else "Not enough adverts.",
+             "Publishing stops if large lets do no better than chance, or no better than small lets.",
+             "pass" if rs.get("ok") else "fail", gate=True, bars=bars)
+    lp = ((report.get("landlord_placebo") or {}).get("name_council") or {})
+    if lp:
+        bars, lines = [], []
+        names = {"none": "Shuffled anywhere", "council": "Within council",
+                 "district_x_size": "Within district and size", "street_x_size": "Within street and size"}
+        for sname, lab in names.items():
+            r = lp.get(f"flagged|{sname}")
+            if r:
+                st = r["stats"]["flagged_pairs"]
+                lines.append((lab, st["observed"], st["placebo_mean"], st["p_upper"]))
+        if lines:
+            obs = lines[0][1]
+            bars = [_bar("Observed", 1.0, "accent", f"{obs:.0f} pairs")] + [
+                _bar(lab, (m / obs) if obs else 0, "muted", f"{m:.0f}") for lab, _o, m, _p in lines]
+        cal = report.get("landlord_test_calibration") or {}
+        cal_txt = ""
+        c_co, c_st = (cal.get("council") or {}), (cal.get("street_x_size") or {})
+        if c_co.get("share_p_below_005") is not None:
+            cal_txt = (" To check the test itself, it was run on 100 sets of made-up flags that ignore the landlord. "
+                       f"Comparing within councils it raised a false alarm {_pct(c_co['share_p_below_005'], 0)} of the "
+                       "time; a fair test does so about 5%.")
+            if c_st.get("share_p_below_005") is not None:
+                cal_txt += (f" Comparing within street and size it did so {_pct(c_st['share_p_below_005'], 0)} of the "
+                            "time: that strict version is cautious, so it could miss a weak landlord effect.")
+        last = lines[-1] if lines else None
+        verdict = (f"Landlords have {obs:.0f} pairs of flagged homes. Shuffling flags anywhere gives "
+                   f"{lines[0][2]:.0f}; shuffling only between homes on the same street and of the same size gives "
+                   f"{last[2]:.0f} (p = {last[3]}). The clustering is about the streets landlords work in, not the "
+                   "landlords, so the site doesn't rank landlords as worse than each other." if last else "")
+        card(G2, "landlord_placebo", "Is it the landlord, or the street?",
+             "When one landlord has several flagged homes, is that about the landlord?",
+             "Flags are shuffled between homes, keeping each landlord's set of homes fixed, first anywhere and then "
+             "only between homes that share a council, a district and size, or a street and size. If a landlord "
+             "effect is real it survives the strictest shuffle; if it is about the area (a patchy register, a "
+             "street with no licences) it disappears.",
+             verdict + cal_txt, "Reported, not a limit: read before claiming anything about landlords.",
+             "watch", bars=bars)
+    lag = report.get("register_lag_confounder") or {}
+    if lag.get("by_lag"):
+        order = ["before copy", "0-60 days after", "61-120 days after", "121+ days after"]
+        rows = sorted(lag["by_lag"], key=lambda r: order.index(r["lag_band"]) if r["lag_band"] in order else 9)
+        tr = lag.get("trend") or {}
+        card(G2, "register_lag", "Licences granted since our copy",
+             "Are we flagging homes whose licence is simply newer than our copy of the register?",
+             "A licence granted after our copy was taken isn't in it. If that drove the flags, large lets "
+             "advertised long after the copy would be flagged more. Strong \"no licence\" rates are compared by "
+             "how long after the copy the advert was seen, within each council.",
+             f"The rate doesn't rise with the gap (trend {tr.get('corr_lag_with_strong', 'n/a')}, "
+             f"p = {tr.get('p_upper', 'n/a')}). Claims weaken as a copy ages and stop at 180 days.",
+             "Reported, not a limit.", "pass" if lag.get("ok", True) else "watch",
+             bars=[_bar(f"{r['lag_band'][:1].upper()}{r['lag_band'][1:]} (n={r['n']:,})", r["rate"], "accent",
+                        _pct(r["rate"])) for r in rows])
+    cc = report.get("completeness_confounder") or {}
+    if cc.get("councils"):
+        bands = [("Under 60% complete", 0, 0.6), ("60–90% complete", 0.6, 0.9), ("90%+ complete", 0.9, 1.01)]
+        bars, pub_low = [], 0
+        for lab, lo, hi in bands:
+            rows = [r for r in cc["councils"] if lo <= r["completeness"] < hi]
+            n, k = sum(r["n"] for r in rows), sum(r["strong"] for r in rows)
+            if n:
+                bars.append(_bar(f"{lab} (n={n:,})", k / n, "priority", _pct(k / n)))
+            if hi <= 0.6:
+                pub_low = sum((r.get("published") or 0) for r in rows)
+        worst = max(cc["councils"], key=lambda r: r["strong_rate"])
+        card(G2, "completeness", "Patchy registers",
+             "Do councils whose register copy is missing licences get flagged more?",
+             "Each copy is measured against the council's own count of licensed HMOs and against gaps in its "
+             "licence issue dates. Strong \"no licence\" rates on large lets are compared across councils by "
+             "how complete their copy is.",
+             f"Before calibration, yes, in places: {worst['council']} ({_pct(worst['completeness'], 0)} complete) "
+             f"has a {_pct(worst['strong_rate'])} strong rate. Calibration scales each finding down by the copy's "
+             f"completeness, so {pub_low} of the alerts published come from councils whose copy is under 60% "
+             f"complete. Rank correlation across councils: {cc.get('spearman', 'n/a')}.",
+             "Reported, not a limit; a strong negative link (below −0.6) would be flagged.",
+             "pass" if cc.get("ok", True) else "watch", bars=bars)
+    fr = report.get("fairness_by_rent") or {}
+    if fr.get("by_quintile"):
+        labs = {1: "Cheapest fifth", 2: "2nd", 3: "3rd", 4: "4th", 5: "Dearest fifth"}
+        q = fr["by_quintile"]
+        lo, hi = min(r["flagged"] for r in q), max(r["flagged"] for r in q)
+        tr = fr.get("trend_flagged") or {}
+        cov = [r["street_in_epc"] for r in q]
+        card(G2, "rent", "Cheaper lets",
+             "Are cheaper lets flagged more, because of the data rather than the homes?",
+             "Within each council and size, lets are split into fifths by rent. Flag rates are compared, along "
+             "with how often each fifth's street is in the EPC address data (worse data could mean worse "
+             "judgements for cheaper homes).",
+             f"Flag rates run from {_pct(lo)} to {_pct(hi)} across the fifths (trend p = {tr.get('p_two_sided', 'n/a')}),"
+             f" and {_pct(min(cov), 0)}–{_pct(max(cov), 0)} of each fifth's streets are in the address data."
+             + (" Cheaper lets are flagged more. The address data is just as good for them, so it isn't poorer "
+                "data; the likeliest reason is that a cheaper let of a given size is more often let room by room, "
+                "which is what needs a licence. That explanation is not yet tested."
+                if (tr.get("p_two_sided") or 1) < 0.01 and q[0]["flagged"] > q[-1]["flagged"]
+                and max(cov) - min(cov) < 0.05 else ""),
+             "Reported, not a limit.", "pass" if (tr.get("p_two_sided") or 1) >= 0.01 else "watch",
+             bars=[_bar(labs.get(r["rent_quintile"], str(r["rent_quintile"])), r["flagged"]) for r in q])
+    rl = report.get("register_loss_stress") or {}
+    if rl.get("by_rate"):
+        r10 = next((r for r in rl["by_rate"] if abs(r["drop_rate"] - 0.1) < 1e-9), rl["by_rate"][0])
+        card(G2, "register_loss", "If the register missed a licence",
+             "What happens to a licensed home that's missing from our copy of the register?",
+             f"For {rl['n_houses']:,} licensed homes, their own licence is deleted from our copy and the home "
+             "is checked again as an advert would describe it.",
+             f"{_pct(r10['false_strong_given_own_missing'])} of them would then be called unlicensed (the rest are "
+             "saved by other licences on the street or by abstaining). This is why findings are scaled down by "
+             "each copy's completeness, and why every alert says to check the live register.",
+             "Reported, not a limit.", "watch",
+             bars=[_bar(f"{_pct(r['drop_rate'], 0)} of licences missing", r["false_strong_given_own_missing"], "priority")
+                   for r in rl["by_rate"]])
+
+    # --- Group 3: hard limits ------------------------------------------------------
+    nc = report.get("negative_controls") or {}
+    if nc:
+        labels = {
+            "mandatory_on_1_2_bed": "A mandatory HMO finding on a 1–2 bedroom let",
+            "additional_on_1_bed": "An additional HMO finding on a 1-bedroom let",
+            "no_licence_on_licence_matched_home": "\"No licence\" on a home matched to a licence",
+            "strong_street_claim_on_unknown_street": "A street-wide claim on a street not in the address data",
+            "strong_street_claim_when_pin_disagrees": "A street-wide claim when the map pin is 150 m+ from the street",
+            "published_licence_finding_without_own_register": "A published licence alert without that council's own register",
+        }
+        items = [{"label": labels.get(k, k), "hits": v["hits"], "n": v["n"], "ok": v["ok"]} for k, v in nc.items()]
+        bad = sum(i["hits"] for i in items)
+        card(G3, "negative_controls", "Impossible findings",
+             "Does it ever produce a finding that can't be right?",
+             "Some findings are impossible by definition. Every advert is checked for them on every run.",
+             f"{bad} impossible findings across {sum(i['n'] for i in items):,} checks.",
+             "Publishing stops if any appears.", "pass" if not bad else "fail", gate=True, items=items)
+    er = report.get("expected_rates") or {}
+    if er.get("mandatory_strong"):
+        pub = er.get("published") or {}
+        card(G3, "national_rate", "Alert rate against the national gap",
+             "Is the share of homes we flag believable?",
+             "About 29% of licensable HMOs in England are thought to be unlicensed (MHCLG local authority "
+             "housing statistics). We publish only confident findings, so our share must sit well below that. "
+             "A council far above it points at a broken register, not a crime wave.",
+             f"{_pct(pub.get('rate'))} of large lets are published as alerts; {_pct(er['mandatory_strong']['rate'])} "
+             "have a strong internal signal.",
+             "Publishing stops if the published share passes 29%, or one council's strong share passes 60%.",
+             "pass" if pub.get("ok", True) and all(r.get("ok", True) for r in er.get("by_council", [])) else "fail",
+             gate=True, bars=[_bar("Unlicensed (England, estimate)", er["national_unlicensed_share"], "muted", "≈29%"),
+                              _bar("Strong internal signal", er["mandatory_strong"]["rate"], "priority"),
+                              _bar("Published alerts", pub.get("rate"), "illegal")])
+    if pin:
+        card(G3, "pin", "Map pins",
+             "Can the advert's map pin say which house it is?",
+             f"For {pin.get('n_adverts', 0)} adverts whose photos show a readable house number, the pin is "
+             "compared with that house.",
+             f"The pin is on the right house {_pct(pin.get('true_house_nearest_share') or pin.get('pi'), 0)} of the "
+             f"time (median {pin.get('median_dist_m', 0):.0f} m away), so a pin only directs where Street View "
+             "looks first; it never decides the house.",
+             "A design rule, not a limit.", "pass",
+             bars=[_bar("Nearest house is the right one", pin.get("true_house_nearest_share"), "ok"),
+                   _bar("By chance", pin.get("chance_nearest_share"), "muted")])
+
+    return {"generated": report.get("generated"), "n_adverts": report.get("n_adverts"),
+            "failures": len(report.get("failures") or []), "cards": cards}

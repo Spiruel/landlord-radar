@@ -81,6 +81,16 @@ def main() -> int:
     report["wording_robustness"] = A.wording_robustness(conn)
     report["same_home_consistency"] = A.same_home_consistency(df, n_perm=args.perms)
     report["fairness_by_rent"] = A.fairness_by_rent(df, n_perm=args.perms)
+    # Confounder placebos: is a flag about the home, or about the data behind it?
+    report["landlord_test_calibration"] = {
+        name: A.landlord_test_calibration(props, STRATA[name]) for name in ("council", "street_x_size")}
+    report["register_signal_placebo"] = A.register_signal_placebo(conn, df)
+    report["register_lag_confounder"] = A.register_lag_confounder(conn, df, n_perm=args.perms)
+    regs = []
+    if Path(args.published).exists():
+        regs = json.loads(Path(args.published).read_text()).get("registers") or []
+    pub_ids = set(published["listing_id"]) if published is not None and len(published) else set()
+    report["completeness_confounder"] = A.completeness_confounder(df, regs, pub_ids)
     conn.close()
 
     fails = []
@@ -102,11 +112,18 @@ def main() -> int:
               for k, v in report["address_variant_robustness"]["variants"].items() if not v["ok"]]
     fails += [f"wording edit {k}: {v['rate']:.1%} of adverts change licence requirement"
               for k, v in report["wording_robustness"]["harmless_edits"].items() if not v["ok"]]
+    if not report["register_signal_placebo"]["ok"]:
+        fails.append("shuffled-register placebo: our register copy does no better than random streets")
     report["failures"] = fails
 
     out = ROOT / "data" / "audits" / f"audit-{dt.date.today().isoformat()}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=1, default=str))
+    # The plain-words version for the site's About page.
+    pin_path = ROOT / "data" / "audits" / "pin_precision.json"
+    pin = json.loads(pin_path.read_text()) if pin_path.exists() else None
+    public = ROOT.parent / "frontend" / "audits.json"
+    public.write_text(json.dumps(A.public_summary(report, pin), separators=(",", ":"), default=str))
 
     lp = report["landlord_placebo"]["name_council"]
     print(f"adverts {report['n_adverts']}, homes {lp['flagged|none']['n_homes']}, "

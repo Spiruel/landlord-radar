@@ -241,39 +241,12 @@
         </article>
 
         <article class="card-block sg-card sg-wide">
-          <h3>Verification checks</h3>
-          <div class="sg-tests">
-          <div class="sg-test">
-            <div class="sg-test-head"><h4>Licensed-home matching</h4><span class="chip fresh">99.96%</span></div>
-            <div class="sg-test-fig"><div class="sg-big"><strong>0.04%</strong><span>of 5,541 known licensed homes missed</span></div></div>
-            <p class="sg-test-result">Addresses from active registers formatted like adverts ("Upney Lane, IG11") matched back to their licence 99.96% of the time (including street, building-name, and company records).</p>
+          <h3>How we test the findings</h3>
+          <div class="aud-intro">
+            <p>Every update runs these tests before anything is published. Most are <strong>placebo tests</strong>: the same check is run again on data where the true answer is known to be "nothing there" (flags shuffled between homes, made-up flags, random streets), and the real result is compared with the placebo. If the real result looks no different from the placebo, the finding is noise or something else explains it, such as a patchy register or the street a home is on.</p>
+            <p>Each card asks one question, says how it was tested and what the latest run found, and gives the rule it is held to. <span class="chip stale">Stops publishing</span> means a failure blocks the update. <span class="chip aging">Watch</span> means the result is reported and shapes how the site words its findings, but doesn't block them. <span id="aud-meta"></span></p>
           </div>
-          <div class="sg-test">
-            <div class="sg-test-head"><h4>Hard blocks</h4><span class="chip fresh">0 failed</span></div>
-            <div class="sg-test-fig"><ul class="sg-ticks"><li>Mandatory HMO flag on a 1–2 bedroom let</li><li>Additional HMO flag on a 1-bedroom let</li><li>"Unlicensed" flag on a property matched to a valid licence</li><li>Street claim on an unrecognised street name</li><li>Street claim where map pin diverges &gt;150 m from street</li><li>Published licence alert without a loaded council register</li></ul></div>
-            <p class="sg-test-result">Publication stops if any of these 6 impossible flags occur.</p>
-          </div>
-          <div class="sg-test">
-            <div class="sg-test-head"><h4>Flag rate by rent</h4><span class="chip fresh">Even</span></div>
-            <div class="sg-test-fig"><svg viewBox="0 0 300 98" class="sg-svg" role="img"><text x="0" y="15" class="sg-svg-lab">Cheapest fifth</text><rect x="96" y="6" width="141.2" height="11" rx="2" fill="var(--accent)"/><text x="242.2" y="15" class="sg-svg-val">3.0%</text><text x="0" y="33" class="sg-svg-lab">2nd</text><rect x="96" y="24" width="141.2" height="11" rx="2" fill="var(--accent)"/><text x="242.2" y="33" class="sg-svg-val">3.0%</text><text x="0" y="51" class="sg-svg-lab">3rd</text><rect x="96" y="42" width="122.4" height="11" rx="2" fill="var(--accent)"/><text x="223.4" y="51" class="sg-svg-val">2.6%</text><text x="0" y="69" class="sg-svg-lab">4th</text><rect x="96" y="60" width="136.5" height="11" rx="2" fill="var(--accent)"/><text x="237.5" y="69" class="sg-svg-val">2.9%</text><text x="0" y="87" class="sg-svg-lab">Dearest fifth</text><rect x="96" y="78" width="103.5" height="11" rx="2" fill="var(--accent)"/><text x="204.5" y="87" class="sg-svg-val">2.2%</text></svg></div>
-            <p class="sg-test-result">Flag rates stay flat across rent fifths (2.2%–3.0%), with 79–81% EPC street coverage in each.</p>
-          </div>
-          <div class="sg-test">
-            <div class="sg-test-head"><h4>Wording &amp; address stability</h4><span class="chip fresh">≤0.1%</span></div>
-            <div class="sg-test-fig"><div class="sg-big"><strong>≤0.1%</strong><span>changed outcomes across 2,330 address edits and 600 advert rewrites</span></div></div>
-            <p class="sg-test-result">Road/Rd abbreviations, punctuation, capitalisation, and sentence order leave results unchanged.</p>
-          </div>
-          <div class="sg-test">
-            <div class="sg-test-head"><h4>Alert rate vs national gap</h4><span class="chip fresh">0.3%</span></div>
-            <div class="sg-test-fig"><svg viewBox="0 0 300 62" class="sg-svg" role="img"><text x="0" y="15" class="sg-svg-lab">Unlicensed (England)</text><rect x="118" y="6" width="125.1" height="11" rx="2" fill="var(--muted-border)"/><text x="248.1" y="15" class="sg-svg-val">≈29%</text><text x="0" y="33" class="sg-svg-lab">Strong internal signal</text><rect x="118" y="24" width="9.1" height="11" rx="2" fill="var(--priority)"/><text x="132.1" y="33" class="sg-svg-val">2.1%</text><text x="0" y="51" class="sg-svg-lab">Published alerts</text><rect x="118" y="42" width="2.0" height="11" rx="2" fill="var(--illegal)"/><text x="125.0" y="51" class="sg-svg-val">0.3%</text></svg></div>
-            <p class="sg-test-result">0.3% of 5+ bed lets are published as alerts vs ≈29% estimated unlicensed in England (<a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG LAHS 2024–25</a>).</p>
-          </div>
-          <div class="sg-test">
-            <div class="sg-test-head"><h4>Map pin accuracy</h4><span class="chip aging">29% exact</span></div>
-            <div class="sg-test-fig"><svg viewBox="0 0 300 44" class="sg-svg" role="img"><text x="0" y="15" class="sg-svg-lab">On exact house</text><rect x="96" y="6" width="61.9" height="11" rx="2" fill="var(--ok)"/><text x="162.9" y="15" class="sg-svg-val">29%</text><text x="0" y="33" class="sg-svg-lab">Offset (44m med.)</text><rect x="96" y="24" width="151.5" height="11" rx="2" fill="var(--muted-border)"/><text x="252.5" y="33" class="sg-svg-val">71%</text></svg></div>
-            <p class="sg-test-result">Against door numbers visible in photos, pins land on the right house 29% of the time (44 m median offset), so pins never identify a house.</p>
-          </div>
-          </div>
+          <div id="audit-cards"><div class="loading-state">Loading the latest test results…</div></div>
         </article>
       </div>
     </section>

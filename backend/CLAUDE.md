@@ -41,9 +41,14 @@ lets strongly flagged, or a published share above the national unlicensed share.
 landlord placebo (flags shuffled within council / district x size / street x size) is
 reported, not gated: read it before claiming anything about repeat landlords. Also gated:
 harmless rewrites of a licensed house's address (>2% called unlicensed) and of advert text
-(>2% change their licence requirement). Reported only: register-loss stress (how often a
+(>2% change their licence requirement). Also gated: the shuffled-register placebo (large lets must sit on
+licensed streets more often than on random same-size streets in the district, and more so
+than 1-2 bed lets). Reported only: register-loss stress (how often a
 licensed house missing from our register copy is called unlicensed), same-home consistency
-across adverts, and flag rates by rent quintile within council x size (fairness).
+across adverts, flag rates by rent quintile within council x size (fairness), the landlord
+test's own calibration on made-up landlord-blind flags, flag rates by how long after the
+register copy the advert was seen, and flag rates against each council's register
+completeness. It also writes frontend/audits.json, the plain-words cards on the About page.
 
 ## Invariants
 

@@ -1957,3 +1957,21 @@ a {
 .register-table td { vertical-align: top; }
 .register-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
 .register-count { margin: 4px 0; }
+
+.aud-intro p { margin: 0 0 8px; font-size: 0.82rem; line-height: 1.5; color: var(--text-1); }
+.aud-group { margin: 14px 0 4px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-2); }
+.aud-chips { display: inline-flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.aud-q { margin: 0; font-size: 0.8rem; font-weight: 600; color: var(--text-0); }
+.aud-bars { display: flex; flex-direction: column; gap: 4px; }
+.aud-bar { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; gap: 6px; align-items: center; font-size: 0.72rem; }
+.aud-bar-lab { color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aud-bar-track { height: 9px; background: var(--bg-2); border-radius: 3px; overflow: hidden; }
+.aud-bar-fill { display: block; height: 100%; border-radius: 3px; }
+.aud-bar-val { font-variant-numeric: tabular-nums; color: var(--text-0); min-width: 3.5em; text-align: right; }
+.aud-items { margin: 0; padding: 0; list-style: none; font-size: 0.74rem; display: flex; flex-direction: column; gap: 3px; }
+.aud-items li span { display: inline-block; width: 1.1em; font-weight: 700; }
+.aud-items li.ok span { color: var(--ok); }
+.aud-items li.bad span { color: var(--illegal); }
+.aud-items em { color: var(--text-2); font-style: normal; }
+.aud-how summary { cursor: pointer; font-size: 0.74rem; color: var(--accent); }
+.aud-how p { margin: 4px 0 0; }
