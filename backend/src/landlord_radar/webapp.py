@@ -17,6 +17,7 @@ import datetime as dt
 import json
 import math
 import re
+import shutil
 import statistics
 import urllib.parse
 from pathlib import Path
@@ -5937,12 +5938,16 @@ def export_register_tables(
     pub: dict[str, Any],
     name_map: dict[str, str],
     used_aliases: set[str],
+    site_rel: str = "",
 ) -> None:
-    """Write our copy of each council's register as registers/<council>.json for the
-    site's register viewer, loaded only when opened. Columnar (one list of rows) to keep
-    it small; licence holders get the same pseudonyms as the rest of the public data.
-    Sets `table_path` on each register in `pub`."""
+    """Write our copy of each council's register under out_dir/<council>/ for the site's
+    register viewer: an index (columns, snapshot date, districts) and one file per
+    postcode district, so the viewer loads a district at a time and no single file holds
+    a whole register. Columnar rows to keep them small; licence holders get the same
+    pseudonyms as the rest of the public data. Sets `table_path` on each register in
+    `pub` to the index, relative to the site root."""
     from landlord_radar.calibration import anonymise_landlord_name
+    from landlord_radar.site_api import slugify, write_register
 
     try:
         conn = duckdb.connect(str(store_path), read_only=True)
@@ -5978,22 +5983,19 @@ def export_register_tables(
                     status,
                     anonymise_landlord_name(str(holder).strip(), name_map, used_aliases) if holder else None,
                 ])
-            slug = re.sub(r"[^a-z0-9]+", "-", council.lower()).strip("-")
-            path = out_dir / f"{slug}.json"
-            path.write_text(json.dumps({
+            slug = slugify(council)
+            write_register(out_dir, slug, {
                 "council": council,
                 "snapshot_date": reg.get("snapshot_date"),
                 "source_url": reg.get("source_url"),
-                "columns": list(REGISTER_TABLE_COLUMNS),
-                "rows": table,
-            }, separators=(",", ":"), default=str), encoding="utf-8")
-            reg["table_path"] = f"registers/{slug}.json"
-            written.add(path.name)
+            }, list(REGISTER_TABLE_COLUMNS), table)
+            reg["table_path"] = f"{site_rel}/{slug}/index.json" if site_rel else f"{slug}/index.json"
+            written.add(slug)
     finally:
         conn.close()
-    for old in out_dir.glob("*.json"):  # councils no longer published
+    for old in out_dir.iterdir():  # councils no longer published
         if old.name not in written:
-            old.unlink()
+            shutil.rmtree(old) if old.is_dir() else old.unlink()
 
 
 def publish_site_from_store(
@@ -6001,6 +6003,7 @@ def publish_site_from_store(
     docs_dir: str | Path,
     public_path: str | Path,
     *,
+    site_dir: str | Path | None = None,
     streetview_cache_dir: str | Path | None = None,
     scraper_db: str | Path | None = None,
 ) -> dict[str, Any]:
@@ -6008,24 +6011,32 @@ def publish_site_from_store(
 
     The one way the public data is made (scripts/rebuild_site.py and the Street View
     batch both end here): docs_dir gets the raw payload and its photos, the payload is
-    calibrated once and sanitised into public_path, and the photos the public data
-    refers to are copied next to it. Returns the public payload.
+    calibrated once and sanitised into public_path (the whole public payload in one
+    file, for the audits and scripts; not served), and the site under site_dir (default:
+    public_path's folder) gets it as the static API in api/v1/ (site_api), with the
+    photos it refers to. Returns the public payload.
     """
+    from landlord_radar.site_api import API_VERSION, write_static_api
+
     docs, public = Path(docs_dir), Path(public_path)
+    site = Path(site_dir) if site_dir is not None else public.parent
+    api = site / "api" / API_VERSION
     export_static_site(store_path, docs, streetview_cache_dir=streetview_cache_dir, scraper_db=scraper_db)
     raw = json.loads((docs / "data.json").read_text(encoding="utf-8"))
     name_map: dict[str, str] = {}
     used_aliases: set[str] = set()
     pub = sanitise_public_payload(recalibrate_payload(raw), name_map=name_map, used_aliases=used_aliases)
-    export_register_tables(store_path, public.parent / "registers", pub, name_map, used_aliases)
+    export_register_tables(store_path, api / "registers", pub, name_map, used_aliases,
+                           site_rel=f"api/{API_VERSION}/registers")
     # Glow overlays marking where the advert photo and Street View look alike.
     from landlord_radar.similarity_map import add_match_regions
 
     add_match_regions(pub, docs)
     public.parent.mkdir(parents=True, exist_ok=True)
     public.write_text(json.dumps(pub, separators=(",", ":"), allow_nan=False), encoding="utf-8")
-    copy_published_assets(pub, docs, public.parent)
-    prune_unreferenced_assets(public.parent, public)
+    write_static_api(pub, api)
+    copy_published_assets(pub, docs, site)
+    prune_unreferenced_assets(site, public)
     # docs keeps photos only for what the site shows: the alerts and held-back Street View
     # matches. Everything else Street View checked keeps its result, not its images.
     keep = {p["listing_id"] for p in pub.get("properties") or []}

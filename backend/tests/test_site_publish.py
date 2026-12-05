@@ -121,7 +121,7 @@ def _run_batch(monkeypatch, db: Path, cache: Path, docs: Path, public: Path) -> 
     monkeypatch.setattr(batch.requests, "Session", FakeSession)
     monkeypatch.setattr(sys, "argv", [
         "run_vision_batch.py", "--db", str(db), "--cache-dir", str(cache), "--docs-dir", str(docs),
-        "--output-public", str(public), "--scraper-db", str(db.parent / "no_scraper.db"), "--ids", LID,
+        "--output-public", str(public), "--site-dir", str(public.parent), "--scraper-db", str(db.parent / "no_scraper.db"), "--ids", LID,
     ])
     assert batch.main() == 0
 
@@ -144,6 +144,11 @@ def test_street_view_batch_and_rebuild_publish_the_same_data(tmp_path, monkeypat
     assert _without_generated_at(raw_a) == _without_generated_at(raw_b)
     assert sorted(p.relative_to(tmp_path / "a_front") for p in (tmp_path / "a_front").rglob("*.jpg")) == \
         sorted(p.relative_to(tmp_path / "b_front") for p in (tmp_path / "b_front").rglob("*.jpg"))
+    # The site gets the same data as the static API, in the same files.
+    api_a, api_b = tmp_path / "a_front" / "api" / "v1", tmp_path / "b_front" / "api" / "v1"
+    assert sorted(p.relative_to(api_a) for p in api_a.rglob("*.json")) == \
+        sorted(p.relative_to(api_b) for p in api_b.rglob("*.json"))
+    assert json.loads((api_a / "alerts.json").read_text())["properties"] == pub_a["properties"]
 
     # docs/data.json is the raw export, not a calibrated payload.
     assert not any("calibrated_flags" in p for p in raw_b["properties"])

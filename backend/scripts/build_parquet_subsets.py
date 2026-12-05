@@ -35,7 +35,7 @@ PARQUET_DIR = DATA_DIR / "parquet"
 PI_DB = ROOT / "openrent_hmo_scraper" / "hmo_properties.db"
 MAIN_DB = DATA_DIR / "landlord_radar.duckdb"
 DOCS_JSON = ROOT / "docs" / "data.json"
-FE_JSON = ROOT.parent / "frontend" / "data.json"
+FE_JSON = ROOT / "docs" / "public.json"
 
 OS_UPRN_CSV_REDIRECT = "https://api.os.uk/downloads/v1/products/OpenUPRN/downloads?area=GB&format=CSV&redirect"
 

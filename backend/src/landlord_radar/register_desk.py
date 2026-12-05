@@ -301,7 +301,7 @@ class Desk:
     def publish(self) -> Job | None:
         script = (
             "set -e; cd ..; "
-            "git add frontend/data.json frontend/sv_assets backend/docs backend/data/registers_manifest.yaml; "
+            "git add frontend/api frontend/sv_assets backend/docs backend/data/registers_manifest.yaml; "
             "if git diff --cached --quiet; then echo 'Nothing new to publish.'; exit 0; fi; "
             "git commit -q -m 'chore(data): rebuild with refreshed council registers'; "
             "git push origin HEAD:master; git log --oneline -1"

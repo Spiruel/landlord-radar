@@ -327,7 +327,8 @@
         </div>
         <p class="modal-note" id="register-note"></p>
         <div class="register-controls">
-          <input type="search" id="register-search" class="input-ctrl" placeholder="Search address, postcode, licence ref or holder…">
+          <select id="register-district" class="input-ctrl" aria-label="Postcode district"></select>
+          <input type="search" id="register-search" class="input-ctrl" placeholder="Search this district: address, postcode, licence ref or holder…">
           <select id="register-scheme" class="input-ctrl"><option value="">All schemes</option></select>
         </div>
         <div class="register-count card-sub" id="register-count"></div>
@@ -373,6 +374,7 @@
     </div>
 
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="./api.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>

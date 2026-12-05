@@ -1021,7 +1021,7 @@
       card.addEventListener("click", () => {
         listEl.querySelectorAll(".prop-card.selected").forEach((c) => c.classList.remove("selected"));
         card.classList.add("selected");
-        renderHeldBackSummary(h, reasonLabel, reasonText);
+        showHeldBack(h, reasonLabel, reasonText);
         if (marker) {
           map.setView(marker.getLatLng(), Math.max(map.getZoom(), 16));
           marker.openPopup();
@@ -1034,6 +1034,23 @@
 
   // The side panel for a held-back property: what it is and why it isn't an alert. No
   // evidence or photos are published for these.
+  // The list carries a lean row per property; the full check record is fetched when
+  // its panel opens.
+  function showHeldBack(h, reasonLabel, reasonText) {
+    const panel = document.getElementById("dossier-panel");
+    state.heldBackPanel = true;
+    state.selectedHeldBack = h.listing_id;
+    panel.innerHTML = `<div class="loading-state">Loading ${esc(h.address || "this property")}…</div>`;
+    window.LRApi.heldBack(h.listing_id)
+      .then((full) => {
+        if (state.selectedHeldBack !== h.listing_id) return;  // another one was picked meanwhile
+        renderHeldBackSummary({ ...h, ...full }, reasonLabel, reasonText);
+      })
+      .catch((err) => {
+        if (state.selectedHeldBack === h.listing_id) panel.innerHTML = `<div class="loading-state">Couldn't load this property (${esc(err.message)}).</div>`;
+      });
+  }
+
   function renderHeldBackSummary(h, reasonLabel, reasonText) {
     const panel = document.getElementById("dossier-panel");
     state.heldBackPanel = true;
@@ -1641,7 +1658,7 @@
           ${rows ? `<div class="register-copy-scroll"><table class="prob-table">
             <thead><tr><th>Address</th><th>Scheme</th><th>Licence</th>${refCol ? "<th>Ref</th>" : ""}${holderCol ? "<th>Holder</th>" : ""}</tr></thead>
             <tbody>${rows}</tbody></table></div>` : ""}
-          <div class="card-sub" style="margin-top:6px;">${reg.table_path ? `<button type="button" class="btn btn-xs" onclick="window.__openRegister(${jsArg(p.council)}, ${jsArg(street)})">View the whole register</button> ` : ""}${sources}</div>
+          <div class="card-sub" style="margin-top:6px;">${reg.table_path ? `<button type="button" class="btn btn-xs" onclick="window.__openRegister(${jsArg(p.council)}, ${jsArg(street)}, ${jsArg(p.postcode_outward || "")})">View our copy of the register</button> ` : ""}${sources}</div>
         </div>
       </details>`;
   }
@@ -1652,6 +1669,7 @@
 
   function renderDossier(p) {
     const panel = document.getElementById("dossier-panel");
+    state.selectedHeldBack = null;  // a held-back panel still loading mustn't replace this
     const tier = p.verdict_tier || "high_priority";
     const tierLabel = TIER_PLAIN_LABELS[tier] || p.verdict_label;
     const dispAddr = p.determined_address || p.address;
@@ -2075,8 +2093,7 @@
     auditsLoaded = true;
     const host = document.getElementById("audit-cards");
     if (!host) return;
-    fetch("./audits.json", { cache: "no-cache" })
-      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+    window.LRApi.audits()
       .then((s) => {
         const meta = document.getElementById("aud-meta");
         if (meta && s.generated) meta.textContent = `Latest run: ${fmtDate(s.generated.slice(0, 10))}, ${Number(s.n_adverts || 0).toLocaleString("en-GB")} adverts, ${s.failures ? `${s.failures} failing` : "all limits met"}.`;
@@ -2667,14 +2684,20 @@
   function scatterPoints() {
     const pts = [];
     ((state.data && state.data.held_back) || []).forEach((h) => {
-      const f = topFlag(h.calibrated_flags);
-      if (f) pts.push({ x: f.p_identity, y: f.p_breach, cls: "flagged", id: h.listing_id, held: true, addr: h.address, label: f.label || f.kind, council: h.council });
+      const f = h.top || topFlag(h.calibrated_flags);  // the list row carries its top finding
+      const cat = (state.data && state.data.rule_catalog) || {};
+      if (f) pts.push({ x: f.p_identity, y: f.p_breach, cls: "flagged", id: h.listing_id, held: true, addr: h.address, label: f.label || (cat[f.kind] && cat[f.kind].label) || f.kind, council: h.council });
     });
     ((state.data && state.data.properties) || []).forEach((p) => {
       const f = topFlag(p.calibrated_flags);
       const cls = p.verdict_tier === "likely_illegal" ? "likely_illegal" : "high_priority";
       if (f) pts.push({ x: f.p_identity, y: f.p_breach, cls, id: p.listing_id, held: false, addr: p.determined_address || p.address, label: f.label || f.kind, council: p.council });
     });
+    // Many findings share exact values (see the note on bands), so a dot is drawn once per
+    // spot and class, sized by how many adverts sit there.
+    const at = {};
+    pts.forEach((pt) => { const k = `${pt.cls}|${pt.x.toFixed(3)}|${pt.y.toFixed(3)}`; (at[k] = at[k] || []).push(pt); });
+    pts.forEach((pt) => { const g = at[`${pt.cls}|${pt.x.toFixed(3)}|${pt.y.toFixed(3)}`]; pt.n = g.length; pt.first = g[0] === pt; });
     // Grey first so the alerts are drawn on top.
     const order = { flagged: 0, high_priority: 1, likely_illegal: 2 };
     return pts.sort((a, b) => order[a.cls] - order[b.cls]);
@@ -2727,7 +2750,8 @@
     ctx.setLineDash([]); ctx.globalAlpha = 1;
     scatter.points.forEach((pt) => {
       pt.px = X(pt.x); pt.py = Y(pt.y);
-      const r = pt.cls === "flagged" ? 3 : 4.5;
+      if (!pt.first) return;  // drawn once per spot
+      const r = (pt.cls === "flagged" ? 3 : 4.5) * Math.min(3, Math.sqrt(pt.n || 1));
       ctx.beginPath(); ctx.arc(pt.px, pt.py, r, 0, Math.PI * 2);
       ctx.fillStyle = SCATTER_COLOURS[pt.cls];
       ctx.globalAlpha = pt.cls === "flagged" ? 0.45 : 0.9;
@@ -2764,7 +2788,12 @@
       `Each dot is one flagged advert, placed by its strongest finding: how sure we are it's the right house (across) and how sure we are a rule is broken if it is (up). `
       + `Adverts that tripped no rule have no probabilities, so the rest of the ${scanned ? Number(scanned).toLocaleString("en-GB") + " " : ""}adverts scanned aren't shown`
       + (nHeld > counts.flagged ? `, nor are ${(nHeld - counts.flagged).toLocaleString("en-GB")} flagged adverts with no rule-based finding still standing (paused because there's no register to check or it's too old, struck out, or only the model's advert-level signal)` : "")
-      + `. Hover for the address; click to open it.`;
+      + `. Hover for the address; click to open it. `
+      + `Bigger dots are several adverts at exactly the same spot. `
+      + `The horizontal bands are real, not a drawing fault: the "rule breached" score comes from a few fixed values, one for each kind of evidence in the advert `
+      + `(a room let in a shared house, three or more signs of sharing, one sign), scaled by how sure we are which council it's in. `
+      + `Those values were set by hand and haven't yet been checked against what councils and reviewers find; "How we test the findings" on the About page tracks that check. `
+      + `Within a band, alerts are ranked by both numbers multiplied together, so the right-house score breaks the tie.`;
     document.getElementById("scatter-legend").innerHTML = [
       ["likely_illegal", "Likely Illegal"], ["high_priority", "High Priority"], ["flagged", "Flagged, not an alert"],
     ].map(([k, l]) => `<span><i style="background:${SCATTER_COLOURS[k]}"></i>${l} (${counts[k].toLocaleString("en-GB")})</span>`).join("");
@@ -2782,7 +2811,7 @@
     switchView("properties");
     renderPropertiesView();
     const [reasonLabel, reasonText] = HELD_BACK_REASONS[h.reason] || ["Held back", ""];
-    renderHeldBackSummary(h, reasonLabel, reasonText);
+    showHeldBack(h, reasonLabel, reasonText);
     const card = document.querySelector(`.prop-card.held-back[data-id="${CSS.escape(id)}"]`);
     if (card) { card.classList.add("selected"); card.scrollIntoView({ block: "nearest" }); }
     const marker = markerById[id];
@@ -2802,7 +2831,7 @@
       canvas.style.cursor = pt ? "pointer" : "crosshair";
       if (!pt) { tip.classList.add("hidden"); return; }
       const tierText = { likely_illegal: "Likely Illegal", high_priority: "High Priority", flagged: "Flagged, not an alert" }[pt.cls];
-      tip.innerHTML = `<strong>${esc(pt.addr)}</strong><br>${esc(pt.council || "")} · ${esc(tierText)}<br>${esc(pt.label)}: right house ${pct(pt.x)}, rule breached ${pct(pt.y)}`;
+      tip.innerHTML = `<strong>${esc(pt.addr)}</strong><br>${esc(pt.council || "")} · ${esc(tierText)}<br>${esc(pt.label)}: right house ${pct(pt.x)}, rule breached ${pct(pt.y)}${pt.n > 1 ? `<br><em>${pt.n - 1} other advert${pt.n > 2 ? "s" : ""} at exactly this spot</em>` : ""}`;
       tip.classList.remove("hidden");
       const left = Math.min(mx + 12, canvas.clientWidth - tip.offsetWidth - 4);
       const top = my > canvas.clientHeight / 2 ? my - tip.offsetHeight - 10 : my + 12;
@@ -2834,7 +2863,7 @@
     licence_ref: "Ref", address: "Address", postcode: "Postcode", scheme: "Scheme", max_persons: "Max people",
     max_households: "Max households", issued: "Issued", expires: "Expires", status: "Status", holder: "Holder",
   };
-  const registerView = { cache: {}, table: null, cols: [], shown: [], keep: [], page: 0, haystack: [] };
+  const registerView = { reg: null, index: null, district: null, table: null, shown: [], keep: [], page: 0, haystack: [] };
 
   function renderRegisterRows() {
     const q = document.getElementById("register-search").value.trim().toLowerCase();
@@ -2860,13 +2889,15 @@
       return `<td>${v == null || v === "" ? "" : esc(dateCols.has(ci) ? fmtDate(v) : String(v))}</td>`;
     }).join("")}</tr>`).join("") || `<tr><td colspan="${keep.length}">No licences match.</td></tr>`;
     document.getElementById("register-count").textContent =
-      `${n.toLocaleString("en-GB")} of ${t.rows.length.toLocaleString("en-GB")} licences${n ? ` · showing ${(start + 1).toLocaleString("en-GB")}–${(start + slice.length).toLocaleString("en-GB")}` : ""}`;
+      `${n.toLocaleString("en-GB")} of ${t.rows.length.toLocaleString("en-GB")} licences in ${registerView.district === "other" ? "entries with no postcode" : registerView.district}${n ? ` · showing ${(start + 1).toLocaleString("en-GB")}–${(start + slice.length).toLocaleString("en-GB")}` : ""}`;
     document.getElementById("register-page").textContent = `Page ${registerView.page + 1} of ${pages.toLocaleString("en-GB")}`;
     document.getElementById("register-prev").disabled = registerView.page === 0;
     document.getElementById("register-next").disabled = registerView.page >= pages - 1;
   }
 
-  window.__openRegister = (council, query) => {
+  // The register is published a postcode district at a time (api.js): the viewer opens
+  // on the property's district, or the council's largest, and searches within it.
+  window.__openRegister = (council, query, district) => {
     const reg = ((state.data && state.data.registers) || []).find((r) => r.council === council);
     if (!reg || !reg.table_path) return;
     const modal = document.getElementById("modal-register");
@@ -2876,32 +2907,52 @@
       reg.register_url ? `<a href="${esc(reg.register_url)}" target="_blank" rel="noopener">Live register ↗</a>` : "",
     ].filter(Boolean).join(" · ");
     document.getElementById("register-note").innerHTML =
-      `Copy dated ${esc(fmtDate(reg.snapshot_date))}. Licence holders are shown under pseudonyms. A licence granted since then won't be here: check the live register.${links ? ` ${links}` : ""}`;
+      `Copy dated ${esc(fmtDate(reg.snapshot_date))}, shown one postcode district at a time. Licence holders are shown under pseudonyms. A licence granted since then won't be here: check the live register.${links ? ` ${links}` : ""}`;
     document.getElementById("register-search").value = query || "";
+    document.getElementById("register-district").innerHTML = "";
     document.getElementById("register-body").innerHTML = `<tr><td>Loading…</td></tr>`;
     document.getElementById("register-head").innerHTML = "";
     document.getElementById("register-count").textContent = "";
     modal.classList.add("open");
-    const ready = (t) => {
-      registerView.table = t;
-      registerView.page = 0;
-      // Hide columns this council's register leaves empty.
-      registerView.keep = t.columns.map((_, ci) => ci).filter((ci) => t.rows.some((r) => r[ci] != null && r[ci] !== ""));
-      registerView.haystack = t.rows.map((r) => r.filter((v) => v != null).join(" ").toLowerCase());
-      document.getElementById("register-head").innerHTML =
-        `<tr>${registerView.keep.map((ci) => `<th>${esc(REGISTER_LABELS[t.columns[ci]] || t.columns[ci])}</th>`).join("")}</tr>`;
-      const iScheme = t.columns.indexOf("scheme");
-      const schemes = [...new Set(t.rows.map((r) => r[iScheme]).filter(Boolean))].sort();
-      document.getElementById("register-scheme").innerHTML =
-        `<option value="">All schemes</option>${schemes.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join("")}`;
-      renderRegisterRows();
-    };
-    if (registerView.cache[reg.table_path]) { ready(registerView.cache[reg.table_path]); return; }
-    fetch(`./${reg.table_path}`)
-      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
-      .then((t) => { registerView.cache[reg.table_path] = t; ready(t); })
+    registerView.reg = reg;
+    window.LRApi.registerIndex(reg)
+      .then((idx) => {
+        if (registerView.reg !== reg) return;
+        registerView.index = idx;
+        const ds = idx.districts || [];
+        const want = String(district || "").toUpperCase();
+        const pick = (ds.find((d) => d.district === want) || ds.slice().sort((a, b) => b.n - a.n)[0] || {}).district;
+        document.getElementById("register-district").innerHTML = ds.map((d) =>
+          `<option value="${esc(d.district)}"${d.district === pick ? " selected" : ""}>${esc(d.district === "other" ? "No postcode" : d.district)} (${d.n.toLocaleString("en-GB")})</option>`).join("");
+        if (pick) loadRegisterDistrict(pick);
+        else document.getElementById("register-body").innerHTML = `<tr><td>No licences in our copy.</td></tr>`;
+      })
       .catch(() => { document.getElementById("register-body").innerHTML = `<tr><td>Couldn't load this register.</td></tr>`; });
   };
+
+  function loadRegisterDistrict(district) {
+    const reg = registerView.reg, idx = registerView.index;
+    document.getElementById("register-body").innerHTML = `<tr><td>Loading…</td></tr>`;
+    window.LRApi.registerDistrict(reg, district)
+      .then((shard) => {
+        if (registerView.reg !== reg) return;
+        const t = { columns: idx.columns, rows: shard.rows || [] };
+        registerView.table = t;
+        registerView.district = district;
+        registerView.page = 0;
+        // Hide columns this council's register leaves empty.
+        registerView.keep = t.columns.map((_, ci) => ci).filter((ci) => t.rows.some((r) => r[ci] != null && r[ci] !== ""));
+        registerView.haystack = t.rows.map((r) => r.filter((v) => v != null).join(" ").toLowerCase());
+        document.getElementById("register-head").innerHTML =
+          `<tr>${registerView.keep.map((ci) => `<th>${esc(REGISTER_LABELS[t.columns[ci]] || t.columns[ci])}</th>`).join("")}</tr>`;
+        const iScheme = t.columns.indexOf("scheme");
+        const schemes = [...new Set(t.rows.map((r) => r[iScheme]).filter(Boolean))].sort();
+        document.getElementById("register-scheme").innerHTML =
+          `<option value="">All schemes</option>${schemes.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join("")}`;
+        renderRegisterRows();
+      })
+      .catch(() => { document.getElementById("register-body").innerHTML = `<tr><td>Couldn't load this district.</td></tr>`; });
+  }
 
   (function bindRegisterViewer() {
     let timer = null;
@@ -2909,6 +2960,7 @@
       clearTimeout(timer);
       timer = setTimeout(() => { registerView.page = 0; if (registerView.table) renderRegisterRows(); }, 120);
     });
+    document.getElementById("register-district").addEventListener("change", (e) => loadRegisterDistrict(e.target.value));
     document.getElementById("register-scheme").addEventListener("change", () => { registerView.page = 0; if (registerView.table) renderRegisterRows(); });
     document.getElementById("register-prev").addEventListener("click", () => { registerView.page -= 1; renderRegisterRows(); document.querySelector(".register-table-wrap").scrollTop = 0; });
     document.getElementById("register-next").addEventListener("click", () => { registerView.page += 1; renderRegisterRows(); document.querySelector(".register-table-wrap").scrollTop = 0; });
@@ -2984,12 +3036,8 @@
   });
   document.getElementById("btn-dismiss-banner").addEventListener("click", () => document.getElementById("deep-link-banner").classList.add("hidden"));
 
-  // Load sanitised public data.json, filter strictly to High Priority / Likely Illegal, and bootstrap
-  fetch("./data.json", { cache: "no-cache" })  // revalidate, so a new deploy shows at once
-    .then((r) => {
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return r.json();
-    })
+  // Load the public data (api.js), filter strictly to High Priority / Likely Illegal, and bootstrap
+  window.LRApi.site()
     .then((data) => {
       const rawProps = data.properties || [];
       const activeProps = rawProps.filter((p) => isPublicAlertProperty(p));

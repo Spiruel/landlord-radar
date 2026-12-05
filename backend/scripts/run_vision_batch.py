@@ -67,7 +67,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--docs-dir", type=Path, default=Path("docs"),
                         help="Where the re-export writes the raw payload (data.json) and its photos")
-    parser.add_argument("--output-public", type=Path, default=Path("../frontend/data.json"))
+    parser.add_argument("--output-public", type=Path, default=Path("docs/public.json"),
+                        help="The whole public payload in one file, for audits and scripts (not served)")
+    parser.add_argument("--site-dir", type=Path, default=Path("../frontend"),
+                        help="The site: gets the static API in api/v1/ and the photos it refers to")
     parser.add_argument("--db", type=Path, default=Path("data/landlord_radar.duckdb"))
     parser.add_argument("--scraper-db", type=Path, default=Path("openrent_hmo_scraper/hmo_properties.db"),
                         help="OpenRent scraper DB for the Shadow HMO model scores (skipped if missing)")
@@ -108,7 +111,7 @@ def main() -> int:
 
     def publish() -> dict[str, Any]:
         return publish_site_from_store(
-            args.db, args.docs_dir, args.output_public,
+            args.db, args.docs_dir, args.output_public, site_dir=args.site_dir,
             streetview_cache_dir=args.cache_dir, scraper_db=scraper_db,
         )
 

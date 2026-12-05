@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit live WhatDoTheyKnow FOI statuses via WDTK MCP, sync frontend/data.json,
+"""Audit live WhatDoTheyKnow FOI statuses via WDTK MCP, sync docs/data.json,
 and generate ready-to-send FOIA 2000 follow-up drafts in docs/foi_followups.md.
 
 Run:

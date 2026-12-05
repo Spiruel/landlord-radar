@@ -1950,7 +1950,7 @@ a {
 .scatter-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
 .register-controls { display: flex; gap: 8px; margin: 6px 0; }
 .register-controls #register-search { flex: 1 1 auto; min-width: 0; width: auto; }
-.register-controls #register-scheme { flex: 0 0 auto; width: auto; }
+.register-controls #register-scheme, .register-controls #register-district { flex: 0 0 auto; width: auto; }
 .register-table-wrap { max-height: 56vh; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
 .register-table { width: 100%; font-size: 0.74rem; }
 .register-table thead th { position: sticky; top: 0; background: var(--bg-2); z-index: 1; }

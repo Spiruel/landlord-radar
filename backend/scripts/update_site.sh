@@ -15,10 +15,10 @@
 #   2. run_openrent_pipeline.py             load listings and registers into data/landlord_radar.duckdb
 #   3. run_vision_batch.py --only-unverified --street-sweep
 #                                           Street View on alerts not yet checked; ends by rebuilding
-#                                           frontend/data.json and pruning unreferenced sv_assets
+#                                           frontend/api/v1 (the static API) and pruning unreferenced sv_assets
 #   4. run_audits.py --strict               gate: a failing audit stops the publish (CLAUDE.md);
 #                                           also writes frontend/audits.json for the About page
-#   5. commit frontend/data.json, sv_assets, registers, audits.json, backend/docs and push to origin master
+#   5. commit frontend/api, sv_assets, audits.json, backend/docs and push to origin master
 #
 # Must be run on master with a clean tree for the published paths: data committed on a
 # side branch never reaches the site, which only deploys from master.
@@ -39,7 +39,7 @@ for arg in "$@"; do
   esac
 done
 
-PUBLISHED=(frontend/data.json frontend/sv_assets frontend/registers frontend/audits.json backend/docs backend/data/registers_manifest.yaml)
+PUBLISHED=(frontend/api frontend/sv_assets frontend/audits.json backend/docs backend/data/registers_manifest.yaml)
 step() { printf '\n\033[1m== %s ==\033[0m\n' "$*"; }
 
 cd "$REPO"

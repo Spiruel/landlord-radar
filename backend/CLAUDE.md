@@ -28,7 +28,10 @@ scripts/update_site.sh --help     # --no-pull, --no-vision, --no-push, --registe
 ```
 
 GitHub Pages deploys `frontend/` from master only; data committed on a side branch never
-reaches the site. Publishing prunes `sv_assets` images that no published data refers to
+reaches the site. The site reads its data through `frontend/api.js` from a static API in
+`frontend/api/v1/` (`site_api.py`: index, alerts, a lean held-back list, one file per held-back
+property, registers one postcode district at a time); the whole public payload is
+`backend/docs/public.json`, which audits and scripts read and which is not served. Publishing prunes `sv_assets` images that no published data refers to
 (`sv_assets.prune_unreferenced_assets`). Pi-side ops (push code, cron, status) are
 `scripts/sync_pi.sh`.
 
@@ -48,7 +51,8 @@ licensed house missing from our register copy is called unlicensed), same-home c
 across adverts, flag rates by rent quintile within council x size (fairness), the landlord
 test's own calibration on made-up landlord-blind flags, flag rates by how long after the
 register copy the advert was seen, and flag rates against each council's register
-completeness. It also writes frontend/audits.json, the plain-words cards on the About page.
+completeness, and reliability (predicted against observed: p_identity against Street View photo
+checks, p_breach against reviewer outcomes in data/review_outcomes.csv once there are any). It also writes frontend/audits.json, the plain-words cards on the About page.
 
 ## Invariants
 

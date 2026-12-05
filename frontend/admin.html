@@ -172,6 +172,7 @@
       </div>
     </main>
 
+    <script src="./api.js"></script>
     <script src="./tools/register-collector/registers.js"></script>
     <script>
       const AUTO = [
@@ -389,7 +390,7 @@ Kind regards,
         `<span class="chip fresh" title="${esc(a.source)}">${esc(a.council)}${a.host ? ` (${esc(a.host)})` : ""}</span>`).join("");
 
       render();
-      fetch("./data.json").then((r) => r.json()).then((data) => {
+      window.LRApi.index().then((data) => {
         regs = Object.fromEntries((data.registers || []).map((r) => [r.council, r]));
         render();
         const today = new Date();
@@ -408,7 +409,7 @@ Kind regards,
           <td>${AUTO_SET.has(r.council) ? `Auto (${esc((AUTO.find((a) => a.council === r.council) || {}).host || "Pi")})` : "By hand"}</td></tr>`).join("")
           || `<tr><td colspan="5">No registers in the published data.</td></tr>`;
       }).catch(() => {
-        document.getElementById("fresh-body").innerHTML = `<tr><td colspan="5">Couldn't load data.json.</td></tr>`;
+        document.getElementById("fresh-body").innerHTML = `<tr><td colspan="5">Couldn't load the register list.</td></tr>`;
       });
     </script>
   </body>
