@@ -196,7 +196,8 @@
         if (sw.n_holder_match) how += ` The licence on ${sw.n_holder_match === 1 ? "one of them" : `${sw.n_holder_match} of them`} is held by someone with the advertiser's name, so the advert is much more likely to be that licensed home.`;
       }
       if (lets && lets.at_least_unlicensed > 0) {
-        how += ` ${lets.n_lets} separate lets by different landlords were advertised on ${street} at the same time, and only ${lets.n_legal_places} of them could be in a home that makes it legal, so at least ${lets.at_least_unlicensed} of these lets ${lets.at_least_unlicensed === 1 ? "is" : "are"} unlicensed whichever houses they are.`;
+        const lic = lets.n_legal_places === 1 ? "one licence" : `${lets.n_legal_places} licences`;
+        how += ` ${lets.n_lets} lets by different landlords, of different sizes or with their pins apart, were advertised on ${street} at the same time, and the licensed homes that could take them hold ${lic} between them. So if each of these lets needs a licence, at least ${lets.at_least_unlicensed} ${lets.at_least_unlicensed === 1 ? "is" : "are"} without one whichever houses they are, and this advert's chance of being a licensed home is shared out accordingly.`;
       }
       const k = kMatch ? Number(kMatch[1]) : null;
       const doors = doorMatch ? ` (e.g. door ${doorMatch[1]})` : "";

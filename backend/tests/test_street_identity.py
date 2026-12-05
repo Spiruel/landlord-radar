@@ -77,13 +77,15 @@ def test_max_matching_and_windows():
 
 
 def _let(i, landlord, compliant, window=("2026-11-01", "2026-12-01"), holder_homes=()):
+    # Pins about 70 m apart per letter, so lets of the same size count as separate homes.
     return {"id": i, "landlord": landlord, "window": window, "compliant": set(compliant),
-            "holder_homes": set(holder_homes)}
+            "holder_homes": set(holder_homes), "bedrooms": 5, "pin": (51.5, -0.1 + 0.001 * ord(i[0]))}
 
 
 def test_two_landlords_one_licence_means_one_must_be_unlicensed():
     g = street_let_groups([_let("a", "Ann B.", {"50"}), _let("b", "Carl D.", {"50"})])
-    assert g["a"] == {"n_lets": 2, "n_legal_places": 1, "at_least_unlicensed": 1, "competing": 2, "compliant": ["50"]}
+    assert g["a"] == {"n_lets": 2, "n_legal_places": 1, "at_least_unlicensed": 1, "competing": 2, "places": 1,
+                      "compliant": ["50"]}
 
 
 def test_same_landlord_or_different_times_are_not_separate_lets():
@@ -130,3 +132,33 @@ def test_unknown_band_or_rooms_count_for_the_landlord():
     b = StreetBuildingProfile(door_id="3")
     assert building_clears(b, "mees_breach", 5) and building_clears(b, "room_count_inflation", 5)
     assert not building_clears(b, "no_licence_mandatory", 5)
+
+
+def test_a_door_with_several_licences_holds_that_many_lets():
+    assert max_matching({"a": {"d50"}, "b": {"d50"}}, {"d50": 2}) == 2
+    g = street_let_groups([dict(_let("a", "Ann B.", {"50"}), capacity={"50": 2}),
+                           _let("b", "Carl D.", {"50"})])
+    assert g["a"]["n_legal_places"] == 2 and g["a"]["at_least_unlicensed"] == 0
+    assert g["a"]["places"] == 2
+
+
+def test_possibly_one_home_advertised_twice_is_not_two_lets():
+    near = (51.5000, -0.1000)
+    far = (51.5000, -0.0990)
+    a = dict(_let("a", "Ann B.", {"50"}), bedrooms=5, pin=near)
+    # Same size, pins together: could be an agent and the landlord advertising one home.
+    b = dict(_let("b", "Carl D.", {"50"}), bedrooms=5, pin=(51.50005, -0.1000))
+    assert street_let_groups([a, b]) == {}
+    # Unknown size or pin holds back too: a pin may hold a claim back, never make one.
+    assert street_let_groups([dict(a, bedrooms=None), dict(b, pin=None)]) == {}
+    # Different sizes are different homes.
+    assert street_let_groups([a, dict(b, bedrooms=6)])["a"]["at_least_unlicensed"] == 1
+    # Same size with pins apart: the default (different names, two homes) stands.
+    assert street_let_groups([a, dict(b, pin=far)])["a"]["at_least_unlicensed"] == 1
+
+
+def test_legal_places_widen_the_competing_cap():
+    from landlord_radar.street_identity import street_identity
+    capped, _ = street_identity(0.95, 10, 1, r=50.0, competing_lets=2)
+    wider, _ = street_identity(0.95, 10, 1, r=50.0, competing_lets=2, legal_places=2)
+    assert wider < capped  # two licences at the door: the cap no longer bites

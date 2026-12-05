@@ -1115,6 +1115,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
                 "n_plausible": len(plaus),
                 "n_compliant": len(fpec_doors),
                 "compliant_doors": fpec_doors[:50],
+                # Licences at each compliant door: a door with several holds that many lets.
+                "compliant_capacity": {c.door_id: max(1, int(c.n_licences or 0)) for c in plaus
+                                       if c.door_id in fpec_doors[:50] and (c.n_licences or 0) > 1},
                 "n_holder_match": len(holder_doors),
                 "holder_match_doors": holder_doors[:10],
                 "scope": "licence" if any(k.startswith("no_licence_") for k in addr_flags) else "door",
@@ -1289,6 +1292,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             "window": (p.get("advert_first_seen"), p.get("advert_last_seen")),
             "compliant": set(sw.get("compliant_doors") or []),
             "holder_homes": holders,
+            "capacity": sw.get("compliant_capacity") or {},
+            "bedrooms": p.get("bedrooms"),
+            "pin": (p.get("lat"), p.get("lng")),
         })
     for lets in by_street.values():
         if len(lets) < 2:

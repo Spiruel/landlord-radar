@@ -268,6 +268,7 @@ def bayesian_street_identity_posterior(
     is_provisional: bool = False,
     holder_matches: int = 0,
     competing_lets: int = 1,
+    legal_places: int | None = None,
     r: float | None = None,
 ) -> tuple[float, str]:
     """Identity for a street-only advert from the street sweep: see street_identity.
@@ -275,7 +276,8 @@ def bayesian_street_identity_posterior(
     n_checked is the number of homes that could be the advert, k_compliant how many of
     them could make it legal. Kept under this name for its callers."""
     return street_identity(p0, n_checked, k_compliant, r=r, holder_matches=holder_matches,
-                           competing_lets=competing_lets, is_provisional=is_provisional, scope=scope)
+                           competing_lets=competing_lets, legal_places=legal_places,
+                           is_provisional=is_provisional, scope=scope)
 
 
 def resolve_council_register_url(council: str | None) -> str | None:
@@ -291,17 +293,19 @@ def resolve_council_register_url(council: str | None) -> str | None:
     return None
 
 
-def _sweep_context(prop: dict[str, Any]) -> tuple[int | None, int, int, int]:
+def _sweep_context(prop: dict[str, Any]) -> tuple[int | None, int, int, int, int | None]:
     """(homes that could be the advert, how many could make it legal, of those how many
-    have a holder with the advertiser's name, separate live lets competing for them)
-    from the structured sweep, else from the note of an older payload."""
+    have a holder with the advertiser's name, separate live lets competing for them,
+    licences among those homes) from the structured sweep, else from the note of an
+    older payload."""
     sw = prop.get("street_sweep")
     if isinstance(sw, dict) and sw.get("n_plausible") is not None:
         lets = prop.get("street_lets") or {}
+        places = lets.get("places")
         return (int(sw["n_plausible"]), int(sw.get("n_compliant") or 0), int(sw.get("n_holder_match") or 0),
-                int(lets.get("competing") or 1))
+                int(lets.get("competing") or 1), None if places is None else int(places))
     n, k = _extract_sweep_counts(prop)
-    return n, k, 0, 1
+    return n, k, 0, 1, None
 
 
 def _extract_sweep_counts(prop: dict[str, Any]) -> tuple[int | None, int]:
@@ -713,7 +717,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
     council = p.get("council") or "Unresolved"
     evasion_score = p.get("evasion_score")
 
-    n_checked, k_comp, n_holder, n_competing = _sweep_context(p)
+    n_checked, k_comp, n_holder, n_competing, n_places = _sweep_context(p)
     # The sweep's starting point: identity before the export applied the sweep (which
     # top_p_identity already includes), so the sweep isn't counted twice.
     p_street = float((p.get("street_sweep") or {}).get("p_street") or top_p_id)
@@ -868,7 +872,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 eff_k = k_comp if k_comp > 0 else 1
                 p_sweep, _ = bayesian_street_identity_posterior(
                     p_street, eff_n, eff_k, scope="licence", is_provisional=False,
-                    holder_matches=n_holder, competing_lets=n_competing,
+                    holder_matches=n_holder, competing_lets=n_competing, legal_places=n_places,
                 )
             elif street_alt == "stronger_match":
                 # No compliant home on the street, but the register is provisional: the

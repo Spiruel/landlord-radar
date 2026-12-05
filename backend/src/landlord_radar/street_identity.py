@@ -61,6 +61,7 @@ checks p_identity against Street View outcomes.
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -167,6 +168,7 @@ def street_identity(
     r: float | None = None,
     holder_matches: int = 0,
     competing_lets: int = 1,
+    legal_places: int | None = None,
     is_provisional: bool = False,
     scope: str = "licence",
 ) -> tuple[float, str]:
@@ -176,7 +178,9 @@ def street_identity(
     n_plausible counts every home that could be the advert, compliant or not;
     k_compliant of them could make it legal, holder_matches of those have a licence
     holder with the advertiser's name. competing_lets is how many separate live lets on
-    the street could each be in those compliant homes (this one included).
+    the street could each be in those compliant homes (this one included), and
+    legal_places how many lets those homes can hold between them (one per licence; k
+    when not given).
 
     scope "door" (an EPC finding, e.g. band F/G): a compliant home is one whose record
     clears it, with no reason to think the advert likelier to be one, so r = 1.
@@ -195,7 +199,8 @@ def street_identity(
     w_comp = rr * (k - h) + rr * R_HOLDER_MATCH * h
     q_comp = w_comp / (u + w_comp) if (u + w_comp) > 0 else 1.0
     if competing_lets > 1:
-        q_comp = min(q_comp, k / float(competing_lets))
+        places = k if legal_places is None else max(k, int(legal_places))
+        q_comp = min(q_comp, places / float(competing_lets))
     p = p0 * (1.0 - q_comp)
     return round(min(0.98, max(0.02, p)), 4), "weaker_match"
 
@@ -233,22 +238,49 @@ def holder_matches_advertiser(holder: str | None, advertiser: str | None) -> boo
 
 # --- Separate lets on one street (scenario 3) ------------------------------------------
 
-def max_matching(compatible: dict[str, set[str]]) -> int:
-    """Largest number of lets that can each sit in a different compliant home
-    (bipartite matching, augmenting paths). compatible: let -> homes it could be in."""
-    owner: dict[str, str] = {}
+def max_matching(compatible: dict[str, set[str]], capacity: dict[str, int] | None = None) -> int:
+    """Largest number of lets that can each sit in a compliant home, no home holding
+    more lets than it has licences (capacity, default one each): a bipartite matching
+    by augmenting paths, with each licence a separate place."""
+    cap = capacity or {}
+    places = {let: [(h, i) for h in sorted(homes) for i in range(max(1, int(cap.get(h, 1))))]
+              for let, homes in compatible.items()}
+    owner: dict[tuple[str, int], str] = {}
 
-    def augment(let: str, seen: set[str]) -> bool:
-        for home in compatible.get(let, ()):
-            if home in seen:
+    def augment(let: str, seen: set[tuple[str, int]]) -> bool:
+        for slot in places.get(let, ()):
+            if slot in seen:
                 continue
-            seen.add(home)
-            if home not in owner or augment(owner[home], seen):
-                owner[home] = let
+            seen.add(slot)
+            if slot not in owner or augment(owner[slot], seen):
+                owner[slot] = let
                 return True
         return False
 
     return sum(1 for let in compatible if augment(let, set()))
+
+
+SAME_HOME_PIN_M = 30.0  # two pins this close, same size: possibly one home advertised twice
+
+
+def _pin_m(a: Any, b: Any) -> float | None:
+    if not a or not b or None in (*a, *b):
+        return None
+    lat1, lng1, lat2, lng2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
+    return 6371000.0 * 2 * math.asin(math.sqrt(h))
+
+
+def possibly_same_home(x: dict[str, Any], y: dict[str, Any]) -> bool:
+    """Could two adverts by different names be one home (an agent and the landlord, or a
+    landlord with two accounts)? Yes unless their sizes differ or their pins are apart.
+    A pin may only hold a claim back (invariant 9): close pins stop two adverts counting
+    as two homes; pins far apart never make them two."""
+    bx, by = x.get("bedrooms"), y.get("bedrooms")
+    if bx is not None and by is not None and bx != by:
+        return False
+    d = _pin_m(x.get("pin"), y.get("pin"))
+    return d is None or d <= SAME_HOME_PIN_M
 
 
 def windows_overlap(a: tuple[str | None, str | None], b: tuple[str | None, str | None]) -> bool:
@@ -263,32 +295,50 @@ def windows_overlap(a: tuple[str | None, str | None], b: tuple[str | None, str |
 def street_let_groups(lets: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """For lets on one street, each {"id", "landlord", "window": (first, last),
     "compliant": set of homes that could make it legal, "holder_homes": set of
-    compliant homes whose holder has this let's landlord's name}, return per let id:
+    compliant homes whose holder has this let's landlord's name, and optionally
+    "capacity": {home: licences there}, "bedrooms", "pin": (lat, lng)}, return per let id:
 
         n_lets              separate lets live alongside it (itself included)
         n_legal_places      the most of those that could all be legal at once
-        at_least_unlicensed n_lets - n_legal_places: lets that must be unlicensed
+        at_least_unlicensed n_lets - n_legal_places: of these lets, if each needs a
+                            licence, how many must be without one
         competing           lets that could be in any of this let's compliant homes
+        places              licences among this let's compliant homes (one let each)
         compliant           this let's compliant homes, less any taken by another
                             let's landlord holding the licence
 
-    Lets with no landlord name, or never live alongside a let by a different landlord,
-    are left out: there's nothing to say they are different homes.
+    Lets with no landlord name, never live alongside a let by a different landlord, or
+    possibly the same home as every such let (possibly_same_home), are left out: there's
+    nothing to say they are different homes. A group holds only lets that are pairwise
+    separate, so a let that could be another's home is not counted twice.
     """
     named = [x for x in lets if x.get("landlord")]
     out: dict[str, dict[str, Any]] = {}
+
+    def separate(a: dict[str, Any], b: dict[str, Any]) -> bool:
+        return (a["landlord"] != b["landlord"] and windows_overlap(a["window"], b["window"])
+                and not possibly_same_home(a, b))
+
     for x in named:
-        group = [y for y in named
-                 if y is x or (y["landlord"] != x["landlord"] and windows_overlap(x["window"], y["window"]))]
+        # Greedily keep lets separate from x and from every let already kept (input order).
+        group = [x]
+        for y in named:
+            if y is not x and all(separate(y, z) for z in group):
+                group.append(y)
         if len(group) < 2:
             continue
         # A compliant home held by another let's landlord is that let's home.
         claimed = {h: y["id"] for y in group for h in y.get("holder_homes") or ()}
         comp = {y["id"]: {h for h in y["compliant"] if claimed.get(h, y["id"]) == y["id"]} for y in group}
+        cap: dict[str, int] = {}
+        for y in group:
+            for h, c in (y.get("capacity") or {}).items():
+                cap[h] = max(cap.get(h, 1), int(c or 1))
         n = len(group)
-        legal = max_matching(comp)
+        legal = min(n, max_matching(comp, cap))
         mine = comp[x["id"]]
         competing = sum(1 for y in group if mine and mine <= comp[y["id"]])
         out[x["id"]] = {"n_lets": n, "n_legal_places": legal, "at_least_unlicensed": n - legal,
-                        "competing": max(1, competing), "compliant": sorted(mine)}
+                        "competing": max(1, competing), "places": sum(cap.get(h, 1) for h in mine),
+                        "compliant": sorted(mine)}
     return out
