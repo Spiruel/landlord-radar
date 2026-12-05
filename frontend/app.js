@@ -2865,17 +2865,28 @@
   };
   const registerView = { reg: null, index: null, district: null, table: null, shown: [], keep: [], page: 0, haystack: [] };
 
+  // Registers and adverts spell the same street differently ("South Bank Road",
+  // "Southbank Rd"), so search compares words with abbreviations expanded, and spacing
+  // and punctuation removed.
+  const STREET_ABBR = { rd: "road", st: "street", ave: "avenue", av: "avenue", ln: "lane", cl: "close", dr: "drive",
+    cres: "crescent", gdns: "gardens", gro: "grove", pl: "place", sq: "square", ter: "terrace", terr: "terrace", ct: "court" };
+  function registerCompact(text) {
+    return String(text).toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean)
+      .map((w) => STREET_ABBR[w] || w).join("");
+  }
+
   function renderRegisterRows() {
     const q = document.getElementById("register-search").value.trim().toLowerCase();
     const scheme = document.getElementById("register-scheme").value;
     const t = registerView.table;
     const iScheme = t.columns.indexOf("scheme");
     const terms = q.split(/\s+/).filter(Boolean);
+    const compactQ = registerCompact(q);
     registerView.shown = [];
     t.rows.forEach((row, i) => {
       if (scheme && row[iScheme] !== scheme) return;
       const hay = registerView.haystack[i];
-      if (terms.every((term) => hay.includes(term))) registerView.shown.push(row);
+      if (terms.every((term) => hay.text.includes(term)) || (compactQ && hay.compact.includes(compactQ))) registerView.shown.push(row);
     });
     const n = registerView.shown.length;
     const pages = Math.max(1, Math.ceil(n / REGISTER_PAGE));
@@ -2942,7 +2953,10 @@
         registerView.page = 0;
         // Hide columns this council's register leaves empty.
         registerView.keep = t.columns.map((_, ci) => ci).filter((ci) => t.rows.some((r) => r[ci] != null && r[ci] !== ""));
-        registerView.haystack = t.rows.map((r) => r.filter((v) => v != null).join(" ").toLowerCase());
+        registerView.haystack = t.rows.map((r) => {
+          const text = r.filter((v) => v != null).join(" ").toLowerCase();
+          return { text, compact: registerCompact(text) };
+        });
         document.getElementById("register-head").innerHTML =
           `<tr>${registerView.keep.map((ci) => `<th>${esc(REGISTER_LABELS[t.columns[ci]] || t.columns[ci])}</th>`).join("")}</tr>`;
         const iScheme = t.columns.indexOf("scheme");
