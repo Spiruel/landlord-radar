@@ -39,20 +39,26 @@ property, registers one postcode district at a time); the whole public payload i
 --strict it fails on: a negative control firing (a mandatory finding on a 1-2 bed let,
 a "no licence" finding on a licence-matched home), a register whose streets mostly
 aren't in the EPC gazetteer or whose UPRN links leave its district, licensed houses
-written advert-style failing to find their licence (>2%), a council with >60% of large
-lets strongly flagged, or a published share above the national unlicensed share. The
+written advert-style failing to find their licence (>2%; awkward EPC spellings are tested
+too but reported apart), a council with >60% of large lets strongly flagged, or a
+published share above the national unlicensed share (`constants.NATIONAL_UNLICENSED_SHARE`,
+LAHS 2024-25, 28%), taken over the large lets our rules say need a mandatory licence. The
 landlord placebo (flags shuffled within council / district x size / street x size) is
-reported, not gated: read it before claiming anything about repeat landlords. Also gated:
-harmless rewrites of a licensed house's address (>2% called unlicensed) and of advert text
-(>2% change their licence requirement). Also gated: the shuffled-register placebo (large lets must sit on
+reported, not gated, with its power (`power.powered`: street x size has almost no strata
+holding two landlords, so its "no effect" means nothing); its verdict is written from the
+data. Read it before claiming anything about repeat landlords. Also gated: harmless
+rewrites of a licensed house's address (>2% turn into "no licence" against the same
+address as written; all verdict changes are reported) and of advert text (>2% change
+their licence requirement). Also gated: the shuffled-register placebo (large lets must sit on
 licensed streets more often than on random same-size streets in the district, and more so
 than 1-2 bed lets). Reported only: register-loss stress (how often a
-licensed house missing from our register copy is called unlicensed), same-home consistency
-across adverts, flag rates by rent quintile within council x size (fairness), the landlord
-test's own calibration on made-up landlord-blind flags, flag rates by how long after the
-register copy the advert was seen, and flag rates against each council's register
-completeness, and reliability (predicted against observed: p_identity against Street View photo
-checks, p_breach against reviewer outcomes in data/review_outcomes.csv once there are any). It also writes frontend/audits.json, the plain-words cards on the About page.
+licensed house missing from our register copy is called unlicensed, one licence at a time and
+with others missing too), same-home consistency across adverts (all three outcomes, read on the
+strong licence finding), flag rates by rent quintile within council x size (fairness), the landlord
+test's own calibration on made-up landlord-blind flags, the raw "no licence on this street" signal (not the
+date-gated finding) by how long after the register copy the advert was seen, and flag rates against each council's register
+completeness, negative controls with nothing to test said so, and reliability (predicted against observed: p_identity against Street View photo
+checks, right meaning the house Street View found is unlicensed for a licence finding and is the same house for a house finding, p_breach against reviewer outcomes in data/review_outcomes.csv once there are any). It also writes frontend/audits.json, the plain-words cards on the About page.
 
 ## Invariants
 
@@ -127,8 +133,10 @@ this note.
 - **Register snapshot dates.** `snapshot_date` flows through the register
   load (`ingest.py`, `data/registers_manifest.yaml`) and gates absence
   assertions as a hard cutoff in `linkage.absence_posterior` (see invariant 5).
-  `register_completeness=0.97` still stands for export omissions specifically;
-  it is no longer doing staleness's job too.
+  Export omissions are applied once, in calibration, from each register's measured
+  completeness by Bayes against the national unlicensed share
+  (`constants.p_unlicensed_given_not_found`); `linkage.absence_posterior` no longer
+  carries a flat 0.97 (it counted omissions twice, and in the wrong form).
 - **Statutory defences.** `exemptions.py` models PRS Exemptions Register
   entries (duly made applications, temporary exemption notices) and defeats
   flags in `triage.py`/`store.py` when a property is presumed covered.
@@ -158,7 +166,12 @@ this note.
   can't all sit in the K legal homes, so each is capped at K / M (`street_lets`). A
   licence holder with the advertiser's name weights that home up (`R_HOLDER_MATCH`,
   hand-set). The export records the identity before the sweep (`street_sweep.p_street`)
-  so calibration applies the sweep once; it was applied twice before 5 Dec 2026.
+  so calibration applies the sweep once; it was applied twice before 5 Dec 2026. The
+  rule for which homes could make a let legal is `street_identity.street_alternatives`
+  (one house clearing any one finding counts); the old triage copies are gone. The fit
+  uses the same plausible homes as the model and reports r without the Street View
+  cases too. Numbers the site quotes come from `street_identity.public_fit` via
+  `method_numbers` in the payload, not from copies in the text.
   Re-run the fit after a large Street View or door-number batch.
 
 ## Backlog, in priority order

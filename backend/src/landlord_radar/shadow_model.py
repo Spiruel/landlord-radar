@@ -715,10 +715,12 @@ def train_evaluate_and_score_shadow_model(
     oof_lr = np.zeros(len(y_arr), dtype=np.float64)
     oof_hgb = np.zeros(len(y_arr), dtype=np.float64)
     oof_blend = np.zeros(len(y_arr), dtype=np.float64)
+    fold_of = np.full(len(y_arr), -1, dtype=np.int64)
 
-    for tr_idx, va_idx in sgkf.split(X_lab_num, y_arr, grp_l_arr):
+    for fold_no, (tr_idx, va_idx) in enumerate(sgkf.split(X_lab_num, y_arr, grp_l_arr)):
         if len(np.unique(y_arr[tr_idx])) < 2:
             continue
+        fold_of[va_idx] = fold_no
         # Zero landlord leakage verified by construction
         assert set(grp_l_arr[tr_idx]).isdisjoint(set(grp_l_arr[va_idx]))
         p_lr, p_hgb, p_blend, _, _, _, _ = _fit_and_predict_fold(
@@ -736,8 +738,17 @@ def train_evaluate_and_score_shadow_model(
     oof_clipped = np.clip(oof_blend, 1e-4, 1.0 - 1e-4)
     oof_logits = np.log(oof_clipped / (1.0 - oof_clipped)).reshape(-1, 1)
     platt = LogisticRegression(C=1.0, max_iter=500)
-    platt.fit(oof_logits, y_arr)
+    platt.fit(oof_logits, y_arr)  # for scoring unlabelled listings
+    # The reported calibration (Brier, ECE) and the labelled listings' own scores use a
+    # Platt fitted without their fold: fitting it on every out-of-fold score and then
+    # scoring those same rows would make the calibration look better than it is.
     oof_cal = platt.predict_proba(oof_logits)[:, 1]
+    for f in np.unique(fold_of[fold_of >= 0]):
+        held, rest = fold_of == f, (fold_of >= 0) & (fold_of != f)
+        if len(np.unique(y_arr[rest])) < 2:
+            continue
+        pf = LogisticRegression(C=1.0, max_iter=500).fit(oof_logits[rest], y_arr[rest])
+        oof_cal[held] = pf.predict_proba(oof_logits[held])[:, 1]
     # Labelled listings are scored out-of-fold: the final model has seen their labels,
     # so its in-sample score would just echo the verdict it was trained on.
     oof_by_lid = {

@@ -64,6 +64,13 @@ def main() -> int:
     # apart (South Gloucestershire homes in BS16 meet Bristol's register there), so the
     # publication gate must catch every one.
     own = {c for (c,) in conn.execute("SELECT DISTINCT council FROM licences").fetchall()}
+    # Before publication: strong licence findings triage made in councils whose own register
+    # we don't hold (they rest on a neighbour's register). Expected inside the pipeline,
+    # reported so a rise is visible; calibration must pause every one (gated above/below).
+    outside = df[~df["council"].isin(own)]
+    report["strong_without_own_register"] = {
+        "n": int(len(outside)), "hits": int(outside["licence_strong"].sum()),
+        "rate": round(float(outside["licence_strong"].mean()), 4) if len(outside) else None}
     if published is not None and len(published):
         lic = published["calibrated_flags"].apply(
             lambda fs: any(f.get("scope") == "licence" and f.get("status") == "active" for f in (fs or [])))

@@ -581,7 +581,7 @@
         <h4>Which numbers are checked, and which are set by hand</h4>
         <p><strong>Fitted from real outcomes:</strong> how much likelier a licensed home is to be the advert (from adverts whose house is known); how often a map pin falls on the right house; how closely Street View similarity tracks the right house (a blind test); and how complete each council's register copy is (against the council's own returns).</p>
         <p><strong>Set by hand, not yet checked against outcomes:</strong> the "rule broken" score for each kind of evidence in the advert (92% for a room let in a shared house; 85% for two separate signs of sharing, or three for a whole-house let; 65% for one sign, or 55% for a whole-house let), which is why the chart of findings shows horizontal bands; the 95% confidence that a street-only advert names the right street; and the weight given to a licence holder with the advertiser's name.</p>
-        <p>The About page's test cards include one that sets our right-house scores against what Street View found. So far its match rate barely rises with the score, so treat a street-level alert as a strong lead for the council to check against its live register, not as proof about a particular door. When councils or reviewers report outcomes, the hand-set values will be refitted from them.</p>
+        <p>The About page's test cards include one that sets our right-house scores against what Street View found. Until its agreement rate clearly rises with the score, treat a street-level alert as a strong lead for the council to check against its live register, not as proof about a particular door. When councils or reviewers report outcomes, the hand-set values will be refitted from them.</p>
       </div>
       <div class="explainer-diagram-card">
         <h4>3. Street View &amp; Vision Confirmation</h4>
@@ -2551,7 +2551,7 @@
           <div class="sv-metric-pill"><span>Agreement ROC-AUC (grouped)</span><strong>${gcv.roc_auc} (vs ${base.roc_auc} baseline)</strong></div>
           <div class="sv-metric-pill"><span>Agreement PR-AUC, unseen council</span><strong>${loco.pr_auc ?? "—"}</strong></div>
           <div class="sv-metric-pill"><span>Agreement in top 20 / 50</span><strong>${pct(gcv.precision_at_20)} / ${pct(gcv.precision_at_50)}</strong></div>
-          <div class="sv-metric-pill"><span>Calibrated Brier / ECE</span><strong>${gcv.brier_score} / ${gcv.ece}</strong></div>
+          <div class="sv-metric-pill"><span>Brier / ECE against rule verdicts (calibrated out of fold)</span><strong>${gcv.brier_score} / ${gcv.ece}</strong></div>
           <div class="sv-metric-pill"><span>Landlord prior (only lowers)</span><strong>mean factor ${lp.mean_bayes_factor ?? "—"} over ${lp.n_multi_property_evaluated || 0} homes</strong></div>
           ${fttVal.n_ftt_decisions ? `<div class="sv-metric-pill"><span>FTT RRO Streets (${fttVal.n_ftt_decisions} cases)</span><strong>${fttVal.matched_street_listings} matches (${fttVal.top_decile_enrichment ?? "—"}× lift)</strong></div>` : ""}
         </div>

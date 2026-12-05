@@ -4,11 +4,17 @@
  "n_mixed_street_cases": 67,
  "n_licensed_hits": 21,
  "r_default": 8.0,
- "r_mle": 2.7183,
+ "r_mle": 2.4596,
  "r_ci95": [
-  1.5683,
-  4.7115
+  1.4191,
+  4.2631
  ],
- "r_used": 4.712,
- "expected_hits_if_r_1": 11.18
+ "r_used": 4.263,
+ "n_cases_without_street_view": 59,
+ "r_without_street_view": 2.3396,
+ "r_ci95_without_street_view": [
+  1.284,
+  4.2631
+ ],
+ "expected_hits_if_r_1": 12.09
 }
