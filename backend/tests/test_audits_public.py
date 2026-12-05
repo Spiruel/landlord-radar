@@ -46,3 +46,44 @@ def test_public_summary_is_plain_and_carries_no_listing_ids():
     assert "Beta-0" not in json.dumps(s)
     sig = next(c for c in s["cards"] if c["id"] == "register_signal")
     assert sig["gate"] and sig["status"] == "pass" and "2.0× chance" in sig["result"]
+
+
+def test_reliability_bins_identity_and_counts_breach_values():
+    from landlord_radar.audits import public_summary, reliability
+
+    def prop(lid, before, matched, pb):
+        return {"listing_id": lid,
+                "sv_verification": {"status": "confirmed_match" if matched else "refuted_wrong_uprn",
+                                    "has_exterior_photo": True, "p_identity_before": before},
+                "calibrated_flags": [{"kind": "no_licence_mandatory", "status": "active",
+                                      "p_identity": 0.5, "p_breach": pb, "p_joint": 0.5 * pb}]}
+
+    props = [prop(f"a{i}", 0.4, i < 1, 0.92) for i in range(10)] + [prop(f"b{i}", 0.9, i < 8, 0.66) for i in range(10)]
+    # No outside photo: not a label.
+    props.append({"listing_id": "c", "sv_verification": {"status": "refuted_wrong_uprn", "p_identity_before": 0.9}})
+    rel = reliability({"properties": props[:5], "held_back": props[5:]},
+                      outcomes=[{"listing_id": "a0", "outcome": "breach"}, {"listing_id": "b0", "outcome": "no_breach"}])
+    idr = rel["identity"]
+    assert idr["n"] == 20 and idr["n_matched"] == 9
+    assert [(b["n"], b["observed"]) for b in idr["bins"]] == [(10, 0.1), (10, 0.8)]
+    assert idr["rise_low_to_high_band"] == 0.7
+    br = rel["breach"]
+    assert br["n_distinct_values"] == 2 and br["n_findings"] == 20 and br["n_outcomes"] == 2
+    card = next(c for c in public_summary({"reliability": rel})["cards"] if c["id"] == "reliability")
+    assert "rises with how sure" in card["result"] and len(card["bars"]) == 2
+
+
+def test_reliability_ignores_thin_bands_and_reports_a_flat_trend():
+    from landlord_radar.audits import public_summary, reliability
+
+    def prop(lid, before, matched):
+        return {"listing_id": lid, "sv_verification": {
+            "status": "confirmed_match" if matched else "refuted_wrong_uprn",
+            "has_exterior_photo": True, "p_identity_before": before}}
+
+    props = [prop("t0", 0.1, True), prop("t1", 0.1, True)]  # a band of two: not read
+    props += [prop(f"a{i}", 0.4, i < 1) for i in range(10)] + [prop(f"b{i}", 0.95, i < 1) for i in range(10)]
+    rel = reliability({"properties": props})
+    assert rel["identity"]["rise_low_to_high_band"] == 0.0
+    card = next(c for c in public_summary({"reliability": rel})["cards"] if c["id"] == "reliability")
+    assert "barely rises" in card["result"] and card["status"] == "watch"

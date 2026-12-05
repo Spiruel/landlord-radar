@@ -34,7 +34,7 @@ STRATA = {
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--store", default=str(ROOT / "data" / "landlord_radar.duckdb"))
-    ap.add_argument("--published", default=str(ROOT.parent / "frontend" / "data.json"))
+    ap.add_argument("--published", default=str(ROOT / "docs" / "public.json"))
     ap.add_argument("--perms", type=int, default=1000)
     ap.add_argument("--strict", action="store_true")
     args = ap.parse_args()
@@ -91,6 +91,12 @@ def main() -> int:
         regs = json.loads(Path(args.published).read_text()).get("registers") or []
     pub_ids = set(published["listing_id"]) if published is not None and len(published) else set()
     report["completeness_confounder"] = A.completeness_confounder(df, regs, pub_ids)
+    # Predicted against observed, for p_identity and p_breach separately. Reviewer and
+    # council outcomes go in data/review_outcomes.csv (listing_id, outcome) as they arrive.
+    outcomes_csv = ROOT / "data" / "review_outcomes.csv"
+    outcomes = pd.read_csv(outcomes_csv, dtype=str).to_dict("records") if outcomes_csv.exists() else []
+    if Path(args.published).exists():
+        report["reliability"] = A.reliability(json.loads(Path(args.published).read_text()), outcomes)
     conn.close()
 
     fails = []

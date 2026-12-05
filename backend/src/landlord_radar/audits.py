@@ -986,6 +986,84 @@ def completeness_confounder(df: pd.DataFrame, registers: list[dict[str, Any]],
 # Public summary: the checks, in plain words, for the site's About page
 # ---------------------------------------------------------------------------
 
+RELIABILITY_BANDS = ((0.0, 0.3), (0.3, 0.5), (0.5, 0.7), (0.7, 0.85), (0.85, 1.0001))
+
+
+def _top_active_flag(flags: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+    from landlord_radar.site_api import top_flag
+
+    return top_flag(flags)
+
+
+def _reliability_bins(pairs: list[tuple[float, bool]]) -> list[dict[str, Any]]:
+    out = []
+    for lo, hi in RELIABILITY_BANDS:
+        b = [(p, y) for p, y in pairs if lo <= p < hi]
+        if not b:
+            continue
+        k = sum(1 for _p, y in b if y)
+        out.append({"band": f"{lo:.2f}-{min(hi, 1.0):.2f}", "n": len(b),
+                    "mean_predicted": round(sum(p for p, _y in b) / len(b), 3),
+                    "observed": round(k / len(b), 3), "ci95": wilson(k, len(b))})
+    return out
+
+
+def reliability(payload: dict[str, Any], outcomes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Do the published probabilities mean what they say? Predicted against observed, in
+    bands, for each half of a finding (invariant 1: they are checked separately).
+
+    Identity (right house): the labels available today are Street View photo checks with
+    an outside photo from the advert, which either matched the suggested house
+    (confirmed_match) or didn't (refuted_wrong_uprn), set against p_identity before the
+    check. A photo can fail to match the right house (angle, season, a gallery with no
+    clear front), so the observed share is a lower bound on how often the house was
+    right. What matters most is whether it rises with the prediction.
+
+    Breach (rule broken, if it is that house): no labels yet. `outcomes` takes reviewer
+    or council outcomes (listing_id, outcome: breach / no_breach / wrong_house) as they
+    arrive; until then the check reports how coarse the breach scores are: they come
+    from a few hand-set values per kind of evidence (licensing.infer_households), which
+    is what draws the horizontal bands on the site's chart."""
+    items = list(payload.get("properties") or []) + list(payload.get("held_back") or [])
+    id_pairs: list[tuple[float, bool]] = []
+    for p in items:
+        sv = p.get("sv_verification") or {}
+        st, before = sv.get("status"), sv.get("p_identity_before")
+        if st in ("confirmed_match", "refuted_wrong_uprn") and sv.get("has_exterior_photo") and before is not None:
+            id_pairs.append((float(before), st == "confirmed_match"))
+    id_bins = _reliability_bins(id_pairs)
+    rising = None
+    solid = [b for b in id_bins if b["n"] >= 5]  # bands too thin to read are left out
+    if len(solid) >= 2:
+        rising = solid[-1]["observed"] - solid[0]["observed"]
+
+    breach_values: dict[float, int] = {}
+    by_id: dict[str, dict[str, Any]] = {}
+    for p in items:
+        f = _top_active_flag(p.get("calibrated_flags"))
+        if f is None:
+            continue
+        v = round(float(f["p_breach"]), 3)
+        breach_values[v] = breach_values.get(v, 0) + 1
+        by_id[str(p.get("listing_id"))] = f
+    n_findings = sum(breach_values.values())
+    top = sorted(breach_values.items(), key=lambda kv: -kv[1])[:5]
+    breach_pairs = []
+    for o in outcomes or []:
+        f = by_id.get(str(o.get("listing_id")))
+        if f is not None and o.get("outcome") in ("breach", "no_breach"):
+            breach_pairs.append((float(f["p_breach"]), o["outcome"] == "breach"))
+    return {
+        "identity": {"source": "street_view_photo_check", "n": len(id_pairs),
+                     "n_matched": sum(1 for _p, y in id_pairs if y), "bins": id_bins,
+                     "rise_low_to_high_band": None if rising is None else round(rising, 3)},
+        "breach": {"n_findings": n_findings, "n_distinct_values": len(breach_values),
+                   "top_values": [{"p_breach": v, "n": n} for v, n in top],
+                   "share_in_top5": round(sum(n for _v, n in top) / n_findings, 3) if n_findings else None,
+                   "n_outcomes": len(breach_pairs), "bins": _reliability_bins(breach_pairs)},
+    }
+
+
 def _pct(x: float | None, nd: int = 1) -> str:
     if x is None:
         return "n/a"
@@ -1055,6 +1133,46 @@ def public_summary(report: dict[str, Any], pin: dict[str, Any] | None = None) ->
              f"disagreed, against about {sh['chance_mixed']:.0f} by chance (agreement score {k}; 1 is perfect).",
              "Reported, not a limit.", "pass" if k is not None and k >= 0.8 else "watch",
              bars=[_bar("Agreement score", k, "ok", f"{k}")] if k is not None else [])
+
+    rel = report.get("reliability") or {}
+    if rel:
+        idr, br = rel.get("identity") or {}, rel.get("breach") or {}
+        bins = idr.get("bins") or []
+        solid = [b for b in bins if b["n"] >= 5]
+        rise = idr.get("rise_low_to_high_band")
+        flat = rise is not None and rise < 0.1
+        id_txt = (f"Of {idr['n']:,} adverts whose outside photo Street View could compare, {idr['n_matched']:,} matched "
+                  "the house we suggested. " + (
+                      "Too few in each band to read a trend yet. " if rise is None else
+                      "The match rate barely rises with how sure we said we were "
+                      f"({_pct(solid[0]['observed'], 0)} at the low end, {_pct(solid[-1]['observed'], 0)} at the high end). "
+                      "Either the right-house scores don't yet separate right houses from wrong ones, or the photo "
+                      "check misses too many right houses to tell; this check can't yet say which. "
+                      if flat else
+                      f"The match rate rises with how sure we said we were ({_pct(solid[0]['observed'], 0)} at the low "
+                      f"end, {_pct(solid[-1]['observed'], 0)} at the high end). ")
+                  if idr.get("n") else "No Street View photo checks yet. ")
+        tops = ", ".join(f"{_pct(t['p_breach'], 0)} ({t['n']:,})" for t in (br.get("top_values") or [])[:3])
+        br_txt = (f"The rule-breached scores take only {br.get('n_distinct_values', 0)} distinct values across "
+                  f"{br.get('n_findings', 0):,} findings; the commonest are {tops}. Each is a fixed value for one "
+                  "kind of evidence in the advert (a room let in a shared house, three or more sharing cues, one "
+                  "cue), scaled by how sure we are of the council area: that's what draws the horizontal bands on "
+                  "the chart. The values were set by hand. "
+                  + (f"{br['n_outcomes']:,} reviewed outcomes so far." if br.get("n_outcomes") else
+                     "No reviewer or council outcomes have come back yet to check them against; this card fills in "
+                     "as they do, and the values will be refitted from them."))
+        card(G1, "reliability", "Do the percentages mean what they say?",
+             "When we say 80%, are we right about 80% of the time?",
+             "Each finding has two numbers, checked separately: how sure we are it's the right house, and how sure "
+             "we are a rule is broken if it is. For the first, our earlier score is set against what Street View "
+             "found when it compared the advert's outside photo with the house. A photo can fail to match the "
+             "right house, so the matched share is a floor, not the true rate. For the second, the checks are "
+             "reviewers' and councils' outcomes, once they arrive.",
+             id_txt + br_txt,
+             "Reported, not a limit, until there are enough outcomes to fit the values from.",
+             "watch" if (flat or rise is None or not br.get("n_outcomes")) else "pass",
+             bars=[_bar(f"Said {_pct(b['mean_predicted'], 0)} (n={b['n']:,})", b["observed"], "accent",
+                        f"{_pct(b['observed'], 0)} matched") for b in bins])
 
     # --- Group 2: confounders and placebos -----------------------------------------
     rs = report.get("register_signal_placebo") or {}
