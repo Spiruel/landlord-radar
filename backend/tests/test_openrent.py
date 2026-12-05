@@ -348,3 +348,19 @@ def test_tenure_reads_the_listing_type_not_the_street_or_the_hmo_guess():
     assert _tenure_from_text("5 Bed End Terrace, Richmond Grove, M13", True) is Tenure.WHOLE_PROPERTY
     assert _tenure_from_text("Studio Flat, Roomer Lane, L1", True) is Tenure.STUDIO
     assert _tenure_from_text("Double room to let, Leeds", False) is Tenure.ROOM_ONLY
+
+
+def test_a_self_contained_room_advert_is_a_studio_unless_anything_is_shared():
+    from landlord_radar.openrent import _tenure_from_text
+    from landlord_radar.schema import Tenure
+
+    room = "Room in a Shared House, Gordon Street, CV1"
+    own = "A self-contained studio with its own private kitchen and bathroom now available."
+    assert _tenure_from_text(room, True, own) is Tenure.STUDIO
+    # Self-contained but in a home let room by room, or sharing a kitchen: still a room.
+    for text in ("The self-contained studio is offered on a room-by-room basis within a three-bedroom apartment.",
+                 "Double room in two bedroom self contained flat. Share large shower room and kitchen.",
+                 "2-BED SELF-CONTAINED FLAT - £625 PCM EACH - ALL BILLS INCLUDED",
+                 "Lovely double room, not self-contained, close to the station."):
+        assert _tenure_from_text(room, True, text) is Tenure.ROOM_ONLY, text
+    assert _tenure_from_text(room, True, None) is Tenure.ROOM_ONLY

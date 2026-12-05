@@ -105,7 +105,26 @@ def _strip_listing_type_prefix(raw: str) -> str:
     return _TITLE_PREFIX_RE.sub("", raw, count=1)
 
 
-def _tenure_from_text(title: str, is_hmo: bool) -> Tenure:
+_SELF_CONTAINED_RE = re.compile(r"\b(?<!not )(?<!non-)(?<!non )self[- ]?contained\b", re.IGNORECASE)
+# Anything that says the unit shares a home, or is one of several let separately in it.
+_SHARED_RE = re.compile(
+    r"\b(?:shar(?:e|es|ed|ing)|sharers?|housemates?|flatmates?|communal|room[- ]by[- ]room|"
+    r"per (?:room|person)|each)\b|£\s?[\d,]+(?:\.\d+)?\s*(?:pcm|pm)?\s*each",
+    re.IGNORECASE)
+
+
+def _self_contained_room(description: str | None) -> bool:
+    """A "room" advert whose text says the unit is self-contained ("self-contained
+    studio with its own kitchen and shower room") and never that anything is shared:
+    one household, not a room in an HMO. Self-contained units are outside the HMO
+    rules here (README, known limitations), so this must stay narrow: a self-contained
+    studio "in a three-bedroom apartment let room by room", or sharing a kitchen, stays
+    a room."""
+    text = description or ""
+    return bool(_SELF_CONTAINED_RE.search(text)) and not _SHARED_RE.search(text)
+
+
+def _tenure_from_text(title: str, is_hmo: bool, description: str | None = None) -> Tenure:
     """Tenure from OpenRent's title, whose part before the first comma is the listing
     type: "Room in a Shared House", "Studio Flat", "Bedsit" or "<N> Bed <type>" (a
     whole home). Only that part is read: the rest is the address, and "Broomhill Road"
@@ -114,7 +133,7 @@ def _tenure_from_text(title: str, is_hmo: bool) -> Tenure:
     another shape."""
     head = (title or "").split(",")[0].strip().lower()
     if re.match(r"room\b", head) or re.search(r"\b(?:room|house|flat)\s?share\b", head):
-        return Tenure.ROOM_ONLY
+        return Tenure.STUDIO if _self_contained_room(description) else Tenure.ROOM_ONLY
     if head.startswith("studio"):
         return Tenure.STUDIO
     if re.match(r"\d+\s*bed\b", head) or head.startswith("bedsit"):
@@ -237,7 +256,7 @@ def load_openrent_listings(db_path: str | Path, seen_date: dt.date | None = None
                 address=address,
                 seen=seen,
                 bedrooms=bedrooms,
-                tenure=_tenure_from_text(title, bool(item.get("is_hmo", False))),
+                tenure=_tenure_from_text(title, bool(item.get("is_hmo", False)), desc),
                 rent_pcm=rent_pcm,
                 property_type=item.get("property_type"),
                 description=desc,
