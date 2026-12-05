@@ -15,9 +15,9 @@ from test_pipeline import _listing  # noqa: E402
 
 from landlord_radar.calibration import matched_licence_over_occupancy, recalibrate_property  # noqa: E402
 from landlord_radar.schema import Flag, FlagKind, Severity  # noqa: E402
+from landlord_radar.street_identity import street_alternatives  # noqa: E402
 from landlord_radar.triage import (  # noqa: E402
     StreetBuildingProfile,
-    evaluate_street_combinations,
     licence_occupancy_test,
 )
 
@@ -55,16 +55,16 @@ def test_smaller_licence_on_the_street_doesnt_explain_a_bigger_advert():
     street = [StreetBuildingProfile(door_id="4", has_any_licence=True, has_mandatory=True, n_licences=1,
                                     lic_max_persons=5),
               StreetBuildingProfile(door_id="6")]
-    _, status, _ = evaluate_street_combinations(listing, [_no_licence_flag()], street)
-    assert status == "stronger_match"
+    assert street_alternatives(street, [_no_licence_flag().kind.value], listing.bedrooms)[1] == []
 
 
 def test_larger_or_unsized_licence_on_the_street_explains_the_advert():
     listing = _listing(bedrooms=5)
     for b in (StreetBuildingProfile(door_id="4", has_any_licence=True, n_licences=1, lic_max_persons=8),
               StreetBuildingProfile(door_id="4", has_any_licence=True, n_licences=1)):
-        _, status, _ = evaluate_street_combinations(listing, [_no_licence_flag()], [b, StreetBuildingProfile(door_id="6")])
-        assert status == "weaker_match"
+        doors = street_alternatives([b, StreetBuildingProfile(door_id="6")], [_no_licence_flag().kind.value],
+                                    listing.bedrooms)[1]
+        assert doors == ["4"]
 
 
 def test_street_of_smaller_licences_uses_the_weaker_of_the_two_offences():

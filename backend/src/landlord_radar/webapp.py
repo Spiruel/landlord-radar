@@ -84,7 +84,9 @@ from .calibration import (
     sanitise_public_payload,
 )
 from .normalise import normalise_address
-from .street_identity import P_STREET_KNOWN, fitted_r, holder_matches_advertiser, plausible, street_let_groups
+from .street_identity import (
+    P_STREET_KNOWN, fitted_r, holder_matches_advertiser, licence_counts, street_alternatives, street_let_groups,
+)
 from .text_rules import detect_hmo_statutory_exemption
 from .schema import Tenure
 from .store import (
@@ -95,10 +97,8 @@ from .store import (
     property_rollup,
 )
 from .triage import (
-    StreetAlternativeContext,
     StreetBuildingProfile,
     compute_shadow_hmo_evasion_score,
-    evaluate_street_combinations,
     licence_occupancy_test,
 )
 
@@ -645,7 +645,6 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
         epc_by_id = {}
 
     # Aggregate street-level licence and EPC context across target streets
-    street_alternatives_by_key: dict[tuple[str, str], StreetAlternativeContext] = {}
     street_buildings_by_key: dict[tuple[str, str], list[StreetBuildingProfile]] = defaultdict(list)
     try:
         doors_query = """
@@ -1094,32 +1093,8 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             )
         elif addr_flags and len(candidates) > 0:
             # A building is an alternative if the let could be it and at least one flag
-            # would then be false: a flag only needs one house to clear it, so each is
-            # checked on its own. Missing data counts in the landlord's favour (an
-            # unknown band or room count could be compliant), and any licence counts
-            # whatever its scheme (several registers don't say which).
-            def _licensed(cand: Any, kind: str | None = None) -> bool:
-                if kind in ("no_licence_mandatory", "no_licence_additional"):
-                    return bool(cand.has_effective_hmo_licence)
-                return bool(cand.has_any_licence or cand.has_mandatory or cand.has_additional or cand.has_selective)
-
-            def _clears(cand: Any, kind: str) -> bool:
-                if kind.startswith("no_licence_"):
-                    # A licence clears the finding only if its scheme matches Part 2/Part 3
-                    # and the advert fits within its capacity.
-                    return _licensed(cand, kind) and cand.advert_fits_licence(b_val) is not False
-                if kind == "mees_breach":
-                    band = str(cand.current_band or "").upper()
-                    return band not in ("F", "G")
-                if kind == "room_count_inflation":
-                    hr = cand.habitable_rooms
-                    return hr is None or hr >= (b_val or 1)
-                return True
-
-            # Homes that could be the advert (street_identity.plausible): a home whose EPC
-            # can't hold this many bedrooms is left out, unless it is licensed.
-            plaus = [c for c in candidates if c.has_any_licence or plausible(c.habitable_rooms, b_val)]
-            fpec_doors = [cand.door_id for cand in plaus if any(_clears(cand, k) for k in addr_flags)]
+            # would then be false (street_identity.street_alternatives, the one rule).
+            plaus, fpec_doors = street_alternatives(candidates, addr_flags, b_val)
             holder_doors = [c.door_id for c in plaus if c.door_id in fpec_doors
                             and any(holder_matches_advertiser(h, agent) for h in c.holders)]
             # Where the sweep starts. For a street-only advert's licence finding, the only
@@ -1149,7 +1124,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             over_kind = "no_licence_mandatory" if has_hmo_flag else "no_licence_selective"
             over_licence = [
                 cand for cand in candidates
-                if _licensed(cand, over_kind) and cand.advert_fits_licence(b_val) is False
+                if licence_counts(cand, over_kind) and cand.advert_fits_licence(b_val) is False
             ] if any(k.startswith("no_licence_") for k in addr_flags) else []
 
             combo_disp = " + ".join(sorted(addr_flags))

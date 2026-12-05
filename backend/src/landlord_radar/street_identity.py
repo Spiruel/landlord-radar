@@ -103,6 +103,46 @@ def plausible(habitable_rooms: int | None, bedrooms: int | None) -> bool:
     return habitable_rooms >= bedrooms - MAX_ROOMS_SHORTFALL
 
 
+ADDRESS_DEPENDENT_KINDS = (
+    "no_licence_mandatory", "no_licence_additional", "no_licence_selective", "mees_breach", "room_count_inflation",
+)
+
+
+def licence_counts(building: Any, kind: str) -> bool:
+    """Does this building hold a licence of a kind that could cover the finding? An HMO
+    finding needs one that covers a Part 2 HMO; a selective finding takes any."""
+    if kind in ("no_licence_mandatory", "no_licence_additional"):
+        return bool(building.has_effective_hmo_licence)
+    return bool(building.has_any_licence or building.has_mandatory
+                or building.has_additional or building.has_selective)
+
+
+def building_clears(building: Any, kind: str, bedrooms: int | None) -> bool:
+    """Would the advert being this building make this finding false?
+
+    Missing data counts in the landlord's favour (an unknown band or room count could
+    be compliant), and any licence counts for a selective finding whatever its scheme
+    (several registers don't say which). An HMO finding is cleared only by a licence
+    that covers a Part 2 HMO and that the advert fits within."""
+    if kind.startswith("no_licence_"):
+        return licence_counts(building, kind) and building.advert_fits_licence(bedrooms) is not False
+    if kind == "mees_breach":
+        return str(building.current_band or "").upper() not in ("F", "G")
+    if kind == "room_count_inflation":
+        hr = building.habitable_rooms
+        return hr is None or hr >= (bedrooms or 1)
+    return True
+
+
+def street_alternatives(buildings: list[Any], kinds: list[str], bedrooms: int | None) -> tuple[list[Any], list[str]]:
+    """The homes that could be the advert, and the doors among them that would clear
+    at least one finding (a finding needs only one house to clear it, so each is
+    checked on its own). The one definition, used by the published sweep."""
+    plaus = [b for b in buildings if b.has_any_licence or plausible(b.habitable_rooms, bedrooms)]
+    doors = [b.door_id for b in plaus if any(building_clears(b, k, bedrooms) for k in kinds)]
+    return plaus, doors
+
+
 def street_identity(
     p_street: float,
     n_plausible: int,

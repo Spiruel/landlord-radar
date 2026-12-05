@@ -104,3 +104,29 @@ def test_fitted_r_reads_the_fit_and_falls_back(tmp_path):
     f.write_text(json.dumps({"r_used": 12.5}))
     assert fitted_r(f) == 12.5
     assert fitted_r(tmp_path / "missing.json") == 8.0
+
+
+def test_one_house_clearing_any_finding_is_an_alternative():
+    """A finding needs only one house to clear it, so a home counts as an alternative
+    when it would clear at least one of the advert's findings, not all of them (the old
+    triage rule, removed, wanted all)."""
+    from landlord_radar.street_identity import street_alternatives
+    from landlord_radar.triage import StreetBuildingProfile
+
+    unlicensed_c = StreetBuildingProfile(door_id="12", current_band="C")
+    licensed_g = StreetBuildingProfile(door_id="14", current_band="G", has_mandatory=True,
+                                       has_any_licence=True, n_licences=1)
+    both = ["no_licence_mandatory", "mees_breach"]
+    _, doors = street_alternatives([unlicensed_c, licensed_g], both, 5)
+    assert doors == ["12", "14"]
+    _, doors = street_alternatives([StreetBuildingProfile(door_id="20", current_band="G")], both, 5)
+    assert doors == []
+
+
+def test_unknown_band_or_rooms_count_for_the_landlord():
+    from landlord_radar.street_identity import building_clears
+    from landlord_radar.triage import StreetBuildingProfile
+
+    b = StreetBuildingProfile(door_id="3")
+    assert building_clears(b, "mees_breach", 5) and building_clears(b, "room_count_inflation", 5)
+    assert not building_clears(b, "no_licence_mandatory", 5)

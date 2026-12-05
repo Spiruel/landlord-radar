@@ -2006,7 +2006,8 @@ def test_selective_licence_does_not_mask_unlicensed_mandatory_hmo():
 
 
 def test_street_combinations_does_not_clear_mandatory_hmo_with_selective_licence():
-    from landlord_radar.triage import StreetBuildingProfile, evaluate_street_combinations
+    from landlord_radar.street_identity import street_alternatives
+    from landlord_radar.triage import StreetBuildingProfile
 
     addr = normalise_address("Brookland Road West, Liverpool, L13")
     listing = _listing(listing_id="H1", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=addr)
@@ -2025,7 +2026,6 @@ def test_street_combinations_does_not_clear_mandatory_hmo_with_selective_licence
     hmo_bldg = StreetBuildingProfile(
         door_id="72", has_mandatory=True, has_any_licence=True, n_licences=1,
     )
-    _, status_sel, _ = evaluate_street_combinations(listing, [flag], [sel_only_bldg])
-    assert status_sel == "stronger_match"
-    _, status_hmo, _ = evaluate_street_combinations(listing, [flag], [hmo_bldg])
-    assert status_hmo == "weaker_match"
+    assert flag.kind.value == "no_licence_mandatory"
+    assert street_alternatives([sel_only_bldg], [flag.kind.value], listing.bedrooms)[1] == []
+    assert street_alternatives([hmo_bldg], [flag.kind.value], listing.bedrooms)[1] == ["72"]
