@@ -210,3 +210,21 @@ def test_store_accumulates_registers_across_runs(tmp_path):
     n_licences = conn.execute("SELECT count(*) FROM licences").fetchone()[0]
     conn.close()
     assert n_licences == 1  # not 2
+
+
+def test_split_district_takes_the_streets_council_not_the_districts():
+    """RM8 is split between Barking and Dagenham and Redbridge. A street-only advert
+    (no inward postcode) must not take the district's cached council before the
+    street-level resolver: that applied B&D's designation to Redbridge homes."""
+    from types import SimpleNamespace
+
+    from landlord_radar.normalise import normalise_address
+
+    mod = _load_script_module()
+    listing = SimpleNamespace(address=normalise_address("Aldington Close, RM8"))
+    district_cache = {"RM8": SimpleNamespace(council="Barking and Dagenham", ward=None)}
+    resolver = SimpleNamespace(resolve=lambda ow, inw, sk: "Redbridge" if sk else None)
+    assert mod.resolve_area(listing, district_cache, resolver).council == "Redbridge"
+    # Nothing better known: the district cache is the fallback, as before.
+    unknown = SimpleNamespace(resolve=lambda ow, inw, sk: None)
+    assert mod.resolve_area(listing, district_cache, unknown).council == "Barking and Dagenham"

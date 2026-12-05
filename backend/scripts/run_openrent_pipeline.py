@@ -105,6 +105,26 @@ DATA_DIR = ROOT / "data"
 SEVERITY_STYLE = {"strong": "bold red", "review": "yellow", "info": "dim"}
 
 
+def resolve_area(listing, postcode_areas, council_resolver):
+    """Council (and ward, when known) for a listing. A full postcode's cached area first;
+    then the export's own resolver (EPC certificates' council labels: full postcode, a
+    district one council holds 97%+ of, or the advert's street), before the outward-code
+    cache: a split district such as RM8 (Barking and Dagenham and Redbridge) must not take
+    one council's designation and register for the other's homes. Never the map pin."""
+    addr = listing.address
+    # A full postcode only: CanonAddress.postcode falls back to the outward code alone.
+    if addr.postcode_outward and addr.postcode_inward:
+        area = postcode_areas.get(normalise_postcode_key(addr.postcode))
+        if area is not None:
+            return area
+    c = council_resolver.resolve(addr.postcode_outward, addr.postcode_inward, addr.street_key)
+    if c:
+        return SimpleNamespace(council=c, ward=None)
+    if addr.postcode_outward:
+        return postcode_areas.get(addr.postcode_outward.upper())
+    return None
+
+
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--openrent-db", type=pathlib.Path, default=ROOT / "openrent_hmo_scraper" / "hmo_properties.db",
@@ -557,26 +577,7 @@ def main() -> None:
     council_resolver = _CouncilResolver(conn)
 
     def _resolve_area(listing):
-        """Full-postcode resolution (council + ward) first, falling back
-        to the outward-only one (council only, see councils.py's module
-        docstring) - the same precision-then-fallback shape uprn.py's own
-        precise/imprecise geo-matching uses. None if neither is cached."""
-        if listing.address.postcode:
-            area = postcode_areas.get(normalise_postcode_key(listing.address.postcode))
-            if area is not None:
-                return area
-        # The export's own resolver (EPC certificates' council labels: full postcode, a
-        # district one council holds 97%+ of, or the advert's street), before the
-        # outward-code cache: a split district such as RM8 (Barking and Dagenham and
-        # Redbridge) must not take one council's designation and register for the other's
-        # homes. It never uses the map pin.
-        addr = listing.address
-        c = council_resolver.resolve(addr.postcode_outward, addr.postcode_inward, addr.street_key)
-        if c:
-            return SimpleNamespace(council=c, ward=None)
-        if listing.address.postcode_outward:
-            return postcode_areas.get(listing.address.postcode_outward.upper())
-        return None
+        return resolve_area(listing, postcode_areas, council_resolver)
 
     # --- 4. Triage -------------------------------------------------------
     console.print("\n[bold]Triaging[/bold]")
