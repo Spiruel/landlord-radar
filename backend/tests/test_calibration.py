@@ -845,3 +845,25 @@ def test_no_licence_holder_name_reaches_the_public_payload():
     pub = sanitise_public_payload({"properties": [prop], "registers": [], "landlords": [], "clusters": [], "stats": {}})
     assert pub["properties"], "fixture should publish"
     assert "Jane Q Holder" not in json.dumps(pub)
+
+
+def test_a_complete_register_still_allows_for_address_matching_misses(tmp_path, monkeypatch):
+    """A copy holding every licence is not certainty: a licensed home's address can fail
+    to find its licence (measured by the licensed-address placebo), so the finding keeps
+    that much doubt. Rates come from the latest audit, shrunk towards the pooled rate."""
+    import landlord_radar.calibration as cal
+
+    audit = {"licensed_address_placebo": {
+        "n": 1000, "false_strong_rate": 0.002, "hard_false_strong_rate": 0.02, "share_licences_uprn_linked": 0.9,
+        "by_council": [{"council": "Liverpool", "n": 400, "false_strong": 0, "n_licences": 500, "n_uprn_linked": 450}]}}
+    (tmp_path / "audit-2026-12-05.json").write_text(json.dumps(audit))
+    rates = cal.load_address_miss_rates(tmp_path)
+    assert abs(rates["pooled"] - (0.9 * 0.002 + 0.1 * 0.02)) < 1e-6
+    own = (0 + 200 * 0.002) / 600
+    assert abs(rates["by_council"]["Liverpool"] - (0.9 * own + 0.1 * 0.02)) < 1e-6
+
+    monkeypatch.setattr(cal, "_MISS_RATES_CACHE", rates)
+    regs = {"Liverpool": {"snapshot_date": "2026-11-17", "completeness": {"mandatory": 1.0, "other": 1.0},
+                          "schemes": ["mandatory"], "scheme_counts": {"mandatory": 10}}}
+    f = _flag_of(recalibrate_property(_base_prop(), "2026-11-17", registers=regs), "no_licence_mandatory")
+    assert f["p_breach"] < 0.92 and "fails to find its licence" in (f["identity_note"] or "")

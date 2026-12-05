@@ -652,6 +652,49 @@ def register_completeness(council: str, registers: dict[str, dict[str, Any]] | N
     return round(min(1.0, held / issued), 4)
 
 
+AUDIT_DIR = Path(__file__).resolve().parents[2] / "data" / "audits"
+MISS_SHRINK = 200  # licences' worth of the pooled rate added to each council's own count
+
+
+def load_address_miss_rates(audit_dir: Path | None = None) -> dict[str, Any]:
+    """How often a licensed home, written as adverts write addresses, fails to find its own
+    licence, from the latest audit's licensed-address placebo (run_audits.py): per council,
+    shrunk towards the pooled rate, with licences that don't link to an EPC address (not
+    testable directly) taking the hard-spelling rate. {} when no audit has run."""
+    try:
+        files = sorted((audit_dir or AUDIT_DIR).glob("audit-*.json"))
+        lap = json.loads(files[-1].read_text()).get("licensed_address_placebo") or {} if files else {}
+    except (OSError, ValueError, IndexError):
+        return {}
+    if not lap.get("n"):
+        return {}
+    pooled = float(lap.get("false_strong_rate") or 0.0)
+    hard = float(lap.get("hard_false_strong_rate") or 0.0)
+    linked = float(lap.get("share_licences_uprn_linked") or 1.0)
+    out = {"pooled": round(linked * pooled + (1 - linked) * hard, 5), "by_council": {}}
+    for c in lap.get("by_council") or []:
+        n = int(c.get("n") or 0)
+        own = (int(c.get("false_strong") or 0) + MISS_SHRINK * pooled) / (n + MISS_SHRINK)
+        share = (int(c.get("n_uprn_linked") or 0) / c["n_licences"]) if c.get("n_licences") else linked
+        out["by_council"][c["council"]] = round(share * own + (1 - share) * hard, 5)
+    return out
+
+
+_MISS_RATES_CACHE: dict[str, Any] | None = None
+
+
+def cached_address_miss_rates() -> dict[str, Any]:
+    global _MISS_RATES_CACHE
+    if _MISS_RATES_CACHE is None:
+        _MISS_RATES_CACHE = load_address_miss_rates()
+    return _MISS_RATES_CACHE
+
+
+def address_miss_rate(council: str | None, rates: dict[str, Any] | None = None) -> float:
+    rates = cached_address_miss_rates() if rates is None else rates
+    return float((rates.get("by_council") or {}).get(council or "", rates.get("pooled") or 0.0))
+
+
 def default_completeness(registers: dict[str, dict[str, Any]] | None) -> float | None:
     """Completeness assumed for a register we can't measure: the median of the councils
     where we can (LAHS_MANDATORY_LICENSED with a loaded register). A "no licence on this
@@ -964,17 +1007,26 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             if kind.startswith("no_licence_"):
                 scheme = "mandatory" if kind == "no_licence_mandatory" else "other"
                 comp = register_completeness(council, registers, scheme)
+                # A licence we hold can still be missed by matching the advert's address to
+                # it (measured by the licensed-address placebo): a home is "found" only if its
+                # licence is in our copy and matched, so a complete copy is not certainty.
+                miss = address_miss_rate(council)
+                if comp is not None:
+                    comp = comp * (1.0 - miss)
                 if comp is not None and comp < 1.0:
                     f_c = p_unlicensed_given_not_found(comp)
                     p_breach = round(p_breach * f_c, 4)
                     identity_note = ((identity_note + " ") if identity_note else "") + (
-                        f"Our copy of {council}'s register holds about {comp:.0%} of the licences it should, going "
-                        "by the council's own count and by gaps in the licences' issue dates. With about "
+                        f"Our copy of {council}'s register holds about {comp:.0%} of the licences it should and "
+                        f"can be matched to an advert's address, going by the council's own count, by gaps in "
+                        f"the licences' issue dates, and by how often a licensed home's address fails to find "
+                        f"its licence ({miss:.1%}). With about "
                         f"{NATIONAL_UNLICENSED_SHARE:.0%} of licensable HMOs in England unlicensed, a home missing "
                         f"from a copy that complete is unlicensed about {f_c:.0%} of the time, so this finding "
                         "is scaled by that.")
                 elif comp is None and registers is not None and council in registers:
                     comp = default_completeness(registers)
+                    comp = comp * (1.0 - miss) if comp is not None else None
                     if comp is not None and comp < 1.0:
                         f_c = p_unlicensed_given_not_found(comp)
                         p_breach = round(p_breach * f_c, 4)

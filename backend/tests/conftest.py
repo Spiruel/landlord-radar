@@ -9,3 +9,10 @@ def _no_fitted_register_staleness(monkeypatch):
     import landlord_radar.register_staleness as rs
 
     monkeypatch.setattr(rs, "load_fit", lambda path=None: {})
+
+
+@pytest.fixture(autouse=True)
+def _no_audit_miss_rates(monkeypatch):
+    import landlord_radar.calibration as cal
+
+    monkeypatch.setattr(cal, "_MISS_RATES_CACHE", {})
