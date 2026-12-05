@@ -131,9 +131,10 @@ via locality contamination of the street key; `s.257` HMOs being invisible;
 self-contained units being excluded entirely; the postcode-district proxy for
 ward-based designations in `data/schemes.yaml`; and the deliberate
 `room_count_inflation` false positive in the demo, which accounts for the
-precision@13 (the full queue - `demo.py` reports it against `len(queue)`,
+precision@11 (the full queue - `demo.py` reports it against `len(queue)`,
 not a fixed number, so this label tracks whatever the fixture set currently
-produces) of 0.7692. Re-run `uv run python scripts/demo.py` after touching
+produces) of 0.9091 (13 / 0.7692 until 6 Dec 2026, when the street base rate
+became the measured national 28% rather than a hand-set 45%, dropping L007). Re-run `uv run python scripts/demo.py` after touching
 the fixtures or the matching logic and update this figure rather than
 leaving it stale - it had drifted from an earlier precision@12/0.75 before
 this note.
@@ -227,6 +228,6 @@ this note.
 Small, tested commits. When you change matching behaviour, report the effect on
 the demo's precision@5 and precision@(full queue) in the commit message -
 `uv run python scripts/demo.py` prints both, the second always against
-`len(queue)` for whatever the current fixture set produces (13 as of this
+`len(queue)` for whatever the current fixture set produces (11 as of this
 writing - see "Known limitations"), not a number to hardcode here. Document
 negative results rather than deleting the experiment.

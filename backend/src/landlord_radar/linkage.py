@@ -23,9 +23,10 @@ from enum import StrEnum
 
 from rapidfuzz import fuzz
 
+from .constants import NATIONAL_UNLICENSED_SHARE
 from .normalise import CanonAddress
 from .schema import SchemeType
-from .street_identity import P_STREET_KNOWN
+from .identity_fit import p_street_known
 
 
 class Agreement(StrEnum):
@@ -411,9 +412,11 @@ def licence_occupancy_test(
         margin = 0 if explicit_cap else 1
         p_breach = 0.85 if explicit_cap else 0.55
     elif licensed_rooms is not None:
+        # Rooms against rooms is like for like; a tenant cap counts people, and a couple
+        # can share a room, so it gets a margin of one. Neither scores above 0.60.
         permitted, basis = licensed_rooms, "licensed rooms"
-        margin = 0
-        p_breach = 0.60 if explicit_cap else 0.70
+        margin = 1 if explicit_cap else 0
+        p_breach = 0.60
     else:
         return None
     return occupants <= permitted + margin, occupants, permitted, basis, p_breach
@@ -506,9 +509,9 @@ def _street_licence_fit(
 
 def _street_identity(addr: CanonAddress) -> float:
     """Identity when no licence on the street could cover the let: certain for a
-    numbered address, P_STREET_KNOWN for a street-only advert (is it on this street
+    numbered address, p_street_known() for a street-only advert (is it on this street
     at all?)."""
-    return P_STREET_KNOWN if addr.is_street_only else 1.0
+    return p_street_known() if addr.is_street_only else 1.0
 
 
 def absence_posterior(
@@ -517,7 +520,7 @@ def absence_posterior(
     *,
     listing_seen: dt.date | None = None,
     plausible_dwellings: int | None = None,
-    licensed_share_of_hmo_stock: float = 0.55,
+    licensed_share_of_hmo_stock: float = 1 - NATIONAL_UNLICENSED_SHARE,
     licences: dict | None = None,
     occupants: int | None = None,
     explicit_cap: bool = False,
@@ -538,9 +541,8 @@ def absence_posterior(
     snapshot date.
 
     ``licensed_share_of_hmo_stock`` is the base rate used when the property
-    cannot be pinned to a building: HMO-sized lets are far more likely to be
-    licensed than a random dwelling, so treating the street as a uniform urn
-    would badly overstate the breach rate.
+    cannot be pinned to a building: the measured national share of licensable HMOs
+    that hold a licence (constants.NATIONAL_UNLICENSED_SHARE, LAHS), not a guess.
 
     ``street_known`` (from the EPC gazetteer for the address's district): when False,
     a street with no licences under that name is not evidence of anything.
@@ -664,10 +666,12 @@ def absence_posterior(
         return AbsenceEvidence(
             licences_on_street=n_lic,
             plausible_dwellings=plausible_dwellings,
-            p_unlicensed=0.80,
+            # No better than the measured base rate: the non-match may be our parse.
+            p_unlicensed=round(1 - licensed_share_of_hmo_stock, 4),
             reasoning=(
                 f"Building identified and unmatched, but {n_lic} licence(s) on "
-                "the same street mean a normalisation failure cannot be excluded."
+                "the same street mean a normalisation failure cannot be excluded, "
+                "so only the national unlicensed share is assumed."
             ),
             is_street_level_only=False,
             stale=stale,
