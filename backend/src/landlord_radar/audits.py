@@ -1414,8 +1414,10 @@ def public_summary(report: dict[str, Any], pin: dict[str, Any] | None = None) ->
              "long after the copy would more often be on a street with no licence in our copy. That raw signal "
              "(not the published finding, which is already held back by the copy's date) is compared by how "
              "long after the copy the advert was seen, within each council.",
-             (f"It doesn't rise with the gap (trend {tr.get('corr_lag_with_strong', 'n/a')}, "
-              f"p = {tr.get('p_upper', 'n/a')})." if lag.get("ok", True) else
+             (f"Within each council it rises no more than chance would (trend {tr.get('corr_lag_with_strong', 'n/a')}, "
+              f"p = {tr.get('p_upper', 'n/a')}). The bars pool all councils, whose copies differ in age and in how "
+              "many of their streets hold a licence, so a slope across the bars is about which councils are in "
+              "each band, not about time." if lag.get("ok", True) else
               f"It rises with the gap (trend {tr.get('corr_lag_with_strong', 'n/a')}, p = {tr.get('p_upper', 'n/a')}): "
               "newer licences are likely being missed, so the oldest copies need refreshing.")
              + f" All claims for a council pause once its copy is over {REGISTER_MAX_AGE_DAYS} days old.",

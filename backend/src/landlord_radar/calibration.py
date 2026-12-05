@@ -853,16 +853,32 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 and not is_prov_flag
                 and (n_checked is None or n_checked > 0)
             )
-            # Identity is built in one order, each step once: the street sweep or Street
+            # Identity is built in one order, each step once: the street sweep, then Street
             # View, then the photo's probabilities over the houses it viewed, then the
             # provisional-register discount (x0.85) last.
             if solid_sweep:
                 if n_checked is not None and n_checked > 0:
-                    p_id_eff, _ = bayesian_street_identity_posterior(
+                    p_sweep, _ = bayesian_street_identity_posterior(
                         p_street, n_checked, 0, scope="licence", is_provisional=False
                     )
                 else:
-                    p_id_eff = max(p_street, 0.92)
+                    p_sweep = max(p_street, 0.92)
+            elif street_alt == "weaker_match":
+                eff_n = n_checked if (n_checked is not None and n_checked > 0) else 20
+                eff_k = k_comp if k_comp > 0 else 1
+                p_sweep, _ = bayesian_street_identity_posterior(
+                    p_street, eff_n, eff_k, scope="licence", is_provisional=False,
+                    holder_matches=n_holder, competing_lets=n_competing,
+                )
+            elif street_alt == "stronger_match":
+                # No compliant home on the street, but the register is provisional: the
+                # street's own confidence, not promoted (the discount comes below).
+                p_sweep = p_street
+            else:
+                p_sweep = own_id
+
+            if solid_sweep:
+                p_id_eff = p_sweep
                 if sv_status == "refuted_wrong_uprn" and not sv_epc_refutation:
                     # Candidate frontage did not match; cap at 0.85 to reflect residual
                     # geocoding risk that the OpenRent pin fell near an adjacent street.
@@ -877,25 +893,14 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             elif sv_epc_refutation:
                 # Street View ruled out the EPC record, not the licence finding: the door
                 # it points at was checked against the register (door_licensed) and is
-                # not on it, so the licence evidence stands as it was: the identity from
-                # before the check (and the sweep, if one ran), not the refuted house's.
-                p_id_eff = p_street
+                # not on it, so the licence evidence stands as the sweep left it, not at
+                # the refuted house's identity.
+                p_id_eff = p_sweep
             elif sv_status == "refuted_wrong_uprn":
                 sv_after = sv.get("p_identity_after")
                 p_id_eff = float(sv_after) if sv_after is not None else 0.15
-            elif street_alt == "weaker_match":
-                eff_n = n_checked if (n_checked is not None and n_checked > 0) else 20
-                eff_k = k_comp if k_comp > 0 else 1
-                p_id_eff, _ = bayesian_street_identity_posterior(
-                    p_street, eff_n, eff_k, scope="licence", is_provisional=False,
-                    holder_matches=n_holder, competing_lets=n_competing,
-                )
-            elif street_alt == "stronger_match":
-                # No compliant home on the street, but the register is provisional: the
-                # street's own confidence, not promoted (the discount comes below).
-                p_id_eff = p_street
             else:
-                p_id_eff = own_id
+                p_id_eff = p_sweep
 
             if sv_status != "confirmed_match":
                 cl = vision_posterior_identity(sv, p_old=p_id_eff, p_in_set=p_street, requirement="unlicensed")

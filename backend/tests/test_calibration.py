@@ -759,3 +759,19 @@ def test_mees_pause_reads_the_flags_own_evidence_case_insensitively():
     )
     f = _flag_of(recalibrate_property(prop, "2026-11-17"), "mees_breach")
     assert f["status"] == "paused"
+
+
+def test_epc_refutation_keeps_the_sweep_on_a_street_with_legal_options():
+    """Street View ruling out the EPC record leaves the licence identity where the street
+    sweep put it, not at the street's confidence before the sweep."""
+    prop = _base_prop(
+        street_alternative_status="weaker_match",
+        street_alternative_note="6 address(es) on this street could clear it. Checked all 33 building(s).",
+        flag_probs={"no_licence_mandatory": {"p_identity": 0.95, "p_breach": 0.92}},
+        street_sweep={"p_street": 0.95, "n_buildings": 33, "n_plausible": 33, "n_compliant": 6,
+                      "scope": "licence", "r": 4.26},
+        sv_verification={"status": "refuted_wrong_uprn", "p_identity_after": 0.15,
+                         "evidence_summary": "REFUTED EPC IMPUTATION: door 14", "door_licensed": False},
+    )
+    f = _flag_of(recalibrate_property(prop, "2026-11-17"), "no_licence_mandatory")
+    assert f["p_identity"] < 0.7
