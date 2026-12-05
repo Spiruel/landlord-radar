@@ -286,10 +286,14 @@ GLOSSARY_ITEMS: list[dict[str, str]] = [
             "frequently turn out to be converted box rooms, storage rooms, or partitioned spaces."
         ),
         "tenant_guidance": (
-            "Measure the usable floor area (excluding areas where the ceiling height is under 1.5m). By law, "
-            "a bedroom for one person in an HMO must be at least 6.51 m² (or 10.22 m² for two people)."
+            "Measure the usable floor area (excluding areas where the ceiling height is under 1.5m). A licensed "
+            "HMO's licence must require each room used for sleeping by one adult to be at least 6.51 m² "
+            "(10.22 m² for two). The rule comes with the licence: in an unlicensed HMO the offence is having no "
+            "licence, and the council can impose the minimum when it licenses the house."
         ),
-        "statute": "Housing Act 2004 s.65 & Local Room-Rate Outlier Heuristic",
+        "statute": ("Housing Act 2004 Sch 4 para 1A (licence conditions, inserted by the Licensing of Houses in "
+                    "Multiple Occupation (Mandatory Conditions of Licences) (England) Regulations 2018); a "
+                    "price-based prioritisation signal, not a finding"),
         "summary": (
             "Room-only rent is priced below 55% of the local postcode-outward median (minimum 5 comparable "
             "room-lets) or advert text discloses box-room dimensions below 6.51m²."
@@ -336,9 +340,10 @@ GLOSSARY_ITEMS: list[dict[str, str]] = [
             "(subdivided box rooms < 11m² per bed), communal cleaning amenities, and front facade concealment."
         ),
         "tenant_guidance": (
-            "If an advert quotes a low overall rent for a 4–6 bedroom house, withholds exterior photos, and "
-            "mentions communal cleaners or subdivided rooms, it is very likely an unlicensed room-by-room HMO. "
-            "Tenants in unlicensed HMOs can apply for a Rent Repayment Order (RRO) for up to 24 months' rent."
+            "A whole 4–6 bedroom house advertised at a room's rent, with no outside photo and a communal "
+            "cleaner, reads like a house let room by room. That is a reason to look closer, never a finding on "
+            "its own: check who lives there and whether the house holds a licence. If it is an HMO that needs a "
+            "licence and has none, tenants can apply for a Rent Repayment Order."
         ),
         "statute": "Housing Act 2004 s.55 & s.72(1); Licensing of HMOs (Mandatory Conditions) Regs 2018",
         "summary": (
