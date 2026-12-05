@@ -1965,6 +1965,23 @@ def held_back_summary(
     }
 
 
+_HOLDER_IN_TEXT_RE = re.compile(
+    r"(Licensed on (?:the )?council register|holds a council (?:HMO )?licence)\s*\([^)\"]*\)", re.IGNORECASE)
+
+
+def _strip_holder_names(obj: Any, scrub: Any = None) -> Any:
+    """Every string in obj with "(<licence holder>)" after "Licensed on council register"
+    or "holds a council HMO licence" removed, and passed through scrub (pseudonyms for advertiser names) if given."""
+    if isinstance(obj, str):
+        out = _HOLDER_IN_TEXT_RE.sub(r"\1", obj)
+        return scrub(out) if scrub else out
+    if isinstance(obj, dict):
+        return {k: _strip_holder_names(v, scrub) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_strip_holder_names(v, scrub) for v in obj]
+    return obj
+
+
 def sanitise_public_payload(
     raw_data: dict[str, Any],
     *,
@@ -2063,6 +2080,10 @@ def sanitise_public_payload(
             p["cluster_id"] = f"alias:{p['agent_name']}"
         if p.get("evidence"):
             p["evidence"] = [_scrub_text(str(item)) for item in p["evidence"]]
+        # Street View's own text can carry a licence holder's name (older rows wrote
+        # "Licensed on council register (<holder>)"): strip it, and pseudonymise any
+        # advertiser name, in every string the check publishes.
+        p["sv_verification"] = sv = _strip_holder_names(sv, _scrub_text)
         # The candidate list stays private; export only a non-identifying sweep count/score summary
         # alongside any door run that carries a finding.
         raw_cluster = sv.get("candidate_cluster")

@@ -336,3 +336,15 @@ def test_load_openrent_listings_opens_read_only(tmp_path):
     conn = duckdb.connect(str(path), read_only=True)
     conn.execute("SELECT count(*) FROM properties").fetchone()
     conn.close()
+
+
+def test_tenure_reads_the_listing_type_not_the_street_or_the_hmo_guess():
+    from landlord_radar.openrent import _tenure_from_text
+    from landlord_radar.schema import Tenure
+
+    assert _tenure_from_text("Room in a Shared House, Broomhill Road, NG6", False) is Tenure.ROOM_ONLY
+    # A whole home stays a whole home: the street's "room" and the scraper's guess don't count.
+    assert _tenure_from_text("3 Bed Terraced House, Broomhill Road, NG6", False) is Tenure.WHOLE_PROPERTY
+    assert _tenure_from_text("5 Bed End Terrace, Richmond Grove, M13", True) is Tenure.WHOLE_PROPERTY
+    assert _tenure_from_text("Studio Flat, Roomer Lane, L1", True) is Tenure.STUDIO
+    assert _tenure_from_text("Double room to let, Leeds", False) is Tenure.ROOM_ONLY

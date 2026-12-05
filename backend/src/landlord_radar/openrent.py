@@ -106,11 +106,21 @@ def _strip_listing_type_prefix(raw: str) -> str:
 
 
 def _tenure_from_text(title: str, is_hmo: bool) -> Tenure:
-    title_lower = title.lower()
-    if "room" in title_lower or "share" in title_lower or is_hmo:
+    """Tenure from OpenRent's title, whose part before the first comma is the listing
+    type: "Room in a Shared House", "Studio Flat", "Bedsit" or "<N> Bed <type>" (a
+    whole home). Only that part is read: the rest is the address, and "Broomhill Road"
+    is not a room. The scraper's is_hmo guess never turns a whole-home let into a room
+    let (invariant 3: bedrooms are not households); it is a fallback only for titles of
+    another shape."""
+    head = (title or "").split(",")[0].strip().lower()
+    if re.match(r"room\b", head) or re.search(r"\b(?:room|house|flat)\s?share\b", head):
         return Tenure.ROOM_ONLY
-    if "studio" in title_lower:
+    if head.startswith("studio"):
         return Tenure.STUDIO
+    if re.match(r"\d+\s*bed\b", head) or head.startswith("bedsit"):
+        return Tenure.WHOLE_PROPERTY
+    if re.search(r"\broom\b|\bshare\b", head) or is_hmo:
+        return Tenure.ROOM_ONLY
     return Tenure.WHOLE_PROPERTY
 
 

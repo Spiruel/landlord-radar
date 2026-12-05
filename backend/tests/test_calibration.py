@@ -790,3 +790,26 @@ def test_resident_landlord_with_up_to_two_others_is_not_an_hmo():
     assert ex(description="We are looking for 2 people to live with us!")[0] is None
     # More than two others makes it an HMO even with the landlord in.
     assert ex(description="Live-in landlord, 3 rooms available for professionals.")[0] is None
+
+
+def test_the_owners_own_family_size_is_not_lodgers():
+    from landlord_radar.text_rules import detect_hmo_statutory_exemption as ex
+
+    assert ex(description="Join our family household. We are a family of four people.")[0] == "resident_landlord"
+
+
+def test_no_licence_holder_name_reaches_the_public_payload():
+    from landlord_radar.calibration import _strip_holder_names
+
+    sv = {"evidence_summary": "Exact SV Door Licence Lookup: Licensed on council register (Jane Q Holder) | ok",
+          "nested": ["licensed on the council register (Jane Q Holder)",
+                     "Exact SV door is EPC Band C and holds a council HMO licence (MR JANE Q HOLDER)."]}
+    out = _strip_holder_names(sv)
+    assert "jane q holder" not in json.dumps(out).lower()
+    assert out["evidence_summary"].startswith("Exact SV Door Licence Lookup: Licensed on council register |")
+
+    prop = recalibrate_property(_base_prop(sv_verification={"status": "none", "evidence_summary": sv["evidence_summary"]}),
+                                "2026-11-17")
+    pub = sanitise_public_payload({"properties": [prop], "registers": [], "landlords": [], "clusters": [], "stats": {}})
+    assert pub["properties"], "fixture should publish"
+    assert "Jane Q Holder" not in json.dumps(pub)

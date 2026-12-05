@@ -25,6 +25,7 @@ import json
 import pathlib
 import sys
 from collections import defaultdict
+from types import SimpleNamespace
 import pandas as pd
 
 from rich.console import Console
@@ -54,6 +55,7 @@ from landlord_radar.licensing import load_designations
 from landlord_radar.openrent import load_openrent_listings
 from landlord_radar.schema import EpcRecord, FlagKind
 from landlord_radar.text_rules import MEES_FLOOR_BANDS
+from landlord_radar.webapp import _CouncilResolver
 from landlord_radar.store import (
     connect,
     detect_relistings,
@@ -552,6 +554,8 @@ def main() -> None:
     # this same, unchanging `listings` list for the rest of the run.
     listing_by_id = {l.listing_id: l for l in listings}
 
+    council_resolver = _CouncilResolver(conn)
+
     def _resolve_area(listing):
         """Full-postcode resolution (council + ward) first, falling back
         to the outward-only one (council only, see councils.py's module
@@ -561,6 +565,15 @@ def main() -> None:
             area = postcode_areas.get(normalise_postcode_key(listing.address.postcode))
             if area is not None:
                 return area
+        # The export's own resolver (EPC certificates' council labels: full postcode, a
+        # district one council holds 97%+ of, or the advert's street), before the
+        # outward-code cache: a split district such as RM8 (Barking and Dagenham and
+        # Redbridge) must not take one council's designation and register for the other's
+        # homes. It never uses the map pin.
+        addr = listing.address
+        c = council_resolver.resolve(addr.postcode_outward, addr.postcode_inward, addr.street_key)
+        if c:
+            return SimpleNamespace(council=c, ward=None)
         if listing.address.postcode_outward:
             return postcode_areas.get(listing.address.postcode_outward.upper())
         return None

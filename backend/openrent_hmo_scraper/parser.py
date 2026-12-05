@@ -286,6 +286,6 @@ class PropertyParser:
         if title:
             text += title.lower()
 
-        hmo_keywords = ["hmo", "house in multiple occupation", "house share", "room only",
-                        "licensed hmo", "hmo license", "multiple occupancy", "sharers"]
-        return any(keyword in text for keyword in hmo_keywords)
+        # Whole words only: "Richmond" and "Highmore" are not HMOs.
+        return bool(re.search(r"\b(?:hmo|house in multiple occupation|house share|room only|"
+                              r"multiple occupancy|sharers)\b", text))

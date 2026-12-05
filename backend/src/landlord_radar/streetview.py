@@ -2660,9 +2660,8 @@ def verify_listing_via_streetview(
                     sv_door_has_licence = not lic_door_df.empty
                     if sv_door_has_licence:
                         sv_door_licence_holder = str(lic_door_df.iloc[0].get("licence_holder") or "Licensed")
-                        ev_parts.append(
-                            f"Exact SV Door Licence Lookup: Licensed on council register ({sv_door_licence_holder})"
-                        )
+                        # Never the holder's name: this text is published (privacy).
+                        ev_parts.append("Exact SV Door Licence Lookup: Licensed on council register")
             except Exception:
                 pass
 
@@ -2769,7 +2768,7 @@ def verify_listing_via_streetview(
             if sv_door_has_licence:
                 ev_parts.append(
                     f"REFUTED NEIGHBOUR IMPUTATION (COMPLIANT & LICENSED): Exact SV door '{target_display_address}' "
-                    f"is EPC Band {'/'.join(dict.fromkeys(sv_door_epc_bands))} and holds a council HMO licence ({sv_door_licence_holder})."
+                    f"is EPC Band {'/'.join(dict.fromkeys(sv_door_epc_bands))} and holds a council HMO licence."
                 )
             else:
                 ev_parts.append(

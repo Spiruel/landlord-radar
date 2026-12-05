@@ -270,8 +270,9 @@ _RESIDENT_LANDLORD_RE = re.compile(
     re.IGNORECASE,
 )
 # More than two others is an HMO even with the owner in: "3 lodgers", "four rooms available".
+# Not "people": "a family of four people" is the owner's own household, not lodgers.
 _THREE_PLUS_OTHERS_RE = re.compile(
-    r"\b(?:[3-9]|three|four|five|six|seven|eight|nine)\s+(?:\w+\s+)?(?:lodgers|rooms|housemates|tenants|people|sharers)\b",
+    r"\b(?:[3-9]|three|four|five|six|seven|eight|nine)\s+(?:\w+\s+)?(?:lodgers|rooms|housemates|tenants|sharers)\b",
     re.IGNORECASE,
 )
 
