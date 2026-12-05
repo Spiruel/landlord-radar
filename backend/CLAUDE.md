@@ -80,8 +80,11 @@ change and an explicit note in the commit message.
 3. **Bedrooms are not persons and are not households.** Licences cap persons.
    `required_licences` deliberately returns nothing for an advert with no
    sharing signal, and `check_over_occupancy` applies a margin when occupancy
-   was inferred from bedroom count rather than an explicit tenant cap. This
-   trades recall for precision on purpose.
+   was inferred from bedroom count rather than an explicit tenant cap. A room
+   advert's own room is empty when it is seen, so `required_licences` counts one
+   person fewer than the bedrooms for a room let without a stated cap (a 5-bed
+   room let is not shown to need a mandatory licence). This trades recall for
+   precision on purpose.
 
 4. **Every flag carries a statute.** A flag without a citation is not
    actionable. `Flag.statute` is not optional in practice.

@@ -250,6 +250,9 @@ _FAMILY_MARKERS = (
 )
 
 
+INFERRED_OCCUPANCY_MARGIN = 1
+
+
 def required_licences(
     listing: Listing,
     designations: list[Designation],
@@ -280,6 +283,14 @@ def required_licences(
     """
     out: list[Requirement] = []
     occupants = listing.implied_occupants
+    # A room advert means that room is empty when the advert is seen, so a house let by
+    # the room holds at least one person fewer than its bedrooms (the same margin of one
+    # a licence's size check gives inferred occupancy, linkage.licence_occupancy_test).
+    # A whole-house let goes to the group at once; a tenant cap the advert states is
+    # taken as stated.
+    room_vacancy = listing.tenure is Tenure.ROOM_ONLY and listing.max_tenants is None
+    if occupants is not None and room_vacancy:
+        occupants -= INFERRED_OCCUPANCY_MARGIN
     households, hh_conf = infer_households(listing)
     sibling_note = ""
     if (
@@ -305,7 +316,9 @@ def required_licences(
                     required=True,
                     confidence=round(min(0.95, hh_conf), 3),
                     reason=(
-                        f"Advertised for {occupants} occupants in an apparent "
+                        f"Advertised for {listing.implied_occupants} occupants"
+                        + (f" ({occupants} or more with the advertised room still empty)" if room_vacancy else "")
+                        + " in an apparent "
                         f"{households}-household share, meeting the England-wide "
                         "mandatory threshold of 5+ occupants in 2+ households."
                         + sibling_note
