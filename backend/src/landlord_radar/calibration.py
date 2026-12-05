@@ -21,6 +21,7 @@ from uidgen.data import adjectives as _UIDGEN_ADJECTIVES, nouns as _UIDGEN_NOUNS
 
 from landlord_radar.constants import NATIONAL_UNLICENSED_SHARE, REGISTER_MAX_AGE_DAYS, p_unlicensed_given_not_found
 from landlord_radar.normalise import display_address, display_street, normalise_address
+from landlord_radar.register_staleness import still_unlicensed
 from landlord_radar.street_identity import street_identity
 from landlord_radar.sv_assets import public_door_run, short_house_label
 
@@ -732,6 +733,27 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
         p.get("register_snapshot_date"),
         p.get("register_age_days"),
     )
+    # A licence absent from our copy ages: the council may have granted one since. The
+    # chance it is still missing when the advert was first seen, from the council's own
+    # export lag and grant rate (register_staleness), replaces the age-today decay and
+    # the flat provisional discount for "no licence" findings. A register too old to
+    # use is still paused (register_status), whatever the advert's date.
+    absent_survival, absent_months, absent_fit = 1.0, 0.0, {}
+    try:
+        snap_d = dt.date.fromisoformat(str(p.get("register_snapshot_date"))[:10]) if p.get("register_snapshot_date") else None
+        seen_raw = p.get("advert_first_seen") or p.get("advert_last_seen")
+        seen_d = dt.date.fromisoformat(str(seen_raw)[:10]) if seen_raw else None
+        absent_survival, absent_months, absent_fit = still_unlicensed(council, snap_d, seen_d)
+    except ValueError:
+        pass
+    absence_freshness = 0.0 if register_status in ("missing", "stale") else absent_survival
+    absence_note = (
+        f"Our copy of the {council} register reflects licences issued up to about "
+        f"{absent_fit.get('effective_date') or str(p.get('register_snapshot_date'))[:10]}; the advert was first seen "
+        f"{absent_months:.1f} months later. At the rate this council grants licences, the chance a home "
+        f"unlicensed then is still unlicensed is {absent_survival:.0%}."
+        if absent_months > 0 else None
+    )
 
     best_by_kind: dict[str, dict[str, Any]] = {}
     for entry in p.get("reasons_parsed") or []:
@@ -860,7 +882,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             if kind == "shadow_hmo_indicator" and sv_status == "refuted_wrong_uprn":
                 p_breach = round(p_breach * 0.72, 4)
         elif scope == "licence":
-            flag_freshness = freshness_factor
+            flag_freshness = absence_freshness
             solid_sweep = (
                 street_alt == "stronger_match"
                 and not is_prov_flag
@@ -921,9 +943,9 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                     # The photo's probabilities can lower a finding as well as raise it.
                     p_id_eff, identity_note = cl[0], cl[1]
 
-            if is_prov_flag:
-                # A provisional register makes "none of them is licensed" provisional too.
-                p_id_eff *= 0.85
+            # A provisional finding (advert seen after the copy) is no longer discounted by a
+            # flat factor here: absence_freshness prices exactly that, from the council's
+            # own grant rate and how long after the copy the advert appeared.
 
             sol = p.get("street_over_licence")
             if sol and solid_sweep and kind.startswith("no_licence_"):
@@ -1050,6 +1072,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             "identity_note": identity_note,
             "p_breach": p_breach,
             "freshness_factor": round(flag_freshness, 4),
+            **({"staleness_note": absence_note} if scope == "licence" and absence_note else {}),
             "p_joint": p_joint_cal,
             "raw_score": round(raw_score, 4),
             "status": "paused" if paused_reason else "active",
@@ -1906,7 +1929,7 @@ def held_back_summary(
             return None
 
     flag_keys = ("kind", "label", "category", "status", "scope", "statute", "p_identity", "p_breach", "p_joint",
-                 "freshness_factor", "identity_note", "refuted_reason", "shadow_lead", "advisory_only")
+                 "freshness_factor", "identity_note", "staleness_note", "refuted_reason", "shadow_lead", "advisory_only")
     flags = [{k: (round(v, 3) if isinstance(v, float) else _unname_doors(v) if k in ("identity_note", "refuted_reason") else v)
               for k in flag_keys if (v := f.get(k)) is not None}
              for f in (p.get("calibrated_flags") or [])]

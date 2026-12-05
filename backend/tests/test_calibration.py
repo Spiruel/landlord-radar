@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 import re
@@ -705,17 +706,48 @@ def _flag_of(res, kind):
     return next(f for f in res["calibrated_flags"] if f["kind"] == kind)
 
 
-def test_provisional_register_discount_is_applied_once():
-    """x0.85 for a provisional register, once: it used to be applied in the sweep and
-    again after it."""
-    prov = _base_prop(
-        street_alternative_status="stronger_match",
-        reasons_parsed=[{"kind": "no_licence_mandatory", "qualifier": "provisional", "score": 0.92}],
-        flag_probs={"no_licence_mandatory": {"p_identity": 0.9, "p_breach": 0.92}},
-        street_sweep={"p_street": 0.9, "n_buildings": 10, "n_compliant": 0, "scope": "licence"},
-    )
-    f = _flag_of(recalibrate_property(prov, "2026-11-17"), "no_licence_mandatory")
-    assert abs(f["p_identity"] - round(0.9 * 0.85, 4)) < 2e-3
+def test_staleness_is_priced_from_the_councils_grant_rate_not_a_flat_discount(monkeypatch):
+    """A provisional finding's identity isn't cut by a flat x0.85: the chance the licence
+    is still missing when the advert appeared comes from the council's export date and
+    grant rate (register_staleness), and falls the later the advert was first seen."""
+    import landlord_radar.register_staleness as rs
+
+    fit = {"councils": {"Leeds": {"effective_date": "2026-06-01", "hazard_per_month": 0.05}}}
+    monkeypatch.setattr(rs, "load_fit", lambda path=None: fit)
+
+    def flag(first_seen):
+        prop = _base_prop(
+            council="Leeds", register_snapshot_date="2026-07-01", register_age_days=100,
+            advert_first_seen=first_seen,
+            street_alternative_status="stronger_match",
+            reasons_parsed=[{"kind": "no_licence_mandatory", "qualifier": "provisional", "score": 0.92}],
+            flag_probs={"no_licence_mandatory": {"p_identity": 0.9, "p_breach": 0.92}},
+            street_sweep={"p_street": 0.9, "n_buildings": 10, "n_compliant": 0, "scope": "licence"},
+        )
+        return _flag_of(recalibrate_property(prop, "2026-11-17"), "no_licence_mandatory")
+
+    early, late = flag("2026-05-20"), flag("2026-12-01")
+    assert abs(early["p_identity"] - 0.9) < 2e-3  # no flat provisional cut on identity
+    assert early["freshness_factor"] == 1.0  # seen before the copy's effective date
+    months = (dt.date(2026, 12, 1) - dt.date(2026, 6, 1)).days / 30.44
+    assert abs(late["freshness_factor"] - math.exp(-0.05 * months)) < 2e-3
+    assert late["p_joint"] < early["p_joint"] and "still unlicensed" in late["staleness_note"]
+
+
+def test_register_staleness_fit_finds_the_export_lag():
+    """Issuing that collapses in the copy's last months means the export is behind its
+    date: the effective date moves back to the last month that issued normally."""
+    from landlord_radar.register_staleness import fit_council
+
+    snap = dt.date(2026, 10, 15)
+    issued = []
+    for k in range(5, 60):  # 20 a month, stopping 5 months before the copy
+        m = (snap.year * 12 + snap.month - 1) - k
+        issued += [dt.date(m // 12, m % 12 + 1, 10)] * 20
+    f = fit_council(issued, snap, n_licences=1000)
+    assert f["export_lag_months"] == 5 and f["effective_date"] < "2026-06-01"
+    assert abs(f["grants_per_month"] - 20) < 0.01
+    assert abs(f["hazard_per_month"] - 20 / (1000 * 0.28 / 0.72)) < 1e-4
 
 
 def test_epc_refutation_keeps_the_identity_from_before_street_view():

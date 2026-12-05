@@ -13,6 +13,7 @@
 #   1. scripts/sync_pi.sh pull              Pi scraper DB -> openrent_hmo_scraper/hmo_properties.db
 #      (+ pull-registers and sync_wdtk_registers.py with --registers)
 #   2. run_openrent_pipeline.py             load listings and registers into data/landlord_radar.duckdb
+#      fit_register_staleness.py            each council's export lag and grant rate (register_staleness)
 #   3. run_vision_batch.py --only-unverified --street-sweep
 #                                           Street View on alerts not yet checked; ends by rebuilding
 #                                           frontend/api/v1 (the static API) and pruning unreferenced sv_assets
@@ -68,6 +69,9 @@ fi
 
 step "2. Pipeline: listings + registers -> store"
 uv run python scripts/run_openrent_pipeline.py --epc-csv data/epc --resolve-councils --fetch-exemptions
+# How fast each council's "no licence" ages (export lag, grant rate): refit from the
+# registers just loaded, before calibration reads it.
+uv run python scripts/fit_register_staleness.py > /dev/null
 
 if [ "$VISION" = 1 ]; then
   step "3. Street View batch (new alerts) + rebuild site data"

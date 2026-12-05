@@ -1626,6 +1626,7 @@
           </div>
           <div class="rule-desc">${esc(ruleDesc)}</div>
           ${f.identity_note && !isPaused ? `<div class="rule-desc rule-identity-note">${esc(f.identity_note)}</div>` : ""}
+          ${f.staleness_note && !isPaused ? `<div class="rule-desc rule-identity-note">${esc(f.staleness_note)}</div>` : ""}
           ${!isPaused && !isAdvisory && !f.shadow_lead && f.p_breach != null ? `<div class="rule-breakdown">${f.scope === "advert" ? "" : `Right house <strong>${pct(f.p_identity)}</strong> · `}Rule breached <strong>${pct(f.p_breach)}</strong> · Register freshness <strong>${pct(f.freshness_factor)}</strong></div>` : ""}
           ${f.statute && f.kind !== "shadow_hmo_indicator" ? `<div class="rule-statute">Rule: ${esc(f.statute)}</div>` : ""}
         </div>

@@ -86,10 +86,20 @@ change and an explicit note in the commit message.
 4. **Every flag carries a statute.** A flag without a citation is not
    actionable. `Flag.statute` is not optional in practice.
 
-5. **Never assert absence of a licence past the register snapshot date.**
-   `snapshot_date` is a hard gate in `linkage.absence_posterior` (the `stale`
-   check), not a probability adjustment. `register_completeness` still caps
-   confidence for export omissions; it does not cover staleness.
+5. **Never assert absence of a licence past the register snapshot date
+   without pricing how stale it is.** `snapshot_date` is still a hard gate in
+   `linkage.absence_posterior` (the `stale` check) for triage's first pass. The
+   second pass (`triage.second_pass_stale_flags`) surfaces those findings
+   provisionally, and calibration prices them, and every other "no licence"
+   finding, with `register_staleness.still_unlicensed`: the chance a home
+   unlicensed at the copy's effective date is still unlicensed when the advert
+   was first seen, exp(-h x months), with each council's export lag and grant
+   hazard h fitted from its own issue dates (`scripts/fit_register_staleness.py`
+   -> `data/register_staleness_fit.json`, refit by `update_site.sh`). A register
+   over 180 days old is still paused outright. `register_completeness` caps
+   confidence for export omissions; it does not cover staleness. (Changed
+   5 Dec 2026 at the owner's direction: before, provisional findings took a
+   flat x0.85.)
 
 6. **Prefer rules to models for the volume tier.** A regulator wants to see the
    rule that fired. Models belong only on the residue where rules abstain, and
