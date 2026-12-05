@@ -22,7 +22,7 @@ from uidgen.data import adjectives as _UIDGEN_ADJECTIVES, nouns as _UIDGEN_NOUNS
 from landlord_radar.constants import NATIONAL_UNLICENSED_SHARE, REGISTER_MAX_AGE_DAYS, p_unlicensed_given_not_found
 from landlord_radar.normalise import display_address, display_street, normalise_address
 from landlord_radar.register_staleness import still_unlicensed
-from landlord_radar.street_identity import street_identity
+from landlord_radar.street_identity import fitted_view_set, street_identity
 from landlord_radar.sv_assets import public_door_run, short_house_label
 
 PRS_EXEMPTIONS_URL = "https://www.view-energy-efficiency-exemptions.service.gov.uk/"
@@ -548,6 +548,20 @@ def vision_cluster_identity(
     return round(p_new, 4), note
 
 
+def _view_set_posterior(sv: dict[str, Any], *, p_old: float, p_known: float,
+                        requirement: str) -> tuple[float, str] | None:
+    """vision_posterior_identity with m, the chance the home is among the houses viewed,
+    measured rather than assumed: p_known (the street, or the house, is right) times the
+    share of adverts whose house their own photos show to be in the viewed set
+    (street_identity.fitted_view_set). p is linear in m, so the lower of the two results
+    at the interval's ends is the one that favours the landlord."""
+    lo, _, hi = fitted_view_set()
+    outs = [vision_posterior_identity(sv, p_old=p_old, p_in_set=p_known * m, requirement=requirement)
+            for m in (lo, hi)]
+    outs = [o for o in outs if o is not None]
+    return min(outs, key=lambda o: o[0]) if outs else None
+
+
 def vision_posterior_identity(
     sv: dict[str, Any], *, p_old: float, p_in_set: float, requirement: str,
 ) -> tuple[float, str] | None:
@@ -981,7 +995,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 p_id_eff = p_sweep
 
             if sv_status != "confirmed_match":
-                cl = vision_posterior_identity(sv, p_old=p_id_eff, p_in_set=p_street, requirement="unlicensed")
+                cl = _view_set_posterior(sv, p_old=p_id_eff, p_known=p_street, requirement="unlicensed")
                 if cl is not None:
                     # The photo's probabilities can lower a finding as well as raise it.
                     p_id_eff, identity_note = cl[0], cl[1]
@@ -1061,9 +1075,9 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
         else:  # scope == "door"
             cl = None
             if kind == "mees_breach" and sv_status != "confirmed_match":
-                cl = vision_posterior_identity(
+                cl = _view_set_posterior(
                     sv, p_old=0.05 if sv_status == "refuted_wrong_uprn" else own_id,
-                    p_in_set=own_id, requirement="below_e",
+                    p_known=own_id, requirement="below_e",
                 )
             if cl is not None:
                 # Weighted by the photo's probabilities over the houses viewed, so the MEES

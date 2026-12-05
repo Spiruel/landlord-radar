@@ -867,3 +867,20 @@ def test_a_complete_register_still_allows_for_address_matching_misses(tmp_path, 
                           "schemes": ["mandatory"], "scheme_counts": {"mandatory": 10}}}
     f = _flag_of(recalibrate_property(_base_prop(), "2026-11-17", registers=regs), "no_licence_mandatory")
     assert f["p_breach"] < 0.92 and "fails to find its licence" in (f["identity_note"] or "")
+
+
+def test_street_view_weighs_only_the_measured_chance_the_home_was_among_those_viewed(monkeypatch):
+    """Street View views a handful of houses. That the street is right (0.95) is not the
+    chance the home is one of them: that is measured from adverts whose photos show their
+    door, and the end of its interval that favours the landlord is used."""
+    import landlord_radar.calibration as cal
+
+    monkeypatch.setattr(cal, "fitted_view_set", lambda: (0.6, 0.8, 0.9))
+    sv = {"candidate_cluster": {"candidates": [
+        {"door": d, "posterior": 0.2, "licensed": False, "epc_band": "D"} for d in (1, 3, 5, 7, 9)]}}
+    p, _ = cal._view_set_posterior(sv, p_old=0.32, p_known=0.95, requirement="unlicensed")
+    assert abs(p - (0.95 * 0.6 * 1.0 + (1 - 0.95 * 0.6) * 0.32)) < 1e-3  # the lower end: all viewed unlicensed
+    lic = {"candidate_cluster": {"candidates": [
+        {"door": d, "posterior": 0.2, "licensed": True, "epc_band": "D"} for d in (1, 3, 5, 7, 9)]}}
+    p2, _ = cal._view_set_posterior(lic, p_old=0.32, p_known=0.95, requirement="unlicensed")
+    assert abs(p2 - (1 - 0.95 * 0.9) * 0.32) < 1e-3  # the upper end: viewed houses all licensed

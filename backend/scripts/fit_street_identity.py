@@ -32,7 +32,7 @@ import duckdb
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from landlord_radar.street_identity import FIT_PATH, R_LICENSED_DEFAULT, plausible  # noqa: E402
+from landlord_radar.street_identity import FIT_PATH, R_LICENSED_DEFAULT, plausible, wilson  # noqa: E402
 
 MIN_CASES = 15
 GRID = [round(math.exp(x / 20.0), 4) for x in range(-60, 121)]  # r from 0.05 to ~400
@@ -92,6 +92,34 @@ def fit(cases: list[tuple[int, int, bool]]) -> dict:
     return {"r_mle": r_hat, "r_ci95": [min(inside), max(inside)]}
 
 
+def view_set(conn) -> dict:
+    """How often the advert's house is among the houses Street View viewed (its
+    candidate_cluster), from house numbers read in the advert's own photos only: a Street
+    View match would be judged by the set it came from."""
+    pin = ROOT / "data" / "audits" / "pin_precision.json"
+    if not pin.exists():
+        return {}
+    door = {str(c["listing_id"]): str(c["door"]) for c in json.loads(pin.read_text()).get("cases") or []
+            if c.get("door") is not None}
+    n = k = 0
+    try:
+        rows = conn.execute("SELECT listing_id, candidate_cluster FROM streetview_verifications "
+                            "WHERE candidate_cluster IS NOT NULL").fetchall()
+    except duckdb.Error:
+        return {}
+    for lid, cc in rows:
+        if str(lid) not in door:
+            continue
+        cc = json.loads(cc) if isinstance(cc, str) else cc
+        doors = {str(x.get("door")) for x in (cc or {}).get("candidates") or []}
+        n += 1
+        k += door[str(lid)] in doors
+    if n < MIN_CASES:
+        return {"n": n, "in_set": k, "note": f"fewer than {MIN_CASES} cases: the default stays"}
+    lo, hi = wilson(k, n)
+    return {"n": n, "in_set": k, "estimate": round(k / n, 4), "ci95": [round(lo, 4), round(hi, 4)]}
+
+
 def main() -> int:
     conn = duckdb.connect(str(Path(os.environ.get("LR_DB", ROOT / "data" / "landlord_radar.duckdb"))), read_only=True)
     cases, sources, skipped = [], [], 0
@@ -129,6 +157,7 @@ def main() -> int:
         report["expected_hits_if_r_1"] = round(sum(k / (u + k) for u, k, _ in cases), 2)
     else:
         report["note"] = f"Fewer than {MIN_CASES} known houses on mixed streets: the default r stays."
+    report["view_set"] = view_set(conn)
     FIT_PATH.write_text(json.dumps(report, indent=1))
     print(json.dumps(report, indent=1))
     return 0

@@ -16,5 +16,14 @@
   1.284,
   4.2631
  ],
- "expected_hits_if_r_1": 12.09
+ "expected_hits_if_r_1": 12.09,
+ "view_set": {
+  "n": 29,
+  "in_set": 23,
+  "estimate": 0.7931,
+  "ci95": [
+   0.6161,
+   0.9015
+  ]
+ }
 }

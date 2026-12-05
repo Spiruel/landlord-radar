@@ -61,6 +61,7 @@ checks p_identity against Street View outcomes.
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -110,6 +111,33 @@ def fitted_r(path: Path | None = None) -> float:
     if path is None:
         _fit_cache = fit
     return float(fit.get("r_used") or R_LICENSED_DEFAULT)
+
+
+# Share of adverts whose house is among the houses Street View viewed, when nothing is
+# fitted: the point estimate of the first fit (23 of 29 photo house numbers, 5 Dec 2026).
+VIEW_SET_DEFAULT = (0.61, 0.79, 0.90)  # (95% low, estimate, 95% high)
+
+
+def fitted_view_set(path: Path | None = None) -> tuple[float, float, float]:
+    """(low, estimate, high) chance the advertised home is among the houses Street View
+    viewed, given the street is right: from adverts whose door their own photos show
+    (scripts/fit_street_identity.py), else VIEW_SET_DEFAULT."""
+    fitted_r(path)  # fills the cache
+    fit = _fit_cache if path is None else json.loads((path).read_text(encoding="utf-8"))
+    v = (fit or {}).get("view_set") or {}
+    if v.get("ci95") and v.get("estimate") is not None:
+        return float(v["ci95"][0]), float(v["estimate"]), float(v["ci95"][1])
+    return VIEW_SET_DEFAULT
+
+
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    if n <= 0:
+        return 0.0, 1.0
+    ph = k / n
+    d = 1 + z * z / n
+    centre = (ph + z * z / (2 * n)) / d
+    half = z * math.sqrt(ph * (1 - ph) / n + z * z / (4 * n * n)) / d
+    return max(0.0, centre - half), min(1.0, centre + half)
 
 
 def plausible(habitable_rooms: int | None, bedrooms: int | None) -> bool:
