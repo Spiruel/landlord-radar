@@ -27,3 +27,12 @@ def _no_fitted_identity_cap(monkeypatch):
     import landlord_radar.identity_fit as idf
 
     monkeypatch.setattr(idf, "load_fit", lambda path=None: NO_IDENTITY_CAP)
+
+
+@pytest.fixture(autouse=True)
+def _hand_set_linkage_weights(monkeypatch):
+    """Tests pin the matching logic on the documented hand-set weights; the fit is
+    checked against invariant 2 by scripts/fit_linkage_weights.py before it is written."""
+    import landlord_radar.linkage as lk
+
+    monkeypatch.setattr(lk, "_weights_fit", lambda: {})

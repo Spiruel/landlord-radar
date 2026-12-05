@@ -16,9 +16,12 @@ posterior that can be thresholded defensibly.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import math
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 from enum import StrEnum
 
 from rapidfuzz import fuzz
@@ -84,6 +87,35 @@ WEIGHTS: dict[str, dict[Agreement, tuple[float, float]]] = {
 # dozen, hence 1/12. This is worth measuring per council rather than assuming,
 # because dense student streets run far higher and suburban streets far lower.
 DEFAULT_PRIOR_ODDS = 1 / 12
+
+# Fitted from licences that carry a UPRN against the EPC homes on their own street
+# (scripts/fit_linkage_weights.py). WEIGHTS and DEFAULT_PRIOR_ODDS above are only the
+# fallback when no fit exists.
+WEIGHTS_FIT_PATH = Path(__file__).resolve().parents[2] / "data" / "linkage_weights_fit.json"
+
+
+@lru_cache(maxsize=1)
+def _weights_fit() -> dict:
+    try:
+        return json.loads(WEIGHTS_FIT_PATH.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def fitted_weights() -> dict[str, dict[Agreement, tuple[float, float]]]:
+    fit = _weights_fit().get("weights")
+    if not fit:
+        return WEIGHTS
+    out = {f: dict(levels) for f, levels in WEIGHTS.items()}
+    for field, levels in fit.items():
+        for lvl, (m, u) in levels.items():
+            if field in out and Agreement(lvl) in out[field]:
+                out[field][Agreement(lvl)] = (float(m), float(u))
+    return out
+
+
+def fitted_prior_odds() -> float:
+    return float(_weights_fit().get("prior_odds") or DEFAULT_PRIOR_ODDS)
 
 
 @dataclass(slots=True)
@@ -158,13 +190,13 @@ def score_pair(
     a: CanonAddress,
     b: CanonAddress,
     *,
-    prior_odds: float = DEFAULT_PRIOR_ODDS,
+    prior_odds: float | None = None,
     weights: dict[str, dict[Agreement, tuple[float, float]]] | None = None,
 ) -> tuple[float, float, dict[str, Agreement]]:
     """Return ``(posterior, log_odds, features)`` for one candidate pair."""
-    w = weights or WEIGHTS
+    w = weights or fitted_weights()
     features = compare(a, b)
-    log_odds = math.log(prior_odds)
+    log_odds = math.log(fitted_prior_odds() if prior_odds is None else prior_odds)
     for field, level in features.items():
         m, u = w[field][level]
         log_odds += math.log(m / u)
@@ -291,7 +323,7 @@ class AddressIndex:
         self,
         addr: CanonAddress,
         *,
-        prior_odds: float = DEFAULT_PRIOR_ODDS,
+        prior_odds: float | None = None,
         min_posterior: float = 0.05,
     ) -> list[MatchScore]:
         scored: list[MatchScore] = []
