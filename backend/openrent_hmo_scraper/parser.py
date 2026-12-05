@@ -147,6 +147,15 @@ class PropertyParser:
         return None
 
     def _get_description(self, soup):
+        """The advert's full text (#descriptionText). The meta description is only a
+        ~150-character teaser ending "...", and everything that reads the advert (who
+        lives there, a resident landlord, a family let) needs the whole of it; the
+        teaser is a fallback for a page without the full text."""
+        full = soup.find(id="descriptionText")
+        if full is not None:
+            text = re.sub(r"[ \t]+", " ", full.get_text("\n", strip=True)).strip()
+            if text:
+                return text
         desc = soup.find('meta', property='og:description') or soup.find('meta', attrs={'name': 'twitter:description'})
         if desc:
             return desc.get('content')

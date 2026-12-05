@@ -650,3 +650,16 @@ def test_id_mode_reads_results_pages_to_skip_small_flats_without_fetching_them(t
                                      known_urls={}, seen_this_run=set(), scraper_cls=_PagedScraper)
     assert sorted(fetched) == [i for i in ids if i % 4 == 0]  # only the rooms
     assert counters["result_pages"] == 1 and counters["skipped"] == 30
+
+
+def test_description_is_the_full_advert_not_the_meta_teaser():
+    from bs4 import BeautifulSoup
+
+    html = ('<html><head><meta name="twitter:description" content="Room to rent. This is a family home.   ...">'
+            '</head><body><div id="descriptionText" class="description-text"><p>Room to rent.</p>'
+            '<p>This is a family home. You would live with the owner and her two children.</p></div></body></html>')
+    parser = scraper_parser.PropertyParser("https://www.openrent.co.uk")
+    text = parser._get_description(BeautifulSoup(html, "html.parser"))
+    assert "live with the owner" in text and "..." not in text
+    teaser_only = '<html><head><meta name="twitter:description" content="Room to rent ..."></head></html>'
+    assert parser._get_description(BeautifulSoup(teaser_only, "html.parser")) == "Room to rent ..."
