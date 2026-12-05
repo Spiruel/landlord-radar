@@ -22,6 +22,7 @@ from uidgen.data import adjectives as _UIDGEN_ADJECTIVES, nouns as _UIDGEN_NOUNS
 
 from landlord_radar.constants import NATIONAL_UNLICENSED_SHARE, REGISTER_MAX_AGE_DAYS, p_unlicensed_given_not_found
 from landlord_radar.normalise import display_address, display_street, normalise_address
+from landlord_radar.identity_fit import identity_cap
 from landlord_radar.register_staleness import still_unlicensed
 from landlord_radar.street_identity import fitted_view_set, street_identity
 from landlord_radar.sv_assets import public_door_run, short_house_label
@@ -364,15 +365,14 @@ def _recover_flag_p_breach(
     if kind == "discriminatory_terms":
         # No floor: soft wording scored low stays low.
         return round(_clamp(raw_score, 0.0, 0.85), 4)
+    # A fallback for flags whose own p_breach wasn't stored. No floors: a low score stays
+    # low, and dividing by identity never assumes more identity than was recorded.
     if kind == "undersized_room_indicator":
-        return round(_clamp(raw_score, 0.25, 0.45), 4)
+        return round(_clamp(raw_score, 0.0, 0.45), 4)
     if abs(raw_score - max_p_joint) <= 0.025 and top_p_breach > 0 and qualifier != "provisional":
-        return round(_clamp(top_p_breach, 0.15, 0.92), 4)
-    if qualifier == "provisional":
-        est = raw_score / max(top_p_identity, 0.60)
-        return round(_clamp(est, 0.18, 0.68), 4)
-    est = raw_score / max(top_p_identity, 0.35)
-    return round(_clamp(est, 0.15, 0.92), 4)
+        return round(_clamp(top_p_breach, 0.0, 0.92), 4)
+    est = raw_score / top_p_identity if top_p_identity > 0 else 0.0
+    return round(_clamp(est, 0.0, 0.92 if qualifier != "provisional" else 0.68), 4)
 
 
 # Street View narrowing the advert to a run of next-door houses. Only a confident
@@ -876,12 +876,14 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
     sv_refuted_any = False
 
     for kind, entry in best_by_kind.items():
+        # A kind the catalogue doesn't know (fees, deposits, no EPC) is a note on the
+        # advert, never a scored finding: nothing has measured how reliable it is.
         meta = RULE_CATALOG.get(
             kind,
             {
-                "category": "indicative",
+                "category": "advisory",
                 "family": "other",
-                "scope": "door",
+                "scope": "advert",
                 "label": kind,
                 "statute": "Housing Act 2004",
                 "plain_desc": "",
@@ -995,10 +997,12 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                         p_street, n_checked, 0, scope="licence", is_provisional=False
                     )
                 else:
-                    p_sweep = max(p_street, 0.92)
+                    p_sweep = p_street
             elif street_alt == "weaker_match":
-                eff_n = n_checked if (n_checked is not None and n_checked > 0) else 20
+                # An unknown home count is the fewest homes the note allows (the compliant
+                # ones plus this one), which gives the lowest identity, not an assumed 20.
                 eff_k = k_comp if k_comp > 0 else 1
+                eff_n = n_checked if (n_checked is not None and n_checked > 0) else eff_k + 1
                 p_sweep, _ = bayesian_street_identity_posterior(
                     p_street, eff_n, eff_k, scope="licence", is_provisional=False,
                     holder_matches=n_holder, competing_lets=n_competing, legal_places=n_places,
@@ -1012,14 +1016,11 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
 
             if solid_sweep:
                 p_id_eff = p_sweep
-                if sv_status == "refuted_wrong_uprn" and not sv_epc_refutation:
-                    # Candidate frontage did not match; cap at 0.85 to reflect residual
-                    # geocoding risk that the OpenRent pin fell near an adjacent street.
-                    p_id_eff = min(p_id_eff, 0.85)
             elif sv_status == "confirmed_match":
                 # Knowing the house raises the licence finding only once that house has
                 # actually been looked up on the register and isn't there.
-                p_id_eff = max(own_id, 0.95) if sv.get("door_licensed") is False else own_id
+                # Capped below at the measured rate for confirmed houses (identity_fit).
+                p_id_eff = own_id
                 vsi = view_set_identity(sv, p_conf=p_id_eff, kind=kind, scope=scope)
                 if vsi is not None:
                     p_id_eff, identity_note = vsi
@@ -1030,8 +1031,8 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 # the refuted house's identity.
                 p_id_eff = p_sweep
             elif sv_status == "refuted_wrong_uprn":
-                sv_after = sv.get("p_identity_after")
-                p_id_eff = float(sv_after) if sv_after is not None else 0.15
+                # Not a street sweep and the house refuted: nothing is left to rest on.
+                p_id_eff = 0.0
             else:
                 p_id_eff = p_sweep
 
@@ -1100,7 +1101,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 )
         elif kind in from_matched_house:
             # Street View named the house and the register gives its licence's size.
-            p_id_eff = max(top_p_id, 0.95)
+            p_id_eff = 1.0  # Street View named the house; the measured cap applies below
             vsi = view_set_identity(sv, p_conf=p_id_eff, kind=kind, scope=scope)
             if vsi is not None:
                 p_id_eff = vsi[0]
@@ -1117,7 +1118,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             cl = None
             if kind == "mees_breach" and sv_status != "confirmed_match":
                 cl = _view_set_posterior(
-                    sv, p_old=0.05 if sv_status == "refuted_wrong_uprn" else own_id,
+                    sv, p_old=0.0 if sv_status == "refuted_wrong_uprn" else own_id,
                     p_known=own_id, requirement="below_e",
                 )
             if cl is not None:
@@ -1126,7 +1127,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 # falls when the photo leans towards houses rated E or better.
                 p_id_eff, identity_note = cl
             elif sv_status == "refuted_wrong_uprn":
-                p_id_eff = 0.05
+                p_id_eff = 0.0
                 sv_refuted_any = True
                 sv_addr = sv.get("sv_reverse_address") or "another building"
                 refuted_reason = (
@@ -1134,7 +1135,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                     "belongs to a different door."
                 )
             elif sv_status == "confirmed_match":
-                p_id_eff = max(own_id, 0.95)
+                p_id_eff = 1.0  # the measured cap for confirmed houses applies below
                 vsi = view_set_identity(sv, p_conf=p_id_eff, kind=kind, scope=scope)
                 if vsi is not None:
                     p_id_eff, identity_note = vsi
@@ -1143,8 +1144,8 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 # uprn.geo_match_epc measured a discount for it as an over-correction.
                 p_id_eff = own_id
                 if street_alt == "weaker_match" and (p.get("street_sweep") or {}).get("scope") == "door":
-                    eff_n = n_checked if (n_checked is not None and n_checked > 0) else 20
                     eff_k = k_comp if k_comp > 0 else 1
+                    eff_n = n_checked if (n_checked is not None and n_checked > 0) else eff_k + 1
                     p_id_eff, _ = bayesian_street_identity_posterior(
                         own_id, eff_n, eff_k, scope="door", is_provisional=False,
                     )
@@ -1163,9 +1164,35 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 identity_note = ("The advert's own EPC band doesn't match the matched record's, "
                                  "so the record may be for a different home.")
 
+        # The measured ceiling for this kind of finding (identity_fit): however the
+        # identity was reached, it can't claim more than such findings have earned when
+        # checked. A licence finding on a house Street View confirmed and found
+        # unlicensed may rise to the confirmed-house rate, if that is the higher.
+        if scope != "advert":
+            licence_door = (scope == "licence" and sv_status == "confirmed_match"
+                            and sv.get("door_licensed") is False)
+            confirmed_house = sv_status == "confirmed_match" and (scope != "licence" or kind in from_matched_house)
+            if scope == "licence" and kind not in from_matched_house:
+                cap = identity_cap("licence", confirmed=False)
+                p_capped = min(p_id_eff, cap)
+                if licence_door:
+                    p_capped = max(p_capped, identity_cap("licence", confirmed=True))
+            else:
+                cap = identity_cap("house", confirmed=confirmed_house)
+                p_capped = min(p_id_eff, cap)
+            if p_capped < p_id_eff - 1e-9 or (licence_door and p_capped > p_id_eff + 1e-9):
+                what = ("a house Street View confirmed" if confirmed_house
+                        else "a \"no licence\" finding" if scope == "licence" else "a match to one home's records")
+                identity_note = ((identity_note + " ") if identity_note else "") + (
+                    f"Capped at {p_capped:.0%}: how often {what} has turned out to be about the advert's home "
+                    "when checked, at the cautious end of the measurement.")
+            p_id_eff = p_capped
         p_id_eff = round(_clamp(p_id_eff, 0.0, 1.0), 4)
         is_advisory = category == "advisory" or kind == "discriminatory_terms"
-        p_joint_cal = 0.0 if (paused_reason or is_advisory) else round(_clamp(p_id_eff * p_breach * flag_freshness, 0.0, 0.98), 4)
+        # The Shadow HMO signature is hand-scored and its model learns from this
+        # pipeline's own outputs, so it is shown as a reason to look closer and never
+        # scores (a model "lead" is set separately and only reaches the review queue).
+        p_joint_cal = 0.0 if (paused_reason or is_advisory or kind == "shadow_hmo_indicator") else round(_clamp(p_id_eff * p_breach * flag_freshness, 0.0, 0.98), 4)
 
         item = {
             "kind": kind,
@@ -1247,25 +1274,11 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
         active_flags.remove(shadow_flag)
     active_flags.sort(key=lambda f: (-f["p_joint"], 0 if f["category"] == "statutory" else 1))
 
-    # Grouped Noisy-OR across independent statutory legal families
-    # (prevents overlapping mandatory + additional + selective schemes inflating certainty).
-    statutory_by_family: dict[str, float] = {}
-    for f in active_flags:
-        if f["category"] == "statutory" and f["p_joint"] > 0:
-            fam = f["family"]
-            statutory_by_family[fam] = max(statutory_by_family.get(fam, 0.0), f["p_joint"])
-
-    if statutory_by_family:
-        survival_none = 1.0
-        for p_fam in statutory_by_family.values():
-            survival_none *= (1.0 - _clamp(p_fam, 0.0, 0.98))
-        # Findings about one house share its identity, so together they can't be more
-        # certain than the surest identity among them.
-        id_cap = max((f["p_identity"] * f["freshness_factor"] for f in active_flags
-                      if f["category"] == "statutory" and f["p_joint"] > 0 and f["status"] == "active"), default=0.98)
-        p_statutory = round(min(0.98, 1.0 - survival_none, id_cap), 4)
-    else:
-        p_statutory = 0.0
+    # The strongest single statutory finding. Findings about one home aren't
+    # independent (they share its identity, its occupancy and its register), so they
+    # are never combined into something surer than the best of them.
+    p_statutory = round(min(0.98, max((f["p_joint"] for f in active_flags
+                                       if f["category"] == "statutory" and f["p_joint"] > 0), default=0.0)), 4)
 
     def _p_indicative() -> float:
         return round(
@@ -1432,6 +1445,13 @@ def _shadow_role(
     return ("indicative" if shadow_flag is not None else None), reasons
 
 
+# Only the top tier is published: a finding at least this likely on numbers that are
+# measured where they can be and lean towards the landlord where they can't. "High
+# priority" (from 0.50) stays in the local review queue.
+PUBLISH_MIN_P_STATUTORY = 0.75
+PUBLISHED_TIERS: tuple[str, ...] = ("likely_illegal",)
+
+
 def _verdict_tier_for_property(
     *,
     p_statutory: float,
@@ -1453,7 +1473,7 @@ def _verdict_tier_for_property(
         f["category"] == "statutory"
         and f["scope"] == "licence"
         and f["freshness_factor"] > 0.0
-        and f["p_joint"] >= 0.75
+        and f["p_joint"] >= PUBLISH_MIN_P_STATUTORY
         for f in active_flags
     )
     # Advert-wording findings rest on reading the text, and a licence sweep says nothing
@@ -1461,11 +1481,11 @@ def _verdict_tier_for_property(
     active_non_licence_statutory_strong = any(
         f["category"] == "statutory"
         and f["scope"] not in ("licence", "advert")
-        and f["p_joint"] >= 0.75
+        and f["p_joint"] >= PUBLISH_MIN_P_STATUTORY
         for f in active_flags
     )
     if (
-        p_statutory >= 0.75
+        p_statutory >= PUBLISH_MIN_P_STATUTORY
         and (active_licence_strong or active_non_licence_statutory_strong)
         and street_alt in ("stronger_match", "exempt_sv_confirmed")
     ):
@@ -1589,20 +1609,9 @@ def apply_landlord_correlation_prior(
                     )
 
                 active_flags.sort(key=lambda fl: (0 if fl.get("category") != "advisory" else 1, -fl["p_joint"], 0 if fl["category"] == "statutory" else 1))
-                statutory_by_family: dict[str, float] = {}
-                for f in active_flags:
-                    if f["category"] == "statutory" and f["p_joint"] > 0:
-                        fam = f["family"]
-                        statutory_by_family[fam] = max(statutory_by_family.get(fam, 0.0), f["p_joint"])
-                if statutory_by_family:
-                    surv = 1.0
-                    for pv in statutory_by_family.values():
-                        surv *= (1.0 - _clamp(pv, 0.0, 0.98))
-                    id_cap = max((f["p_identity"] * f["freshness_factor"] for f in active_flags
-                                  if f["category"] == "statutory" and f["p_joint"] > 0), default=0.98)
-                    p_statutory = round(min(0.98, 1.0 - surv, id_cap), 4)
-                else:
-                    p_statutory = 0.0
+                p_statutory = round(min(0.98, max((f["p_joint"] for f in active_flags
+                                                   if f["category"] == "statutory" and f["p_joint"] > 0),
+                                                  default=0.0)), 4)
                 p_indicative = round(
                     max((f["p_joint"] for f in active_flags if f["category"] == "indicative"), default=0.0),
                     4,
@@ -2116,7 +2125,7 @@ def _strip_holder_names(obj: Any, scrub: Any = None) -> Any:
 def sanitise_public_payload(
     raw_data: dict[str, Any],
     *,
-    keep_tiers: tuple[str, ...] = ("likely_illegal", "high_priority"),
+    keep_tiers: tuple[str, ...] = PUBLISHED_TIERS,
     total_ew_authorities: int = TOTAL_EW_HOUSING_AUTHORITIES,
     name_map: dict[str, str] | None = None,
     used_aliases: set[str] | None = None,
@@ -2178,10 +2187,12 @@ def sanitise_public_payload(
             why = "refuted" if sv.get("status") == "refuted_wrong_uprn" else "cleared"
             held_back.append(held_back_summary(p, why, name_map, used_aliases))
             continue
-        is_shadow_lead = any(f.get("shadow_lead") for f in active_flags)
-        # A refuted house can't carry a house-specific finding, but a Shadow HMO model lead is
-        # about the advert, and the address is shown only at street level.
-        if sv.get("status") == "refuted_wrong_uprn" and float(p.get("p_statutory") or 0.0) < 0.50 and not is_shadow_lead:
+        # A refuted house can't carry a house-specific finding. A licence finding is about
+        # the street, and Street View not matching the suggested house leaves it standing
+        # (it was right 34 times in 35 when checked, refutations included).
+        licence_left = any(f.get("scope") == "licence" and f.get("category") == "statutory"
+                           and float(f.get("p_joint") or 0) > 0 for f in active_flags)
+        if sv.get("status") == "refuted_wrong_uprn" and not licence_left:
             held_back.append(held_back_summary(p, "refuted", name_map, used_aliases))
             continue
         if p.get("duplicate_of"):

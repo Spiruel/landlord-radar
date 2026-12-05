@@ -229,7 +229,7 @@ def test_tied_adverts_pick_the_checked_then_the_latest_advert(tmp_path, first_in
         assert list(df["listing_ids"].iloc[0]) == ["openrent-301", "openrent-302"]
 
 
-def test_reasons_keep_the_strongest_score_per_kind(tmp_path):
+def test_reasons_keep_the_weakest_score_per_kind(tmp_path):
     db = tmp_path / "reasons.duckdb"
     conn = connect(db)
     listing = _listing("openrent-401", "12 Ullet Road, L8 3SR", seen=dt.date(2026, 10, 26))
@@ -242,7 +242,8 @@ def test_reasons_keep_the_strongest_score_per_kind(tmp_path):
     payload = build_frontend_payload(conn, calibrate=False)
     conn.close()
     (prop,) = payload["properties"]
-    assert [(r["kind"], r["score"]) for r in prop["reasons_parsed"]] == [("no_licence_mandatory", 0.48)]
+    # Two passes disagree: the home is judged on what both support.
+    assert [(r["kind"], r["score"]) for r in prop["reasons_parsed"]] == [("no_licence_mandatory", 0.46)]
 
 
 def test_epc_records_lodged_the_same_day_resolve_to_one_certificate(tmp_path):

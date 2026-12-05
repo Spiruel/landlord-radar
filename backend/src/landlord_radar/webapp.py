@@ -88,10 +88,11 @@ from .advert_photos import load_hashes as load_photo_hashes
 from .street_identity import (
     advert_text_hash,
     duplicate_homes,
-    P_STREET_KNOWN, fitted_r, holder_matches_advertiser, licence_counts, street_alternatives, street_let_groups,
+    fitted_r, holder_matches_advertiser, licence_counts, street_alternatives, street_let_groups,
 )
 from .text_rules import detect_hmo_statutory_exemption
 from .schema import Tenure
+from .identity_fit import p_street_known
 from .store import (
     connect,
     flagged_landlord_concentration,
@@ -409,15 +410,16 @@ _UK_POSTCODE_RE = re.compile(
 def _parse_reasons(reasons_str: str | None) -> list[dict[str, Any]]:
     if not reasons_str:
         return []
-    # One entry per kind and qualifier, with its strongest score (the same flag can be
-    # recorded with different scores by several runs or several adverts of one property).
+    # One entry per kind and qualifier, with its weakest score: the same flag can be
+    # recorded with different scores by several passes or several adverts of one
+    # property, and a home is judged on what all of them support, not the strongest.
     by_key: dict[str, dict[str, Any]] = {}
     for m in _REASON_TOKEN_RE.finditer(str(reasons_str)):
         kind = m.group(1)
         qualifier = m.group(2) or ""
         score = float(m.group(3))
         prev = by_key.setdefault(f"{kind}:{qualifier}", {"kind": kind, "qualifier": qualifier, "score": score})
-        prev["score"] = max(prev["score"], score)
+        prev["score"] = min(prev["score"], score)
     return list(by_key.values())
 
 
@@ -845,8 +847,9 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
         is_provisional = any("provisional" in r["qualifier"] for r in parsed_reasons)
         is_street_level = all("street" in r["qualifier"] for r in parsed_reasons) if parsed_reasons else False
 
-        p_id = float(row.get("top_p_identity") or 0.5) if pd.notna(row.get("top_p_identity")) else 0.5
-        p_br = float(row.get("top_p_breach") or 0.5) if pd.notna(row.get("top_p_breach")) else 0.5
+        # Missing is nothing known, not a coin flip.
+        p_id = float(row.get("top_p_identity") or 0.0) if pd.notna(row.get("top_p_identity")) else 0.0
+        p_br = float(row.get("top_p_breach") or 0.0) if pd.notna(row.get("top_p_breach")) else 0.0
         p_jt = float(row.get("max_p_joint") or 0.0)
 
         sv_info = sv_by_id.get(lid)
@@ -1144,7 +1147,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             holder_doors = [c.door_id for c in plaus if c.door_id in fpec_doors
                             and any(holder_matches_advertiser(h, agent) for h in c.holders)]
             # Where the sweep starts. For a street-only advert's licence finding, the only
-            # question before the sweep is whether the street is right (P_STREET_KNOWN):
+            # question before the sweep is whether the street is right (p_street_known):
             # triage's own number there is a base rate of licensing, which the sweep's
             # weighing replaces. Otherwise, the address-dependent findings' own identity as
             # triage scored it, never the value after a Street View check (calibration
@@ -1152,7 +1155,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             own_ids = [v["p_identity"] for k, v in flag_probs_by_id.get(lid, {}).items() if k in addr_flags]
             sweep_is_licence = any(k.startswith("no_licence_") for k in addr_flags)
             street_only = normalise_address(str(row.get("address_raw") or "")).is_street_only
-            p_street_sweep = (P_STREET_KNOWN if (sweep_is_licence and street_only)
+            p_street_sweep = (p_street_known() if (sweep_is_licence and street_only)
                               else (max(own_ids) if own_ids else p_id))
             p_id = p_street_sweep
             street_sweep = {

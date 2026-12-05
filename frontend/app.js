@@ -5,7 +5,7 @@
   const THEME_KEY = "lr_theme_v2";
   const TUTORIAL_COOKIE = "lr_tutorial_dismissed";
 
-  const ALLOWED_TIERS = new Set(["likely_illegal", "high_priority"]);
+  const ALLOWED_TIERS = new Set(["likely_illegal"]);
 
   const TIER_ORDER = {
     likely_illegal: 3,

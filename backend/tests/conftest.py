@@ -16,3 +16,14 @@ def _no_audit_miss_rates(monkeypatch):
     import landlord_radar.calibration as cal
 
     monkeypatch.setattr(cal, "_MISS_RATES_CACHE", {})
+
+
+NO_IDENTITY_CAP = {"routes": {"licence": {"lo": 1.0}, "house": {"lo": 1.0}, "confirmed": {"lo": 1.0}}}
+
+
+@pytest.fixture(autouse=True)
+def _no_fitted_identity_cap(monkeypatch):
+    """Caps of 1.0, so tests see the logic; tests of the caps set their own fit."""
+    import landlord_radar.identity_fit as idf
+
+    monkeypatch.setattr(idf, "load_fit", lambda path=None: NO_IDENTITY_CAP)

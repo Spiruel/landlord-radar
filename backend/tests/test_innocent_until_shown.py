@@ -120,14 +120,14 @@ def test_completeness_is_counted_once():
     from landlord_radar.constants import p_unlicensed_given_not_found
     from landlord_radar.linkage import LicenceIndex, absence_posterior
     from landlord_radar.normalise import normalise_address
-    from landlord_radar.street_identity import P_STREET_KNOWN
+    from landlord_radar.identity_fit import p_street_known
 
     idx = LicenceIndex()
     idx.add("X", normalise_address("4 Other Road, Liverpool L7 1AA"))
     numbered = absence_posterior(normalise_address("12 Empress Road, Liverpool L7 2BB"), idx, street_known=True)
     assert numbered.licences_on_street == 0 and numbered.p_unlicensed == 1.0
     street = absence_posterior(normalise_address("Empress Road, Liverpool L7"), idx, street_known=True)
-    assert street.p_unlicensed == P_STREET_KNOWN
+    assert street.p_unlicensed == p_street_known()
     assert p_unlicensed_given_not_found(1.0) == 1.0
     assert 0.92 < p_unlicensed_given_not_found(0.97) < 0.94
 

@@ -7,7 +7,6 @@ import json
 import pytest
 
 from landlord_radar.street_identity import (
-    P_STREET_KNOWN,
     fitted_r,
     holder_matches_advertiser,
     max_matching,
@@ -19,8 +18,10 @@ from landlord_radar.street_identity import (
 
 
 def test_no_compliant_home_depends_on_the_street_not_its_length():
-    assert street_identity(0.6, 2, 0)[0] == street_identity(0.6, 80, 0)[0] == P_STREET_KNOWN
+    # The street's own confidence, never raised to a hand-set floor.
+    assert street_identity(0.6, 2, 0)[0] == street_identity(0.6, 80, 0)[0] == 0.6
     assert street_identity(0.99, 2, 0)[0] == 0.99
+    assert street_identity(0.6, 2, 0, is_provisional=True)[0] == 0.6
 
 
 def test_street_length_now_matters_when_a_home_is_licensed():

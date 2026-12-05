@@ -11,7 +11,7 @@ Scenarios, and how each is scored:
 
 1. No home on the street could make the let legal (K = 0). The finding holds whichever
    house it is, so the exact house doesn't matter; what remains is whether the street
-   is right. Confidence is max(p_street, P_STREET_KNOWN). It does not grow with the
+   is right: the measured rate for licence findings (identity_fit). It does not grow with the
    number of homes on the street: a long street is no likelier to be the right street.
 
 2. K homes could make it legal, among N homes that could be the advert. A weighted
@@ -66,9 +66,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-# Confidence that a street-only advert is on the street it names, when the street sweep
-# found no home that could make the let legal. Hand-set.
-P_STREET_KNOWN = 0.95
+from landlord_radar.identity_fit import p_street_known as _p_street_known
+
 # Relative weight of a licensed home against a plausible unlicensed one, used only when
 # there is no fit (data/street_identity_fit.json). Cautious: high favours the landlord.
 # The first fit (5 Dec 2026, 67 known houses) found 2.7, 95% interval 1.6-4.7.
@@ -89,7 +88,7 @@ def public_fit(path: Path | None = None) -> dict[str, Any]:
         fit = json.loads((path or FIT_PATH).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         fit = {}
-    out = {"r_used": float(fit.get("r_used") or R_LICENSED_DEFAULT), "p_street_known": P_STREET_KNOWN,
+    out = {"r_used": float(fit.get("r_used") or R_LICENSED_DEFAULT), "p_street_known": _p_street_known(),
            "r_holder_match": R_HOLDER_MATCH, "max_rooms_shortfall": MAX_ROOMS_SHORTFALL}
     for k in ("fitted_at", "r_mle", "r_ci95", "n_mixed_street_cases", "n_licensed_hits", "r_without_street_view",
               "n_cases_without_street_view"):
@@ -216,9 +215,9 @@ def street_identity(
     if n_plausible <= 0:
         return round(p0, 4), "neutral"
     if k_compliant <= 0:
-        if is_provisional:
-            return round(min(0.95, max(0.02, p0 * 0.85)), 4), "stronger_match"
-        return round(max(p0, P_STREET_KNOWN), 4), "stronger_match"
+        # No home on the street could make the let legal: the street's own confidence,
+        # never raised. A provisional register is priced by staleness in calibration.
+        return round(p0, 4), "stronger_match"
     rr = 1.0 if scope == "door" else (fitted_r() if r is None else float(r))
     k = int(k_compliant)
     h = max(0, min(int(holder_matches), k))

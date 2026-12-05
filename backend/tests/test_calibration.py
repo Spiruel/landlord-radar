@@ -78,10 +78,11 @@ def test_bayesian_street_identity_posterior_bounds_and_monotonicity():
     p_small, st_s = bayesian_street_identity_posterior(0.50, 3, 0)
     p_large, st_l = bayesian_street_identity_posterior(0.50, 120, 0)
     assert st_s == "stronger_match" and st_l == "stronger_match"
-    assert p_small == p_large == 0.95
+    assert p_small == p_large == 0.50  # the street's own confidence, no hand-set floor
 
+    # Staleness is priced once, in calibration, not by a flat cut here.
     p_prov, _ = bayesian_street_identity_posterior(0.60, 50, 0, is_provisional=True)
-    assert p_prov < 0.60
+    assert p_prov == 0.60
 
     # K>=1 shrinks monotonically as compliant alternatives increase
     p_k1, st1 = bayesian_street_identity_posterior(0.80, 20, 1, scope="licence", r=8)
@@ -345,12 +346,13 @@ def test_landlord_correlation_prior_boosts_cross_street_only_and_preserves_ident
     assert b_res["landlord_prior"]["boosted"] is False
     assert b_res["landlord_prior"]["bayes_factor"] <= 1.0
     assert b_res["p_calibrated"] <= b_res["landlord_prior"]["p_calibrated_before"]
-    # p_identity must remain untouched by landlord correlation
-    assert b_res["calibrated_flags"][0]["p_identity"] >= 0.90
+    # p_identity must remain untouched by landlord correlation (the street's own 0.88,
+    # with no hand-set floor raising it)
+    assert b_res["calibrated_flags"][0]["p_identity"] == 0.88
     assert "landlord_prior" not in c_res
 
 
-def test_statutory_exemption_and_sv_mismatch_cap():
+def test_statutory_exemption_and_sv_mismatch_cap(monkeypatch):
     from landlord_radar.text_rules import detect_hmo_statutory_exemption
 
     code_fam, reason_fam = detect_hmo_statutory_exemption(
@@ -373,7 +375,11 @@ def test_statutory_exemption_and_sv_mismatch_cap():
     assert res_ex["verdict_tier"] == "downgraded"
     assert len(res_ex["refuted_flags"]) == 1
 
-    # SV mismatch on a street-wide zero-licence sweep caps identity conservatively at 0.85
+    # A licence finding's identity is capped at the measured rate for licence findings
+    # (identity_fit), whatever Street View made of the suggested house.
+    import landlord_radar.identity_fit as idf
+    monkeypatch.setattr(idf, "load_fit", lambda path=None: {"routes": {
+        "licence": {"lo": 0.85}, "house": {"lo": 0.3}, "confirmed": {"lo": 0.6}}})
     sv_miss_prop = _base_prop(
         sv_verification={"status": "refuted_wrong_uprn", "has_exterior_photo": True, "sv_reverse_address": "12 Oakfield"}
     )
@@ -461,7 +467,8 @@ def test_shadow_model_lead_only_where_usual_checks_got_stuck():
 
     below = recalibrate_property({**stuck, "shadow_model_prob": 0.55}, "2026-11-17")
     assert below["shadow_hmo_role"] == "indicative"
-    assert below["verdict_tier"] == "needs_review"
+    # The signature alone never scores: not even the review queue.
+    assert below["verdict_tier"] == "downgraded"
 
     # House confirmed by Street View, current register, advert shows 6 bedrooms and no
     # licence finding: the usual checks concluded, so the model can't put it on the list.
@@ -475,7 +482,7 @@ def test_shadow_model_lead_only_where_usual_checks_got_stuck():
     )
     assert settled["shadow_hmo_role"] == "indicative"
     assert settled["shadow_lead_reasons"] == []
-    assert settled["verdict_tier"] == "needs_review"
+    assert settled["verdict_tier"] == "downgraded"
 
 
 def test_sanitise_never_publishes_a_model_lead_on_its_own():

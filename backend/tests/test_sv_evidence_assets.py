@@ -198,7 +198,8 @@ def test_sanitise_public_payload_exports_sweep_summary_and_strips_candidate_clus
             "p_statutory": 0.80,
             "address": "Test St, BS16",
             "full_postcode": "BS16 1AA",
-            "calibrated_flags": [{"kind": "no_licence_mandatory", "label": "No HMO Licence", "p_joint": 0.80}],
+            "calibrated_flags": [{"kind": "no_licence_mandatory", "label": "No HMO Licence", "p_joint": 0.80,
+                                  "scope": "licence", "category": "statutory"}],
             "sv_verification": {
                 "status": "refuted_wrong_uprn",
                 "has_exterior_photo": True,
