@@ -702,6 +702,14 @@ def test_held_back_street_view_match_keeps_its_photos():
     assert "evidence_summary" not in out
 
 
+def test_held_back_duplicate_names_the_advert_it_is_published_under():
+    from landlord_radar.calibration import held_back_summary
+
+    prop = _base_prop(listing_id="openrent-9", duplicate_of="openrent-7")
+    assert held_back_summary(prop, "duplicate", {}, set())["duplicate_of"] == "openrent-7"
+    assert held_back_summary(prop, "low_confidence", {}, set())["duplicate_of"] is None
+
+
 def test_drop_unpublished_images_keeps_only_published_listings():
     from landlord_radar.sv_assets import drop_unpublished_images
 

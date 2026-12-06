@@ -981,7 +981,7 @@
     low_confidence: ["Low confidence", "Below the High Priority bar: the evidence isn't strong enough to call it an alert."],
     refuted: ["Suggested house ruled out", "Street View showed the suggested house isn't the advert's: by comparing the advert's outside photo where it has one, otherwise from the direction and house numbers in the advert's own Street View view. Findings from that house's records don't stand."],
     cleared: ["Cleared on checking", "Every finding was paused or cleared by later checks."],
-    duplicate: ["Same home, advertised again", "Another advert for this home (the same words or photos, or an overlapping advertiser name) is the one shown as an alert."],
+    duplicate: ["Same home, advertised again", "Another advert for this home (the same words or photos, or an overlapping advertiser name) is the one this home is listed under."],
   };
 
   // Flagged properties that aren't alerts. Published lean (no photos or evidence), so they
@@ -1088,6 +1088,32 @@
       });
   }
 
+  // For a repeat advert, a link to the advert the home is listed under: an alert, or
+  // itself on the flagged list.
+  function duplicateLinkHtml(h) {
+    const id = h.reason === "duplicate" && h.duplicate_of;
+    if (!id) return "";
+    const alert = ((state.data && state.data.properties) || []).find((x) => x.listing_id === id);
+    const held = !alert && ((state.data && state.data.held_back) || []).find((x) => x.listing_id === id);
+    const other = alert || held;
+    if (!other) return "";
+    const kind = alert ? "alert" : "flagged advert";
+    return `<a href="#" class="duplicate-link" data-listing="${esc(id)}">See the ${kind} for this home${other.address ? ` (${esc(other.address)})` : ""} →</a> `;
+  }
+
+  function openListing(id) {
+    if (((state.data && state.data.properties) || []).some((x) => x.listing_id === id)) {
+      if (state.tier === "flagged") {
+        state.tier = "ALL";
+        document.querySelectorAll(".tier-pill").forEach((b) => b.classList.toggle("active", b.dataset.tier === "ALL"));
+      }
+      switchView("properties");
+      selectProperty(id, true, true);
+    } else {
+      openHeldBack(id);
+    }
+  }
+
   function renderHeldBackSummary(h, reasonLabel, reasonText) {
     const panel = document.getElementById("dossier-panel");
     state.heldBackPanel = true;
@@ -1122,7 +1148,7 @@
           <span>Flagged, not an alert: ${esc(reasonLabel)}</span>
           ${h.p_calibrated != null ? `<span>${pct(h.p_calibrated)} confident</span>` : ""}
         </div>
-        <p>${esc(reasonText)} ${h.sv_verification && h.sv_verification.status === "confirmed_match" ? "Street View matched the advert photo to a house, so its photos are shown below." : "Street View images are kept only for alerts and for photos Street View matched to a house; this one's check is described in words."} Treat this as a lead, not a finding.</p>
+        <p>${esc(reasonText)} ${duplicateLinkHtml(h)}${h.sv_verification && h.sv_verification.status === "confirmed_match" ? "Street View matched the advert photo to a house, so its photos are shown below." : "Street View images are kept only for alerts and for photos Street View matched to a house; this one's check is described in words."} Treat this as a lead, not a finding.</p>
       </div>
 
       ${addressSectionHtml(h)}
@@ -1159,6 +1185,10 @@
         </div>
       </details>
     `;
+    panel.querySelectorAll(".duplicate-link").forEach((a) => a.addEventListener("click", (e) => {
+      e.preventDefault();
+      openListing(a.dataset.listing);
+    }));
   }
 
   function renderPropertiesView() {

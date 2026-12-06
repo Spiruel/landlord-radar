@@ -2116,6 +2116,8 @@ def held_back_summary(
         "agent_name": anonymise_landlord_name(p.get("agent_name"), name_map, used_aliases),
         "findings": kinds,
         "reason": reason,
+        # For a duplicate, the advert the home is published under, so the site can link to it.
+        "duplicate_of": p.get("duplicate_of") if reason == "duplicate" else None,
         "p_calibrated": round(float(p["p_calibrated"]), 3) if p.get("p_calibrated") is not None else None,
     }
 
