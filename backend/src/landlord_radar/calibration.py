@@ -2123,7 +2123,7 @@ def held_back_summary(
     """A flagged property that isn't a public alert, cut down to what a list and a map pin
     need: no photos, Street View, evidence text or EPC details. `reason` is why it was held
     back: "low_confidence" (below the High Priority bar), "refuted" (Street View ruled the
-    suggested house out), "cleared" (checks paused or cleared every finding) or
+    suggested house out) or
     "duplicate" (the same home, published under another of its adverts)."""
     # The rules it tripped, including any a Street View refutation later struck out.
     kinds = sorted(
@@ -2278,9 +2278,12 @@ def sanitise_public_payload(
         active_flags = p.get("calibrated_flags") or []
         sv = p.get("sv_verification") or {}
         if not active_flags:
-            # A Street View refutation is often what removed the findings: name that.
-            why = "refuted" if sv.get("status") == "refuted_wrong_uprn" else "cleared"
-            held_back.append(held_back_summary(p, why, name_map, used_aliases))
+            # Street View ruling out the suggested house leaves the street open: listed as
+            # refuted. Every other way of ending with no finding (the matched house holds a
+            # licence, an exemption, nothing left to flag) clears the home, and a cleared
+            # home isn't listed as flagged at all.
+            if sv.get("status") == "refuted_wrong_uprn":
+                held_back.append(held_back_summary(p, "refuted", name_map, used_aliases))
             continue
         # A refuted house can't carry a house-specific finding. A licence finding is about
         # the street, and Street View not matching the suggested house leaves it standing

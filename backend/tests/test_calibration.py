@@ -993,3 +993,18 @@ def test_tier_detail_falls_back_without_a_statutory_finding():
 
     assert tier_detail("high_priority", p_statutory=0.0, active_flags=[], sv_status=None, street_alt=None,
                        street_note=None) == TIER_META["high_priority"]["detail"]
+
+
+def test_a_cleared_home_is_not_listed_as_flagged():
+    def prop(lid, sv_status, refuted):
+        return {"listing_id": lid, "address": "Oakfield Road, L6", "council": "Liverpool", "postcode_outward": "L6",
+                "agent_name": "Unattributed Agent", "calibrated_flags": [], "sv_verification": {"status": sv_status},
+                "refuted_flags": refuted, "verdict_tier": "downgraded"}
+    licensed = prop("openrent-1", "confirmed_match", [{"kind": "no_licence_mandatory",
+                                                       "reason": "Street View matched the advert to the suggested house, which holds a council licence."}])
+    nothing_left = prop("openrent-2", None, [])
+    wrong_house = prop("openrent-3", "refuted_wrong_uprn", [{"kind": "no_licence_mandatory", "reason": "not this house"}])
+    pub = sanitise_public_payload({"properties": [licensed, nothing_left, wrong_house], "registers": [],
+                                   "landlords": [], "clusters": [], "stats": {}})
+    assert not pub["properties"]
+    assert [(h["listing_id"], h["reason"]) for h in pub["held_back"]] == [("openrent-3", "refuted")]
