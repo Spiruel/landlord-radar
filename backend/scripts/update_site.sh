@@ -15,8 +15,9 @@
 #   2. run_openrent_pipeline.py             load listings and registers into data/landlord_radar.duckdb
 #      fit_register_staleness.py            each council's export lag and grant rate (register_staleness)
 #      fit_identity.py                      how often each kind of finding names the right house (identity_fit)
-#   3. run_vision_batch.py --only-unverified --street-sweep
-#                                           Street View on alerts not yet checked; ends by rebuilding
+#   3. run_vision_batch.py --all-flagged --street-sweep
+#                                           Street View on every flagged property not yet checked
+#                                           (alerts first, then the held-back ones marked "pending"); ends by rebuilding
 #                                           frontend/api/v1 (the static API) and pruning unreferenced sv_assets
 #   4. run_audits.py --strict               gate: a failing audit stops the publish (CLAUDE.md);
 #                                           also writes frontend/audits.json for the About page
@@ -80,8 +81,8 @@ uv run python scripts/fit_register_staleness.py > /dev/null
 uv run python scripts/fit_identity.py
 
 if [ "$VISION" = 1 ]; then
-  step "3. Street View batch (new alerts) + rebuild site data"
-  uv run python scripts/run_vision_batch.py --only-unverified --street-sweep
+  step "3. Street View batch (every unchecked flagged property) + rebuild site data"
+  uv run python scripts/run_vision_batch.py --all-flagged --street-sweep
 else
   step "3. Rebuild site data"
   uv run python scripts/rebuild_site.py
