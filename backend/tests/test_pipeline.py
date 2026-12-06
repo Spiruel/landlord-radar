@@ -2036,7 +2036,10 @@ def test_selective_licence_does_not_mask_unlicensed_mandatory_hmo():
     assert any("Part 3 Selective Licence, which does not cover a Part 2 HMO" in ev for ev in mand[0].evidence)
 
 
-def test_street_combinations_does_not_clear_mandatory_hmo_with_selective_licence():
+def test_a_selective_licence_on_the_street_is_a_home_that_could_make_the_let_legal():
+    """A home holding only a selective licence, let to sharers, holds the wrong licence
+    rather than none: a street with one isn't a street where no home could be licensed
+    (6 Dec 2026; this test asserted the opposite before)."""
     from landlord_radar.street_identity import street_alternatives
     from landlord_radar.triage import StreetBuildingProfile
 
@@ -2058,8 +2061,10 @@ def test_street_combinations_does_not_clear_mandatory_hmo_with_selective_licence
         door_id="72", has_mandatory=True, has_any_licence=True, n_licences=1,
     )
     assert flag.kind.value == "no_licence_mandatory"
-    assert street_alternatives([sel_only_bldg], [flag.kind.value], listing.bedrooms)[1] == []
+    unlicensed_bldg = StreetBuildingProfile(door_id="74")
+    assert street_alternatives([sel_only_bldg], [flag.kind.value], listing.bedrooms)[1] == ["70"]
     assert street_alternatives([hmo_bldg], [flag.kind.value], listing.bedrooms)[1] == ["72"]
+    assert street_alternatives([unlicensed_bldg], [flag.kind.value], listing.bedrooms)[1] == []
 
 
 def test_mees_applies_only_where_an_epc_is_required_and_valid():

@@ -160,11 +160,15 @@ ADDRESS_DEPENDENT_KINDS = (
 
 
 def licence_counts(building: Any, kind: str) -> bool:
-    """Does this building hold a licence of a kind that could cover the finding? An HMO
-    finding needs one that covers a Part 2 HMO; a selective finding takes any."""
-    if kind in ("no_licence_mandatory", "no_licence_additional"):
-        return bool(building.has_effective_hmo_licence)
-    return bool(building.has_any_licence or building.has_mandatory
+    """Does this building hold a licence that keeps a "no licence" finding from standing
+    if the advert is this home? Any council licence does, a selective one included, for
+    an HMO finding too. In law a selective (Part 3) licence doesn't cover letting the
+    house as an HMO, but a licensed home let to sharers holds the wrong licence rather
+    than none, and which licence it needs is for the council (6 Dec 2026: before, a
+    street whose only licences were selective counted as having no legal home, and
+    adverts there were published as unlicensed; the confirmed-door rule in calibration
+    already treated a selective licence this way)."""
+    return bool(building.has_any_licence or building.has_effective_hmo_licence or building.has_mandatory
                 or building.has_additional or building.has_selective)
 
 
@@ -172,9 +176,8 @@ def building_clears(building: Any, kind: str, bedrooms: int | None) -> bool:
     """Would the advert being this building make this finding false?
 
     Missing data counts in the landlord's favour (an unknown band or room count could
-    be compliant), and any licence counts for a selective finding whatever its scheme
-    (several registers don't say which). An HMO finding is cleared only by a licence
-    that covers a Part 2 HMO and that the advert fits within."""
+    be compliant), and any licence counts whatever its scheme (several registers don't
+    say which; see licence_counts), provided the advert fits within it."""
     if kind.startswith("no_licence_"):
         return licence_counts(building, kind) and building.advert_fits_licence(bedrooms) is not False
     if kind == "mees_breach":

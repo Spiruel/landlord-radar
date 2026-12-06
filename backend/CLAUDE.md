@@ -200,7 +200,11 @@ this note.
   the fitted r treats every home as a candidate HMO). The export records the identity before the sweep (`street_sweep.p_street`)
   so calibration applies the sweep once; it was applied twice before 5 Dec 2026. The
   rule for which homes could make a let legal is `street_identity.street_alternatives`
-  (one house clearing any one finding counts); the old triage copies are gone. The fit
+  (one house clearing any one finding counts); the old triage copies are gone. Any
+  council licence counts, a selective one included for an HMO finding (6 Dec 2026: a
+  sharer let in a selectively licensed home holds the wrong licence, not none, and that is
+  for the council; before, 18 alerts, 15 in Nottingham, were on streets whose only
+  licences were selective). The over-licence check still reads only HMO licences. The fit
   uses the same plausible homes as the model and reports r without the Street View
   cases too. Numbers the site quotes come from `street_identity.public_fit` via
   `method_numbers` in the payload, not from copies in the text.

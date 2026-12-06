@@ -1176,7 +1176,10 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
             over_kind = "no_licence_mandatory" if has_hmo_flag else "no_licence_selective"
             over_licence = [
                 cand for cand in candidates
-                if licence_counts(cand, over_kind) and cand.advert_fits_licence(b_val) is False
+                # Over a licence's limit: for an HMO finding only a licence that covers an
+                # HMO has a limit to be over (a selective licence's cap is a household's).
+                if (cand.has_effective_hmo_licence if has_hmo_flag else licence_counts(cand, over_kind))
+                and cand.advert_fits_licence(b_val) is False
             ] if any(k.startswith("no_licence_") for k in addr_flags) else []
 
             combo_disp = " + ".join(sorted(addr_flags))
