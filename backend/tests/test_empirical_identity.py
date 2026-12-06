@@ -89,3 +89,12 @@ def test_high_priority_starts_above_the_national_prior():
     kw = dict(p_indicative=0.0, p_calibrated=0.3, active_flags=[flag], street_alt="weaker_match", p_id_top_active=0.5)
     assert _verdict_tier_for_property(p_statutory=S, **kw) != "high_priority"
     assert _verdict_tier_for_property(p_statutory=S + 0.01, **kw) == "high_priority"
+
+
+def test_a_confirmed_door_with_a_selective_licence_is_not_published_as_unlicensed():
+    sv = {"status": "confirmed_match", "has_exterior_photo": True, "door_licensed": False,
+          "door_any_licence": True, "inferred_door_number": 14, "match_source": "door_number"}
+    res = recalibrate_property(_base_prop(sv_verification=sv), "2026-11-17")
+    assert res["verdict_tier"] not in PUBLISHED_TIERS
+    assert all(f["kind"] != "no_licence_mandatory" or f["p_joint"] == 0
+               for f in res["calibrated_flags"] + res.get("advisory_flags", []))

@@ -5789,6 +5789,11 @@ def build_site_payload(
                     conn, sv, prop.get("street_key"), prop.get("postcode_outward"),
                     include_selective=sel_only,
                 )
+                # Any council licence on that door, selective included: a home the council
+                # has licensed is not published as having no licence, even when the let
+                # looks like it needs an HMO licence instead (calibration).
+                sv["door_any_licence"] = bool(sv["door_licensed"]) or (not sel_only and bool(door_licence_status(
+                    conn, sv, prop.get("street_key"), prop.get("postcode_outward"), include_selective=True)))
                 if sv["door_licensed"]:
                     sv["door_licence_size"] = door_licence_size(
                         conn, sv, prop.get("street_key"), prop.get("postcode_outward"),

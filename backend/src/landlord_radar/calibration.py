@@ -924,6 +924,15 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             # (by address, or by UPRN for registers that carry one).
             refuted_reason = f"Street View matched the advert to {matched_door}, which holds a council licence."
             refuted_by_matched_door = True
+        elif sv_status == "confirmed_match" and scope == "licence" and sv.get("door_any_licence"):
+            # The council has licensed this house, under a selective licence. A let that
+            # looks like an HMO may need an HMO licence instead, but that is a question for
+            # the council about a licensed home, not a home with no licence.
+            refuted_reason = (
+                f"Street View matched the advert to {matched_door}, which holds a selective licence; "
+                f"whether it needs an HMO licence instead is for the council."
+            )
+            refuted_by_matched_door = True
         elif (sv_status == "confirmed_match" and scope == "door" and kind not in from_matched_house
               and sv.get("match_source") in ("street_sweep", "door_number")):
             # The finding was worked out from the first suggested house's records; the
