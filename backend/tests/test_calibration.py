@@ -607,10 +607,10 @@ def test_discriminatory_terms_never_adjusts_probabilities_and_only_mentioned_on_
     # 1. Below High Priority: discriminatory_terms must not change p_calibrated/tier and must not be listed
     low_base = _base_prop(
         flag_kinds=["no_licence_mandatory"],
-        reasons_parsed=[{"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.38}],
-        flag_probs={"no_licence_mandatory": {"p_identity": 0.60, "p_breach": 0.6333}},
-        max_p_joint=0.38,
-        top_p_identity=0.60,
+        reasons_parsed=[{"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.25}],
+        flag_probs={"no_licence_mandatory": {"p_identity": 0.40, "p_breach": 0.6333}},
+        max_p_joint=0.25,
+        top_p_identity=0.40,
         top_p_breach=0.6333,
         street_alternative_status="neutral",
         street_alternative_note=None,
@@ -618,15 +618,15 @@ def test_discriminatory_terms_never_adjusts_probabilities_and_only_mentioned_on_
     low_with_dss = _base_prop(
         flag_kinds=["no_licence_mandatory", "discriminatory_terms"],
         reasons_parsed=[
-            {"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.38},
+            {"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.25},
             {"kind": "discriminatory_terms", "qualifier": "strong", "score": 0.80},
         ],
         flag_probs={
-            "no_licence_mandatory": {"p_identity": 0.60, "p_breach": 0.6333},
+            "no_licence_mandatory": {"p_identity": 0.40, "p_breach": 0.6333},
             "discriminatory_terms": {"p_identity": 1.0, "p_breach": 0.80},
         },
-        max_p_joint=0.38,
-        top_p_identity=0.60,
+        max_p_joint=0.25,
+        top_p_identity=0.40,
         top_p_breach=0.6333,
         street_alternative_status="neutral",
         street_alternative_note=None,

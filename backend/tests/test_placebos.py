@@ -276,6 +276,6 @@ def test_positive_control_publication_is_reachable_with_a_trusted_register(tmp_p
     """Without this, "no placebo was published" could mean "nothing can be"."""
     ad = _advert(0, "5 Birch Lane", 7)
     props, published = _publish(tmp_path, [ad], _licences(), completeness=0.95)
-    assert props[ad.listing_id]["verdict_tier"] == "high_priority" and ad.listing_id not in published
+    assert props[ad.listing_id]["verdict_tier"] == "high_priority" and ad.listing_id in published
     props, published = _publish(tmp_path / "swept", [ad], _licences(), completeness=0.95, swept={ad.listing_id})
-    assert ad.listing_id in published, (props[ad.listing_id]["verdict_tier"], props[ad.listing_id]["p_statutory"])
+    assert props[ad.listing_id]["verdict_tier"] == "likely_illegal" and ad.listing_id in published, (props[ad.listing_id]["verdict_tier"], props[ad.listing_id]["p_statutory"])

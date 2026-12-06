@@ -5,7 +5,7 @@
   const THEME_KEY = "lr_theme_v2";
   const TUTORIAL_COOKIE = "lr_tutorial_dismissed";
 
-  const ALLOWED_TIERS = new Set(["likely_illegal"]);
+  const ALLOWED_TIERS = new Set(["likely_illegal", "high_priority"]);
 
   const TIER_ORDER = {
     likely_illegal: 3,
@@ -427,8 +427,8 @@
         B("Shadow-HMO model score", O("lead", "Never published on its own")),
       ] } },
       { title: "Score and publish", formula: "certainty = chance it's the right house × chance the breach is real × how current the register is", node: { q: "Each step above gives the doubt to the landlord. Then:", b: [
-        B("At least 75%, a licence or house finding (not advert wording), and Street View confirmed the house or every building on the street fails", O("flag", "Likely Illegal: published")),
-        B("A legal finding of at least 50%, or a supporting finding of 60%+ about a house 85%+ certain, backed by another finding", O("hp", "High Priority: published")),
+        B("More likely than not (50%+), a licence or house finding (not advert wording), and Street View confirmed the house or every building on the street fails", O("flag", "Likely Illegal: published")),
+        B("A legal finding above 28% (likelier to be illegal than a licensable HMO picked at random in England), or a supporting finding of 60%+ about a house 85%+ certain, backed by another finding", O("hp", "High Priority: published")),
         B("At least 20%", O("lead", "Needs Verification: not published")),
         B("Below 20%, cleared or paused", O("clear", "Not published")),
       ] } },
@@ -2199,7 +2199,7 @@
       ["Adverts scanned", Number(st.total_listings_audited || 0), "checked in latest run", "accent"],
       ["Flagged by a check", published + Number(st.excluded_low_or_refuted || 0), "before confidence & register filters", "priority"],
       ["Published", published, "High Priority or Likely Illegal", "illegal"],
-      ["Likely Illegal", Number(st.likely_illegal || 0), "75%+ on a legal finding, house or street settled", "illegal"],
+      ["Likely Illegal", Number(st.likely_illegal || 0), "50%+ on a legal finding, house or street settled", "illegal"],
     ];
     const max = Math.log10(Math.max(10, steps[0][1]));
     el.innerHTML = steps.map(([label, n, sub, tone], i) => {

@@ -1445,12 +1445,17 @@ def _shadow_role(
     return ("indicative" if shadow_flag is not None else None), reasons
 
 
-# Only the top tier is published: more likely than not illegal (the balance of
-# probabilities) on numbers measured where they can be and taken at the end that
-# favours the landlord, with a licence finding on a street where no home could make the
-# let legal. Everything else stays in the local review queue.
+# Likely Illegal: more likely than not illegal (the balance of probabilities) on numbers
+# measured where they can be and taken at the end that favours the landlord, with a
+# licence finding on a street where no home could make the let legal.
 PUBLISH_MIN_P_STATUTORY = 0.50
-PUBLISHED_TIERS: tuple[str, ...] = ("likely_illegal",)
+# High Priority: a statutory finding stronger than the national prior, i.e. more likely
+# illegal than a licensable HMO picked at random (LAHS: 28% unlicensed). A street-only
+# advert that some home on its street could make legal is capped at that prior
+# (street_identity), so being somewhere a licence might cover never reaches it; the
+# end-to-end placebo adverts (scripts/run_placebos.py) gate that no licensed house does.
+HIGH_PRIORITY_MIN_P_STATUTORY = NATIONAL_UNLICENSED_SHARE
+PUBLISHED_TIERS: tuple[str, ...] = ("likely_illegal", "high_priority")
 
 
 def _verdict_tier_for_property(
@@ -1492,7 +1497,7 @@ def _verdict_tier_for_property(
     ):
         return "likely_illegal"
     if (
-        p_statutory >= 0.50
+        p_statutory > HIGH_PRIORITY_MIN_P_STATUTORY
         or (p_ind_conv >= 0.60 and p_id_conv >= 0.85 and len(conventional) >= 2)
     ):
         return "high_priority"

@@ -65,8 +65,8 @@ def test_findings_are_not_combined_above_the_strongest():
     assert res["p_statutory"] == best
 
 
-def test_only_the_top_tier_is_published_and_unknown_kinds_are_notes():
-    assert PUBLISHED_TIERS == ("likely_illegal",)
+def test_the_two_top_tiers_are_published_and_unknown_kinds_are_notes():
+    assert PUBLISHED_TIERS == ("likely_illegal", "high_priority")
     prop = _base_prop(flag_kinds=["no_licence_mandatory", "excessive_deposit"],
                       reasons_parsed=[{"kind": "no_licence_mandatory", "qualifier": "street-level", "score": 0.92},
                                       {"kind": "excessive_deposit", "qualifier": "", "score": 0.9}])
@@ -74,7 +74,18 @@ def test_only_the_top_tier_is_published_and_unknown_kinds_are_notes():
     dep = next(f for f in res["calibrated_flags"] + res.get("advisory_flags", [])
                if f["kind"] == "excessive_deposit")
     assert dep["category"] == "advisory" and dep["p_joint"] == 0
-    high = {**res, "listing_id": "openrent-2", "verdict_tier": "high_priority"}
-    pub = sanitise_public_payload({"properties": [res, high], "registers": [], "landlords": [], "clusters": [],
+    low = {**res, "listing_id": "openrent-2", "verdict_tier": "needs_review"}
+    pub = sanitise_public_payload({"properties": [res, low], "registers": [], "landlords": [], "clusters": [],
                                    "stats": {}})
     assert [p["listing_id"] for p in pub["properties"]] == [res["listing_id"]]
+
+
+def test_high_priority_starts_above_the_national_prior():
+    from landlord_radar.calibration import _verdict_tier_for_property
+    from landlord_radar.constants import NATIONAL_UNLICENSED_SHARE as S
+
+    flag = {"status": "active", "p_joint": 0.3, "kind": "no_licence_mandatory", "category": "statutory",
+            "scope": "licence", "freshness_factor": 1.0, "p_identity": 0.5}
+    kw = dict(p_indicative=0.0, p_calibrated=0.3, active_flags=[flag], street_alt="weaker_match", p_id_top_active=0.5)
+    assert _verdict_tier_for_property(p_statutory=S, **kw) != "high_priority"
+    assert _verdict_tier_for_property(p_statutory=S + 0.01, **kw) == "high_priority"
