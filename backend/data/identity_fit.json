@@ -2,11 +2,11 @@
  "fitted_at": "2026-12-05",
  "routes": {
   "licence": {
-   "k": 112,
-   "n": 151,
-   "rate": 0.7417,
-   "lo": 0.6665,
-   "hi": 0.8049,
+   "k": 81,
+   "n": 113,
+   "rate": 0.7168,
+   "lo": 0.6277,
+   "hi": 0.7917,
    "note": "Street View photo checks of licence findings: the house it lands on is not licensed."
   },
   "confirmed": {

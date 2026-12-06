@@ -30,6 +30,13 @@ Scenarios, and how each is scored:
    licensed HMO from the unlicensed large rentals around it
    (scripts/house_posterior_rejected.py).
 
+   The mixture is capped at NATIONAL_UNLICENSED_SHARE: with a home on the street that
+   could make the let legal, the advert is an unlicensed home no more often than
+   licensable HMOs nationally are unlicensed. Without the cap a licensed house's own
+   street-only advert scored 0.6 on a 150-home street (the placebo adverts of
+   scripts/run_placebos.py), because the fitted r, from a small Street View-selected
+   sample, treats every home on the street as a candidate HMO.
+
    A home is only plausible if it could hold the let: one whose EPC records fewer
    habitable rooms than the advert's bedrooms minus MAX_ROOMS_SHORTFALL is left out
    (licensed HMOs' EPCs record up to three rooms fewer than the licence, from
@@ -66,6 +73,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from landlord_radar.constants import NATIONAL_UNLICENSED_SHARE
 from landlord_radar.identity_fit import p_street_known as _p_street_known
 
 # Relative weight of a licensed home against a plausible unlicensed one, used only when
@@ -227,7 +235,17 @@ def street_identity(
     if competing_lets > 1:
         places = k if legal_places is None else max(k, int(legal_places))
         q_comp = min(q_comp, places / float(competing_lets))
-    p = p0 * (1.0 - q_comp)
+    q_unlicensed = 1.0 - q_comp
+    if scope != "door":
+        # With a home on the street that could make the let legal, the advert is an
+        # unlicensed home no more often than licensable HMOs in England are unlicensed:
+        # for every licensed HMO there are NATIONAL_UNLICENSED_SHARE / (1 - share) unlicensed
+        # ones, not one per other home on the street. r (fitted from a small sample of
+        # adverts whose house Street View or a photo found) would put a licensed house's
+        # own advert at 0.6 on a long street (run_placebos.py); the population rate
+        # favours the landlord, so it caps the mixture.
+        q_unlicensed = min(q_unlicensed, NATIONAL_UNLICENSED_SHARE)
+    p = p0 * q_unlicensed
     return round(min(0.98, max(0.02, p)), 4), "weaker_match"
 
 

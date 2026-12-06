@@ -85,8 +85,8 @@ def test_bayesian_street_identity_posterior_bounds_and_monotonicity():
     assert p_prov == 0.60
 
     # K>=1 shrinks monotonically as compliant alternatives increase
-    p_k1, st1 = bayesian_street_identity_posterior(0.80, 20, 1, scope="licence", r=8)
-    p_k4, st4 = bayesian_street_identity_posterior(0.80, 20, 4, scope="licence", r=8)
+    p_k1, st1 = bayesian_street_identity_posterior(0.80, 5, 1, scope="licence", r=8)
+    p_k4, st4 = bayesian_street_identity_posterior(0.80, 5, 4, scope="licence", r=8)
     assert st1 == "weaker_match" and st4 == "weaker_match"
     assert p_k4 < p_k1 < 0.80
 

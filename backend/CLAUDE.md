@@ -18,7 +18,20 @@ uv sync
 uv run pytest                    # must stay green
 uv run python scripts/demo.py    # end-to-end on synthetic fixtures
 uv run python scripts/run_audits.py --strict   # after every pipeline run, before publishing
+uv run python scripts/run_placebos.py --strict # end-to-end placebo adverts, before publishing
 ```
+
+`run_placebos.py` feeds adverts that are innocent by construction (licensed houses
+advertised within their licence, by street and with the number, let by room and whole;
+1-2 bed flats outside selective schemes; large lets in councils whose register we don't
+hold) to the real `run_openrent_pipeline.py` on a copy of the store, then exports,
+calibrates and sanitises the copy exactly as the site is. --strict fails if any placebo
+is published, or if the positive control (a real home not on its register, advertised
+with its number as a 7-bed room let) gets a licence finding less than half the time:
+without power, a clean placebo means nothing. `tests/test_placebos.py` is the synthetic
+version (every gate there has a positive control too, including that publication is
+reachable at all). A placebo may keep the prior (a street-only advert on a street with
+licences could be any house there) but never more than `NATIONAL_UNLICENSED_SHARE`.
 
 Routine update (Pi scrape -> live site), on master:
 
@@ -81,7 +94,12 @@ change and an explicit note in the commit message.
    `required_licences` deliberately returns nothing for an advert with no
    sharing signal, and `check_over_occupancy` applies a margin when occupancy
    was inferred from bedroom count rather than an explicit tenant cap. This
-   trades recall for precision on purpose.
+   trades recall for precision on purpose. A room let's bedrooms do count as
+   its occupants once let: the advertised room is empty when seen, but the
+   finding is about the home as the advert means to fill it (a 5-bed room let
+   needs a mandatory licence). Registers agree: where a council's room count
+   is bedrooms (Birmingham), 92% of licences permit exactly that many people.
+   (A one-person vacancy margin was tried on 5 Dec 2026 and reverted.)
 
 4. **Every flag carries a statute.** A flag without a citation is not
    actionable. `Flag.statute` is not optional in practice.
@@ -176,7 +194,10 @@ this note.
   end of its 95% interval. Separate lets by different landlords, live at the same time,
   can't all sit in the K legal homes, so each is capped at K / M (`street_lets`). A
   licence holder with the advertiser's name weights that home up (`R_HOLDER_MATCH`,
-  hand-set). The export records the identity before the sweep (`street_sweep.p_street`)
+  hand-set). With any home on the street that could make the let legal, the mixture
+  is capped at `NATIONAL_UNLICENSED_SHARE` (6 Dec 2026: the end-to-end placebos found a
+  licensed house's own street-only advert at 0.54, high priority, on a 150-home street;
+  the fitted r treats every home as a candidate HMO). The export records the identity before the sweep (`street_sweep.p_street`)
   so calibration applies the sweep once; it was applied twice before 5 Dec 2026. The
   rule for which homes could make a let legal is `street_identity.street_alternatives`
   (one house clearing any one finding counts); the old triage copies are gone. The fit

@@ -24,16 +24,26 @@ def test_no_compliant_home_depends_on_the_street_not_its_length():
     assert street_identity(0.6, 2, 0, is_provisional=True)[0] == 0.6
 
 
-def test_street_length_now_matters_when_a_home_is_licensed():
+def test_street_length_matters_up_to_the_national_unlicensed_share():
+    from landlord_radar.constants import NATIONAL_UNLICENSED_SHARE as S
+
     short, _ = street_identity(0.96, 3, 1, r=8)
     long_, _ = street_identity(0.96, 60, 1, r=8)
-    assert short < 0.3 < long_  # 2 unlicensed vs 59 unlicensed homes against one licensed
-    # 59 / (59 + 8) of 0.96
-    assert long_ == pytest.approx(0.96 * 59 / 67, abs=1e-3)
+    assert short == pytest.approx(0.96 * 2 / 10, abs=1e-3)  # 2 unlicensed homes against one licensed
+    # 59 / (59 + 8) would be 0.85 of the street; with a licensed home that could be the
+    # advert, no more than licensable HMOs are unlicensed nationally.
+    assert long_ == pytest.approx(0.96 * S, abs=1e-3)
+
+
+def test_a_licensed_houses_own_advert_on_a_long_street_is_never_more_than_the_prior():
+    from landlord_radar.constants import NATIONAL_UNLICENSED_SHARE as S
+
+    for n in (2, 10, 150, 1000):
+        assert street_identity(0.99, n, 1, r=1)[0] <= 0.99 * S + 1e-4
 
 
 def test_a_larger_r_favours_the_landlord():
-    assert street_identity(0.96, 30, 1, r=20)[0] < street_identity(0.96, 30, 1, r=4)[0]
+    assert street_identity(0.96, 3, 1, r=20)[0] < street_identity(0.96, 3, 1, r=4)[0]
 
 
 def test_door_scope_weighs_homes_evenly():
@@ -41,15 +51,18 @@ def test_door_scope_weighs_homes_evenly():
 
 
 def test_holder_match_lowers_identity():
-    base, _ = street_identity(0.96, 30, 1, r=8)
-    matched, _ = street_identity(0.96, 30, 1, r=8, holder_matches=1)
+    base, _ = street_identity(0.96, 3, 1, r=8)
+    matched, _ = street_identity(0.96, 3, 1, r=8, holder_matches=1)
     assert matched < base / 2
 
 
 def test_competing_lets_cap_the_chance_of_being_the_legal_one():
     alone, _ = street_identity(0.96, 3, 1, r=8)  # alone it is probably the licensed home
     two, _ = street_identity(0.96, 3, 1, r=8, competing_lets=2)
-    assert alone < 0.2 and two == pytest.approx(0.96 * 0.5, abs=1e-3)
+    from landlord_radar.constants import NATIONAL_UNLICENSED_SHARE as S
+
+    # Two lets for one legal home: one is unlicensed (0.5 each), capped at the prior.
+    assert alone < 0.2 and two == pytest.approx(0.96 * min(0.5, S), abs=1e-3)
 
 
 def test_plausible_keeps_unknown_sizes_and_allows_a_shortfall():

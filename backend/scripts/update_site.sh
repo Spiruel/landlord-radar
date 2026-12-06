@@ -20,6 +20,8 @@
 #                                           frontend/api/v1 (the static API) and pruning unreferenced sv_assets
 #   4. run_audits.py --strict               gate: a failing audit stops the publish (CLAUDE.md);
 #                                           also writes frontend/audits.json for the About page
+#      run_placebos.py --strict             innocent-by-construction adverts through the real pipeline,
+#                                           on a copy of the store: none may publish or be accused
 #   5. commit frontend/api, sv_assets, audits.json, backend/docs and push to origin master
 #
 # Must be run on master with a clean tree for the published paths: data committed on a
@@ -87,6 +89,7 @@ fi
 
 step "4. Audits (strict)"
 uv run python scripts/run_audits.py --strict
+uv run python scripts/run_placebos.py --strict
 
 step "5. Publish"
 cd "$REPO"
