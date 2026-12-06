@@ -2359,6 +2359,12 @@ def verify_listing_via_streetview(
         # The houses compared with the advert photo; none when Street View has no image of
         # the suggested house, and the street sweep below then widens from nothing.
         houses: list[dict[str, Any]] = []
+        # The suggested house, set below when Street View has an image of it; the street
+        # sweep reads these to tell the suggested house from the others.
+        target_door: int | None = top_ray.epc_primary_number if top_ray is not None else None
+        target_uprn: str | None = top_ray.uprn if top_ray is not None else None
+        self_door: int | None = target_door
+        self_street: str | None = None
         seeds: list[CandidateSeed] = []
         trained: dict[str, Any] | None = None
         target_sim_breakdown: FrontageSimilarityBreakdown | None = None
