@@ -63,9 +63,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from landlord_radar.audits import STATUTORY_KINDS, wilson  # noqa: E402
-from landlord_radar.constants import NATIONAL_UNLICENSED_SHARE  # noqa: E402
+from landlord_radar.constants import (  # noqa: E402
+    NATIONAL_UNLICENSED_SHARE,
+    REGISTER_MAX_AGE_DAYS,
+    REGISTER_MAX_EFFECTIVE_AGE_DAYS,
+)
 from landlord_radar.licensing import load_designations  # noqa: E402
 from landlord_radar.normalise import normalise_address  # noqa: E402
+from landlord_radar.register_staleness import load_fit  # noqa: E402
 from landlord_radar.schema import SchemeType  # noqa: E402
 
 STORE = ROOT / "data" / "landlord_radar.duckdb"
@@ -251,10 +256,21 @@ def sample(conn, per_council: int, seed: int) -> list[dict]:
     fg_streets = {(s, o) for s, o in conn.execute(
         "SELECT DISTINCT street_key, postcode_outward FROM epc_records "
         "WHERE current_band IN ('F', 'G') AND street_key IS NOT NULL AND postcode_outward IS NOT NULL").fetchall()}
-    stale_councils = {
-        c for c, sd in conn.execute("SELECT council, max(snapshot_date) FROM registers GROUP BY 1").fetchall()
-        if sd is not None and (today - (sd.date() if hasattr(sd, "date") else sd)).days > 180
-    }
+    stale_fit = load_fit().get("councils") or {}
+    stale_councils = set()
+    for c, sd in conn.execute("SELECT council, max(snapshot_date) FROM registers GROUP BY 1").fetchall():
+        snap_d = sd.date() if hasattr(sd, "date") else sd
+        if snap_d is not None and (today - snap_d).days > REGISTER_MAX_AGE_DAYS:
+            stale_councils.add(c)
+            continue
+        eff_raw = (stale_fit.get(c) or {}).get("effective_date")
+        if eff_raw:
+            try:
+                eff_d = dt.date.fromisoformat(str(eff_raw)[:10])
+                if (today - eff_d).days > REGISTER_MAX_EFFECTIVE_AGE_DAYS:
+                    stale_councils.add(c)
+            except ValueError:
+                pass
     for council in councils:
         districts = [o for c, o, _ in reg_districts if c == council]
         if not districts:
@@ -281,13 +297,13 @@ def sample(conn, per_council: int, seed: int) -> list[dict]:
                           and (sk, ow, num) not in licensed_numbers)
             if council in stale_councils and unlicensed and n_stale < 10:
                 rows.append({**base, "kind": "stale_register_advert", "beds": 7, "room": True,
-                             "truth": f"register >180d stale for {council}"})
+                             "truth": f"register >180d snapshot or >365d effective date for {council}"})
                 n_stale += 1
-            if unlicensed and (sk, ow) not in used_lic_streets and n_num < per_council:
+            if council not in stale_councils and unlicensed and (sk, ow) not in used_lic_streets and n_num < per_council:
                 rows.append({**base, "kind": "unlicensed_numbered", "beds": 7, "room": True,
                              "truth": "not on the register by UPRN or address"})
                 n_num += 1
-            if (sk, ow) not in licensed_streets and n_st < per_council:
+            if council not in stale_councils and (sk, ow) not in licensed_streets and n_st < per_council:
                 rows.append({**base, "kind": "unlicensed_street_only", "beds": 7, "room": True,
                              "truth": "no licence on the street"})
                 n_st += 1
