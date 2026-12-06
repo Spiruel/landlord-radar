@@ -271,6 +271,7 @@ def load_epc_csv(
     filtered_query = f"SELECT * FROM ({query}) {where_clause}"
     return _build_epc_load_from_duckdb(
         conn, filtered_query, min_score=min_score, source_label=path.name, show_progress=show_progress,
+        unfiltered_query=query if where_clause else None,
     )
 
 
@@ -302,9 +303,14 @@ def _build_epc_load_from_duckdb(
     min_score: float,
     source_label: str,
     show_progress: bool = False,
+    unfiltered_query: str | None = None,
 ) -> EpcLoad:
     sample_df = conn.query(f"SELECT * FROM ({query}) LIMIT 1000").df()
     sample_df.columns = [str(c).strip() for c in sample_df.columns]
+    empty_filtered = sample_df.empty and unfiltered_query is not None
+    if empty_filtered:
+        sample_df = conn.query(f"SELECT * FROM ({unfiltered_query}) LIMIT 200").df()
+        sample_df.columns = [str(c).strip() for c in sample_df.columns]
 
     mapping = infer_columns(
         sample_df,
@@ -319,6 +325,8 @@ def _build_epc_load_from_duckdb(
         raise ValueError(f"No certificate identifier column found in {source_label}:\n{mapping.report()}")
     if "address" not in mapping.mapping:
         raise ValueError(f"No address column found in {source_label}:\n{mapping.report()}")
+    if empty_filtered:
+        return EpcLoad(records=[], mapping=mapping, stats=NormalisationStats())
 
     m = mapping.mapping
     stats = NormalisationStats()
@@ -455,6 +463,7 @@ def load_epc_directory(
     return _build_epc_load_from_duckdb(
         conn, filtered_query, min_score=min_score, source_label=f"{len(paths)} file(s) in {dir_path}",
         show_progress=show_progress,
+        unfiltered_query=query if where_clause else None,
     )
 
 

@@ -395,15 +395,18 @@ def main() -> None:
     console.print("\n[bold]EPC data[/bold]")
     listing_postcodes = {l.address.postcode_outward for l in listings if l.address.postcode_outward}
     if args.epc_csv:
-        cached_pcs = (
-            set()
-            if args.force_epc_reload
-            else {
+        if args.force_epc_reload:
+            cached_pcs: set[str] = set()
+        else:
+            cached_pcs = {
                 r[0]
-                for r in conn.execute("SELECT DISTINCT postcode_outward FROM epc_records").fetchall()
+                for r in conn.execute(
+                    "SELECT DISTINCT postcode_outward FROM epc_records WHERE postcode_outward IS NOT NULL "
+                    "UNION "
+                    "SELECT postcode_outward FROM epc_scanned_outwards WHERE postcode_outward IS NOT NULL"
+                ).fetchall()
                 if r[0]
             }
-        )
         missing_pcs = listing_postcodes - cached_pcs
         if missing_pcs:
             console.print(
@@ -415,6 +418,14 @@ def main() -> None:
             else:
                 epc_load = load_epc_csv(args.epc_csv, postcode_outward=missing_pcs, show_progress=True)
             n_cached = upsert_epc_records(conn, epc_load.records)
+            counts_by_pc: dict[str, int] = {pc: 0 for pc in missing_pcs}
+            for rec in epc_load.records:
+                if rec.address.postcode_outward in counts_by_pc:
+                    counts_by_pc[rec.address.postcode_outward] += 1
+            conn.executemany(
+                "INSERT OR REPLACE INTO epc_scanned_outwards (postcode_outward, n_records) VALUES (?, ?)",
+                sorted(counts_by_pc.items()),
+            )
             console.print(
                 f"Parsed {len(epc_load.records)} EPC record(s) "
                 f"(pre-filtered to {len(missing_pcs)} missing postcode area(s)); "

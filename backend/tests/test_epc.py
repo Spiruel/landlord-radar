@@ -275,3 +275,30 @@ def test_street_level_epc_context_returns_none_off_street():
     index, by_key = build_epc_index(records)
     match = street_level_epc_context(index, by_key, normalise_address("1 Other Road, Bristol, BS1 1AA"))
     assert match is None
+
+
+def test_load_epc_zero_row_postcode_filter_returns_empty_not_column_error(tmp_path):
+    """Filtering a valid EPC CSV or directory to a non-existent postcode outward (0 rows)
+    should validate schema against the unfiltered source and return 0 records cleanly, while
+    still rejecting CSVs missing the identifier column."""
+    from landlord_radar.epc import load_epc_directory
+
+    rows = (
+        "EPC0000000001,100000000001,12 Example Road,LS6 1AA,D,5,85.4,House,Semi-Detached,15/03/2022,Rented (private)\n"
+        "EPC0000000002,100000000002,14 Example Road,LS6 1AA,C,4,72.1,Flat,End-Terrace,01/06/2021,Owner-occupied\n"
+        "EPC0000000003,100000000003,16 Example Road,LS6 1AA,B,3,60.0,Flat,Mid-Terrace,10/02/2020,Owner-occupied\n"
+        "EPC0000000004,100000000004,18 Example Road,LS6 1AA,E,6,110.2,House,Detached,05/09/2023,Rented (social)\n"
+    )
+    csv_path = tmp_path / "certificates-2026.csv"
+    csv_path.write_text(CSV_HEADER + rows)
+    load_single = load_epc_csv(csv_path, postcode_outward={"ZZ99"})
+    assert load_single.records == []
+    assert "lmk_key" in load_single.mapping.mapping
+
+    load_dir = load_epc_directory(tmp_path, postcode_outward={"ZZ99"})
+    assert load_dir.records == []
+
+    bad = tmp_path / "bad.csv"
+    bad.write_text("Address1,Postcode\n12 Example Road,LS6 1AA\n")
+    with pytest.raises(ValueError, match="No certificate identifier column"):
+        load_epc_csv(bad, postcode_outward={"ZZ99"})

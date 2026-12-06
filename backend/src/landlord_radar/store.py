@@ -142,6 +142,12 @@ CREATE TABLE IF NOT EXISTS epc_records (
     loaded_at TIMESTAMP DEFAULT current_timestamp
 );
 
+CREATE TABLE IF NOT EXISTS epc_scanned_outwards (
+    postcode_outward TEXT PRIMARY KEY,
+    n_records INTEGER,
+    scanned_at TIMESTAMP DEFAULT current_timestamp
+);
+
 -- OS Open UPRN points (uprn.load_uprn_csv's output), cached the same way
 -- epc_records caches epc.load_epc_csv's - reference data with a natural
 -- key, so a run only ever re-scans the real ~41.6M-row/~2.3GB national CSV
