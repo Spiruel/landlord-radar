@@ -946,3 +946,50 @@ def test_street_view_weighs_only_the_measured_chance_the_home_was_among_those_vi
         {"door": d, "posterior": 0.2, "licensed": True, "epc_band": "D"} for d in (1, 3, 5, 7, 9)]}}
     p2, _ = cal._view_set_posterior(lic, p_old=0.32, p_known=0.95, requirement="unlicensed")
     assert abs(p2 - (1 - 0.95 * 0.9) * 0.32) < 1e-3  # the upper end: viewed houses all licensed
+
+
+def _lic_flag(p=0.6):
+    return {"kind": "no_licence_mandatory", "label": "Unlicensed Large HMO (5+ Sharers)", "category": "statutory",
+            "scope": "licence", "status": "active", "p_joint": p}
+
+
+def test_likely_illegal_detail_names_the_street_route():
+    from landlord_radar.calibration import tier_detail
+
+    note = "Checked all 158 building(s) on Capworth St. 0 buildings could clear any of the flagged criteria."
+    t = tier_detail("likely_illegal", p_statutory=0.5048, active_flags=[_lic_flag(0.5048)], sv_status="refuted_wrong_uprn",
+                    street_alt="stronger_match", street_note=note,
+                    register_snapshot_date="2026-08-05", seen_date="2026-12-06")
+    assert t.startswith("50% likely to break the law (50%+ needed).")
+    assert "our copy is from 5 August 2026, 123 days before the check" in t
+    assert "No home on Capworth St could make the let legal: all 158 buildings were checked." in t
+    assert "Street View" not in t and "75%" not in t
+
+
+def test_likely_illegal_detail_names_the_street_view_route():
+    from landlord_radar.calibration import tier_detail
+
+    door = {"kind": "mees_breach", "label": "EPC band F/G", "category": "statutory", "scope": "door",
+            "status": "active", "p_joint": 0.8}
+    t = tier_detail("likely_illegal", p_statutory=0.8, active_flags=[door], sv_status="confirmed_match",
+                    street_alt="exempt_sv_confirmed", street_note=None)
+    assert "Street View matched the advert's photo to the house." in t
+    assert "from the house's own records" in t and "No home on" not in t
+
+
+def test_high_priority_detail_says_why_it_is_not_likely_illegal():
+    from landlord_radar.calibration import tier_detail
+
+    low = tier_detail("high_priority", p_statutory=0.35, active_flags=[_lic_flag(0.35)], sv_status=None,
+                      street_alt="stronger_match", street_note="Checked all 12 building(s) on Elm Rd. 0 ...")
+    assert "above the 28%" in low and "below the 50% needed for Likely Illegal" in low
+    open_street = tier_detail("high_priority", p_statutory=0.6, active_flags=[_lic_flag(0.6)], sv_status=None,
+                              street_alt="weaker_match", street_note=None)
+    assert "Street View hasn't confirmed the house and some home on the street could make the let legal" in open_street
+
+
+def test_tier_detail_falls_back_without_a_statutory_finding():
+    from landlord_radar.calibration import TIER_META, tier_detail
+
+    assert tier_detail("high_priority", p_statutory=0.0, active_flags=[], sv_status=None, street_alt=None,
+                       street_note=None) == TIER_META["high_priority"]["detail"]

@@ -237,14 +237,14 @@ TIER_RANK: dict[str, int] = {
 TIER_META: dict[str, dict[str, str]] = {
     "likely_illegal": {
         "label": "Likely Illegal",
-        "detail": "A legal finding about the home at 75%+ (a missing licence on a register under 180 days old, or one "
+        "detail": "A legal finding about the home at 50%+ (a missing licence on a register under 180 days old, or one "
                   "from the house's own records), with the house confirmed by Street View or no home on the street "
                   "that could make the let legal",
     },
     "high_priority": {
         "label": "High Priority",
-        "detail": "A legal finding at 50%+, or a supporting finding at 60%+ about a house 85%+ certain, backed by "
-                  "another finding",
+        "detail": "A legal finding above 28%, the share of licensable HMOs in England that are unlicensed, or a "
+                  "supporting finding at 60%+ about a house 85%+ certain, backed by another finding",
     },
     "needs_review": {
         "label": "Needs Verification",
@@ -1372,6 +1372,11 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
     p["top_p_breach"] = round(p_br_top_active, 4)
     p["verdict_tier"] = verdict_tier
     p["verdict_label"] = TIER_META[verdict_tier]["label"]
+    p["tier_detail"] = tier_detail(
+        verdict_tier, p_statutory=p_statutory, active_flags=active_flags, sv_status=sv_status,
+        street_alt=street_alt, street_note=p.get("street_alternative_note"),
+        register_snapshot_date=p.get("register_snapshot_date"), seen_date=audit_date,
+    )
     p["severity"] = "strong" if verdict_tier in ("likely_illegal", "high_priority") else "review"
     p["detected_at"] = audit_date
     p["freshness_factor"] = freshness_factor
@@ -1465,6 +1470,73 @@ PUBLISH_MIN_P_STATUTORY = 0.50
 # end-to-end placebo adverts (scripts/run_placebos.py) gate that no licensed house does.
 HIGH_PRIORITY_MIN_P_STATUTORY = NATIONAL_UNLICENSED_SHARE
 PUBLISHED_TIERS: tuple[str, ...] = ("likely_illegal", "high_priority")
+
+
+def _fmt_day(iso: Any) -> str | None:
+    try:
+        d = dt.date.fromisoformat(str(iso)[:10])
+    except ValueError:
+        return None
+    return f"{d.day} {d.strftime('%B %Y')}"
+
+
+def tier_detail(
+    tier: str,
+    *,
+    p_statutory: float,
+    active_flags: list[dict[str, Any]],
+    sv_status: str | None,
+    street_alt: str | None,
+    street_note: str | None,
+    register_snapshot_date: Any = None,
+    seen_date: Any = None,
+) -> str:
+    """Why this property is in its tier, in words: which finding, how strong, and, for
+    Likely Illegal, which of the two ways of pinning the house down applied (a Street View
+    match, or no home on the street that could make the let legal). Falls back to the
+    tier's general description."""
+    generic = TIER_META.get(tier, {}).get("detail", "")
+    statutory = [f for f in active_flags
+                 if f.get("category") == "statutory" and f.get("status") == "active" and float(f.get("p_joint") or 0) > 0]
+    top = max(statutory, key=lambda f: float(f.get("p_joint") or 0), default=None)
+    if tier not in ("likely_illegal", "high_priority") or top is None or p_statutory <= HIGH_PRIORITY_MIN_P_STATUTORY:
+        return generic
+    pct = f"{round(p_statutory * 100)}%"
+    label = str(top.get("label") or top.get("kind") or "a legal finding")
+    if top.get("scope") == "licence":
+        reg = _fmt_day(register_snapshot_date)
+        age = None
+        try:
+            age = (dt.date.fromisoformat(str(seen_date)[:10]) - dt.date.fromisoformat(str(register_snapshot_date)[:10])).days
+        except (TypeError, ValueError):
+            pass
+        finding = f"{label}: not on the council's register" + (
+            f" (our copy is from {reg}{f', {age} days before the check' if age is not None and age >= 0 else ''})"
+            if reg else "")
+    else:
+        finding = f"{label}, from the house's own records"
+    m = _SWEEP_CHECKED_RE.search(street_note or "")
+    n_checked = int(m.group(1)) if m else None
+    street = re.search(r"building\(s\) on (.+?)\.\s", street_note or "")
+    street_name = street.group(1) if street else "the street"
+    if sv_status == "confirmed_match":
+        route = "Street View matched the advert's photo to the house."
+    elif street_alt == "stronger_match":
+        route = (f"No home on {street_name} could make the let legal"
+                 + (f": all {n_checked} buildings were checked." if n_checked else "."))
+    else:
+        route = None
+    if tier == "likely_illegal":
+        return f"{pct} likely to break the law (50%+ needed). {finding}. {route or ''}".strip()
+    why_not = (
+        "below the 50% needed for Likely Illegal" if p_statutory < PUBLISH_MIN_P_STATUTORY
+        else "not Likely Illegal because Street View hasn't confirmed the house and some home on the street "
+             "could make the let legal" if route is None
+        else "not Likely Illegal because the finding behind it isn't strong enough on its own"
+    )
+    return (f"{pct} likely to break the law: above the {round(NATIONAL_UNLICENSED_SHARE * 100)}% of licensable HMOs "
+            f"in England that are unlicensed, "
+            f"{why_not}. {finding}." + (f" {route}" if route else ""))
 
 
 def _verdict_tier_for_property(
@@ -1658,6 +1730,12 @@ def apply_landlord_correlation_prior(
                     p["top_p_breach"] = round(float(top_active["p_breach"]), 4)
                 p["verdict_tier"] = new_tier
                 p["verdict_label"] = TIER_META[new_tier]["label"]
+                p["tier_detail"] = tier_detail(
+                    new_tier, p_statutory=p_statutory, active_flags=scored_active,
+                    sv_status=(p.get("sv_verification") or {}).get("status"),
+                    street_alt=p.get("street_alternative_status"), street_note=p.get("street_alternative_note"),
+                    register_snapshot_date=p.get("register_snapshot_date"), seen_date=p.get("detected_at"),
+                )
                 p["severity"] = "strong" if new_tier in ("likely_illegal", "high_priority") else "review"
 
                 if is_other_strong and p_calibrated > p_cal_before + 0.005:

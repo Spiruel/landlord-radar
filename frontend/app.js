@@ -1934,7 +1934,7 @@
           <span>${esc(tierLabel)}</span>
           <span>${pct(p.p_calibrated)} confident</span>
         </div>
-        <p>${esc((state.data.tier_meta && state.data.tier_meta[tier] && state.data.tier_meta[tier].detail) || "")}</p>
+        <p>${esc(p.tier_detail || (state.data.tier_meta && state.data.tier_meta[tier] && state.data.tier_meta[tier].detail) || "")}</p>
       </div>
 
       ${addressSectionHtml(p)}
