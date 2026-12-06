@@ -2356,6 +2356,9 @@ def verify_listing_via_streetview(
 
         is_confirmed_frontage = False
         house_views: list[SweepFrontage] = []
+        # The houses compared with the advert photo; none when Street View has no image of
+        # the suggested house, and the street sweep below then widens from nothing.
+        houses: list[dict[str, Any]] = []
         seeds: list[CandidateSeed] = []
         trained: dict[str, Any] | None = None
         target_sim_breakdown: FrontageSimilarityBreakdown | None = None
