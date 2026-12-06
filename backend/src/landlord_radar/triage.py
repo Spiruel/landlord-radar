@@ -523,7 +523,7 @@ def check_mees_epc(
             listing_id=listing.listing_id,
             kind=FlagKind.MEES_BREACH,
             p_identity=p_identity if p_identity is not None else (0.95 if epc.uprn else 0.75),
-            p_breach=0.65,
+            p_breach=0.85 if exempt_uprns is not None else 0.65,
             severity=Severity.STRONG,
             evidence=evidence,
             geo_matched=geo_matched,
@@ -1236,6 +1236,7 @@ def street_level_discrepancy_flags(
     portfolio_holders: set[str] | None = None,
     agent_risk_weight: float = 0.0,
     street_gazetteer: set[str] | None = None,
+    epc_index: "AddressIndex | None" = None,
     max_stale_days: int = 180,
     first_seen_by_id: dict[str, dt.date] | None = None,
     sibling_sharing_by_id: dict[str, tuple[str, float]] | None = None,
@@ -1368,6 +1369,10 @@ def street_level_discrepancy_flags(
             and listing.address.street_key not in street_gazetteer
         ):
             continue
+        if epc_index is not None and not epc_index.has_street(listing.address):
+            continue
+        if pin_agrees(getattr(listing, "street_pin_m", None)) is False:
+            continue
         reqs = required_licences(
             listing,
             designations,
@@ -1453,10 +1458,11 @@ def street_level_discrepancy_flags(
             days_stale = max((_effective_seen(l) - snap_date).days for l in deduped)
             if days_stale > 0:
                 is_stale_gt = True
-                discount = mandatory_staleness_discount(days_stale, max_stale_days=max_stale_days)
+                # Leave p_identity un-discounted here; calibration prices post-snapshot temporal lag
+                # via register_staleness.still_unlicensed so staleness is never double-counted.
                 stale_note = (
                     f" Register snapshot ({snap_date.isoformat()}) is "
-                    f"{days_stale} day(s) old; discounted accordingly."
+                    f"{days_stale} day(s) old; temporal hazard priced in calibration."
                 )
 
         weighted: list[tuple[Listing, float, int]] = []

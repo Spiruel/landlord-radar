@@ -81,9 +81,16 @@ def _matches(text: str, patterns: list[tuple[str, str]]) -> list[str]:
 
 def check_prohibited_fees(listing: Listing) -> list[Flag]:
     text = listing.description
-    if any(re.search(p, text, re.IGNORECASE) for p in _FEE_EXCLUSIONS):
-        return []
-    hits = _matches(text, _PROHIBITED_FEE_PATTERNS)
+    clauses = [c for c in re.split(r"(?:[.;!\n]|(?<!\d)\.(?!\d))+", text) if c.strip()]
+    filtered_clauses = [
+        c for c in clauses
+        if not any(re.search(p, c, re.IGNORECASE) for p in _FEE_EXCLUSIONS)
+    ]
+    hits: list[str] = []
+    for clause in filtered_clauses:
+        for h in _matches(clause, _PROHIBITED_FEE_PATTERNS):
+            if h not in hits:
+                hits.append(h)
     if not hits:
         return []
     return [

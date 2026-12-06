@@ -5803,15 +5803,16 @@ def build_site_payload(
                         include_selective=sel_only,
                     )
             # Every house Street View viewed, re-checked against the current register.
+            # Selective licences included consistently with street_identity.licence_counts and door_any_licence.
             if sv and sv.get("candidate_cluster") and prop.get("postcode_outward"):
                 refresh_candidate_licences(
-                    conn, sv, prop.get("postcode_outward"), include_selective=sel_only,
+                    conn, sv, prop.get("postcode_outward"), include_selective=True,
                 )
             # Houses next door that a confirmed match's advert photo could also show.
             if sv and sv.get("status") == "confirmed_match":
                 vs = view_set(
                     conn, sv, prop.get("street_key"), prop.get("postcode_outward"),
-                    include_selective=sel_only,
+                    include_selective=True,
                 )
                 if vs:
                     sv["view_set"] = vs
@@ -6173,8 +6174,35 @@ def publish_site_from_store(
                            site_rel=f"api/{API_VERSION}/registers")
     # Glow overlays marking where the advert photo and Street View look alike.
     from landlord_radar.similarity_map import add_match_regions
+    from landlord_radar.evidence_archive import archive_public_evidence, file_sha256
+    import yaml
 
     add_match_regions(pub, docs)
+    backend_root = Path(__file__).resolve().parents[2]
+    reg_hashes: dict[str, str] = {}
+    manifest_path = backend_root / "data" / "registers_manifest.yaml"
+    if docs.resolve().parent == backend_root.resolve() and manifest_path.exists():
+        reg_rows = (yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}).get("registers") or []
+        for row in reg_rows:
+            c_name = row.get("council")
+            rel_p = row.get("path")
+            if c_name and rel_p:
+                digest = file_sha256(backend_root / "data" / str(rel_p))
+                if digest:
+                    reg_hashes[str(c_name)] = digest
+    archive_dir = (
+        backend_root / "data" / "evidence_archive"
+        if docs.resolve().parent == backend_root.resolve()
+        else public.parent / "_evidence_archive"
+    )
+    raw_by_id = {str(p.get("listing_id")): p for p in (raw.get("properties") or []) if p.get("listing_id")}
+    archive_public_evidence(
+        pub.get("properties") or [],
+        raw_by_id=raw_by_id,
+        register_hashes=reg_hashes,
+        out_dir=archive_dir,
+        archived_at=pub.get("generated_at"),
+    )
     public.parent.mkdir(parents=True, exist_ok=True)
     public.write_text(json.dumps(pub, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     write_static_api(pub, api)

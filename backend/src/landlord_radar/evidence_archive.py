@@ -93,12 +93,27 @@ def archive_public_evidence(
     out_dir: Path,
     archived_at: str | None = None,
 ) -> dict[str, Any]:
-    """Write per-property canonical JSON snapshots and ``manifest.json`` to ``out_dir``."""
+    """Write canonical JSON snapshots, append-only history, and ``manifest.json`` to ``out_dir``."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    hist_dir = out_dir / "history"
+    hist_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = out_dir / "manifest.json"
+    prev_manifest: dict[str, Any] = {}
+    if manifest_path.exists():
+        try:
+            prev_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception:
+            prev_manifest = {}
+
     ts = archived_at or dt.datetime.now(dt.timezone.utc).isoformat()
     raw_lookup = raw_by_id or {}
     reg_lookup = register_hashes or {}
-    manifest_entries: dict[str, dict[str, Any]] = {}
+    manifest_entries: dict[str, dict[str, Any]] = dict(prev_manifest.get("entries") or {})
+    history: list[dict[str, Any]] = list(prev_manifest.get("history") or [])
+    last_digest_by_id: dict[str, str] = {}
+    for item in history:
+        if item.get("listing_id") and item.get("evidence_sha256"):
+            last_digest_by_id[str(item["listing_id"])] = str(item["evidence_sha256"])
 
     for prop in props:
         lid = str(prop.get("listing_id") or "")
@@ -112,21 +127,30 @@ def archive_public_evidence(
             register_sha256=reg_hash,
             archived_at=ts,
         )
+        digest = snap["evidence_sha256"]
         snap_path = out_dir / f"{lid}.json"
-        snap_path.write_text(json.dumps(snap, sort_keys=True, ensure_ascii=False, indent=2))
-        prop["evidence_sha256"] = snap["evidence_sha256"]
+        snap_path.write_text(json.dumps(snap, sort_keys=True, ensure_ascii=False, indent=2), encoding="utf-8")
+        hist_path = hist_dir / f"{lid}_{digest[:12]}.json"
+        if not hist_path.exists():
+            hist_path.write_text(json.dumps(snap, sort_keys=True, ensure_ascii=False, indent=2), encoding="utf-8")
+        prop["evidence_sha256"] = digest
         prop["evidence_archived_at"] = ts
-        manifest_entries[lid] = {
-            "evidence_sha256": snap["evidence_sha256"],
+        entry = {
+            "evidence_sha256": digest,
             "archived_at": ts,
             "register_sha256": reg_hash,
             "verdict_tier": prop.get("verdict_tier"),
         }
+        manifest_entries[lid] = entry
+        if last_digest_by_id.get(lid) != digest:
+            history.append({"listing_id": lid, **entry})
+            last_digest_by_id[lid] = digest
 
     manifest = {
         "generated_at": ts,
         "count": len(manifest_entries),
         "entries": manifest_entries,
+        "history": history,
     }
-    (out_dir / "manifest.json").write_text(json.dumps(manifest, sort_keys=True, ensure_ascii=False, indent=2))
+    manifest_path.write_text(json.dumps(manifest, sort_keys=True, ensure_ascii=False, indent=2), encoding="utf-8")
     return manifest

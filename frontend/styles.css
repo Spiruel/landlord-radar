@@ -196,6 +196,17 @@ a {
   border-color: var(--accent);
 }
 
+html[data-theme="dark"] .btn.primary {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .btn.btn-ghost {
   background: transparent;
   color: var(--text-2);
@@ -346,6 +357,7 @@ a {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -358,6 +370,7 @@ a {
 .list-meta-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -1716,6 +1729,11 @@ a {
     grid-template-columns: 1fr;
   }
 
+  .input-ctrl,
+  .select-ctrl {
+    font-size: 16px;
+  }
+
   .mobile-tabbar {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -1753,7 +1771,7 @@ a {
   border-radius: 999px;
   font-size: 0.77rem;
   font-weight: 700;
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow);
   z-index: 4000;
   opacity: 0;
   pointer-events: none;
@@ -1972,6 +1990,8 @@ a {
 .aud-items li span { display: inline-block; width: 1.1em; font-weight: 700; }
 .aud-items li.ok span { color: var(--ok); }
 .aud-items li.bad span { color: var(--illegal); }
+.aud-items li.untested { color: var(--text-2); }
+.aud-items li.untested span { color: var(--text-2); }
 .aud-items em { color: var(--text-2); font-style: normal; }
 .aud-how summary { cursor: pointer; font-size: 0.74rem; color: var(--accent); }
 .aud-how p { margin: 4px 0 0; }

@@ -22,9 +22,9 @@ from uidgen.data import adjectives as _UIDGEN_ADJECTIVES, nouns as _UIDGEN_NOUNS
 
 from landlord_radar.constants import NATIONAL_UNLICENSED_SHARE, REGISTER_MAX_AGE_DAYS, p_unlicensed_given_not_found
 from landlord_radar.normalise import display_address, display_street, normalise_address
-from landlord_radar.identity_fit import identity_cap
+from landlord_radar.identity_fit import identity_bounds, identity_cap
 from landlord_radar.register_staleness import still_unlicensed
-from landlord_radar.street_identity import fitted_view_set, street_identity
+from landlord_radar.street_identity import fitted_r, fitted_view_set, street_identity
 from landlord_radar.sv_assets import public_door_run, short_house_label
 
 PRS_EXEMPTIONS_URL = "https://www.view-energy-efficiency-exemptions.service.gov.uk/"
@@ -575,14 +575,15 @@ def vision_cluster_identity(
 
 
 def _view_set_posterior(sv: dict[str, Any], *, p_old: float, p_known: float,
-                        requirement: str) -> tuple[float, str] | None:
+                        requirement: str, licensed_prior_weight: float = 1.0) -> tuple[float, str] | None:
     """vision_posterior_identity with m, the chance the home is among the houses viewed,
     measured rather than assumed: p_known (the street, or the house, is right) times the
     share of adverts whose house their own photos show to be in the viewed set
     (street_identity.fitted_view_set). p is linear in m, so the lower of the two results
     at the interval's ends is the one that favours the landlord."""
     lo, _, hi = fitted_view_set()
-    outs = [vision_posterior_identity(sv, p_old=p_old, p_in_set=p_known * m, requirement=requirement)
+    outs = [vision_posterior_identity(sv, p_old=p_old, p_in_set=p_known * m,
+                                      requirement=requirement, licensed_prior_weight=licensed_prior_weight)
             for m in (lo, hi)]
     outs = [o for o in outs if o is not None]
     return min(outs, key=lambda o: o[0]) if outs else None
@@ -590,24 +591,15 @@ def _view_set_posterior(sv: dict[str, Any], *, p_old: float, p_known: float,
 
 def vision_posterior_identity(
     sv: dict[str, Any], *, p_old: float, p_in_set: float, requirement: str,
+    licensed_prior_weight: float = 1.0,
 ) -> tuple[float, str] | None:
     """Identity from Street View's photo-match probabilities over every house it viewed.
 
     Street View often can't pick one house out of a terrace, but it does give each
     viewed house a probability of being the one in the advert photo (the vision
-    posterior, fitted on the blind test). The finding's identity is the chance that the
-    advertised home is a house the finding holds for:
-
-        p = m * q + (1 - m) * p_old,   capped at CLUSTER_P_MAX
-
-    where m = p_in_set is the chance the home is among the houses viewed, q is the share
-    of photo probability on houses the finding holds for (no council licence, or EPC
-    band F/G), and p_old stands for the houses not viewed. It generalises the run rule
-    (vision_cluster_identity): a run of unlicensed next-door houses counts in full, a
-    run with one licensed house counts in proportion, and a photo that leans towards a
-    licensed house lowers the finding. When every viewed house fails the test, q = 1
-    however poorly vision separates look-alike terraces. Needs CLUSTER_MIN_CANDIDATES
-    houses viewed; returns None otherwise.
+    posterior, fitted on the blind test). For unlicensed checks, licensed candidates are
+    weighted by `licensed_prior_weight` (fitted `r`) so common unlicensed houses on mixed
+    streets do not receive an uninformative uniform-prior boost.
     """
     raw = sv.get("candidate_cluster")
     if not raw:
@@ -619,14 +611,20 @@ def vision_posterior_identity(
     cands = [c for c in info.get("candidates") or [] if c.get("posterior") is not None]
     if len(cands) < CLUSTER_MIN_CANDIDATES:
         return None
-    total = sum(float(c["posterior"]) for c in cands) or 1.0
 
     def holds(c: dict[str, Any]) -> bool:
         if requirement == "unlicensed":
             return c.get("licensed") is False
         return str(c.get("epc_band") or "").upper() in ("F", "G")
 
-    q = sum(float(c["posterior"]) for c in cands if holds(c)) / total
+    def prior_w(c: dict[str, Any]) -> float:
+        p_w = float(c["posterior"])
+        if requirement == "unlicensed" and c.get("licensed") is True and licensed_prior_weight > 1.0:
+            p_w *= float(licensed_prior_weight)
+        return p_w
+
+    total = sum(prior_w(c) for c in cands) or 1.0
+    q = sum(prior_w(c) for c in cands if holds(c)) / total
     m = _clamp(float(p_in_set), 0.0, 1.0)
     p_new = min(CLUSTER_P_MAX, m * q + (1.0 - m) * _clamp(float(p_old), 0.0, 1.0))
     run = vision_cluster_identity(sv, p_old=p_old, p_in_set=p_in_set, requirement=requirement)
@@ -1029,7 +1027,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 # Knowing the house raises the licence finding only once that house has
                 # actually been looked up on the register and isn't there.
                 # Capped below at the measured rate for confirmed houses (identity_fit).
-                p_id_eff = own_id
+                p_id_eff = 1.0 if sv.get("door_licensed") is False else own_id
                 vsi = view_set_identity(sv, p_conf=p_id_eff, kind=kind, scope=scope)
                 if vsi is not None:
                     p_id_eff, identity_note = vsi
@@ -1045,18 +1043,29 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             else:
                 p_id_eff = p_sweep
 
-            if sv_status != "confirmed_match":
-                cl = _view_set_posterior(sv, p_old=p_id_eff, p_known=p_street, requirement="unlicensed")
+            allow_vision_posterior = (
+                sv_status != "confirmed_match"
+                and (sv_status != "refuted_wrong_uprn" or sv_epc_refutation)
+                and not sv.get("door_any_licence")
+            )
+            if allow_vision_posterior:
+                cl = _view_set_posterior(
+                    sv, p_old=p_id_eff, p_known=p_street, requirement="unlicensed",
+                    licensed_prior_weight=fitted_r(),
+                )
                 if cl is not None:
-                    # The photo's probabilities can lower a finding as well as raise it.
+                    # The photo's probabilities can lower a finding or lift within street limits,
+                    # but on a mixed street (weaker_match) never exceed NATIONAL_UNLICENSED_SHARE.
                     p_id_eff, identity_note = cl[0], cl[1]
+                    if street_alt == "weaker_match":
+                        p_id_eff = min(p_id_eff, NATIONAL_UNLICENSED_SHARE)
 
             # A provisional finding (advert seen after the copy) is no longer discounted by a
             # flat factor here: absence_freshness prices exactly that, from the council's
             # own grant rate and how long after the copy the advert appeared.
 
             sol = p.get("street_over_licence")
-            if sol and solid_sweep and kind.startswith("no_licence_"):
+            if sol and street_alt == "stronger_match" and kind.startswith("no_licence_"):
                 # Every building on the street is either unlicensed or licensed for fewer
                 # people than the advert offers. Either way the let is unlawful, but which
                 # offence depends on the house, so the weaker of the two breaches is used.
@@ -1177,19 +1186,26 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
         # identity was reached, it can't claim more than such findings have earned when
         # checked. A licence finding on a house Street View confirmed and found
         # unlicensed may rise to the confirmed-house rate, if that is the higher.
+        p_before_cap = _clamp(p_id_eff, 0.0, 1.0)
+        id_bounds: tuple[float, float] | None = None
         if scope != "advert":
             licence_door = (scope == "licence" and sv_status == "confirmed_match"
                             and sv.get("door_licensed") is False)
             confirmed_house = sv_status == "confirmed_match" and (scope != "licence" or kind in from_matched_house)
             if scope == "licence" and kind not in from_matched_house:
-                cap = identity_cap("licence", confirmed=False)
+                base_cap = identity_cap("licence", confirmed=False)
+                cap = max(base_cap, identity_cap("licence", confirmed=True)) if licence_door else base_cap
                 p_capped = min(p_id_eff, cap)
+                id_bounds = identity_bounds("licence", confirmed=False)
                 if licence_door:
-                    p_capped = max(p_capped, identity_cap("licence", confirmed=True))
+                    conf_b = identity_bounds("licence", confirmed=True)
+                    if conf_b and (id_bounds is None or conf_b[0] > id_bounds[0]):
+                        id_bounds = conf_b
             else:
                 cap = identity_cap("house", confirmed=confirmed_house)
                 p_capped = min(p_id_eff, cap)
-            if p_capped < p_id_eff - 1e-9 or (licence_door and p_capped > p_id_eff + 1e-9):
+                id_bounds = identity_bounds("house", confirmed=confirmed_house)
+            if p_capped < p_id_eff - 1e-9:
                 what = ("a house Street View confirmed" if confirmed_house
                         else "a \"no licence\" finding" if scope == "licence" else "a match to one home's records")
                 identity_note = ((identity_note + " ") if identity_note else "") + (
@@ -1197,11 +1213,24 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                     "when checked, at the cautious end of the measurement.")
             p_id_eff = p_capped
         p_id_eff = round(_clamp(p_id_eff, 0.0, 1.0), 4)
+        p_id_hi = (
+            max(p_id_eff, round(_clamp(min(p_before_cap, id_bounds[1]), 0.0, 1.0), 4))
+            if (id_bounds is not None and p_before_cap > 0.0)
+            else p_id_eff
+        )
         is_advisory = category == "advisory" or kind == "discriminatory_terms"
         # The Shadow HMO signature is hand-scored and its model learns from this
         # pipeline's own outputs, so it is shown as a reason to look closer and never
         # scores (a model "lead" is set separately and only reaches the review queue).
         p_joint_cal = 0.0 if (paused_reason or is_advisory or kind == "shadow_hmo_indicator") else round(_clamp(p_id_eff * p_breach * flag_freshness, 0.0, 0.98), 4)
+        p_joint_ci95 = (
+            None
+            if (paused_reason or is_advisory or kind == "shadow_hmo_indicator")
+            else [
+                p_joint_cal,
+                round(_clamp(p_id_hi * p_breach * flag_freshness, 0.0, 0.98), 4),
+            ]
+        )
 
         item = {
             "kind": kind,
@@ -1217,6 +1246,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             "freshness_factor": round(flag_freshness, 4),
             **({"staleness_note": absence_note} if scope == "licence" and absence_note else {}),
             "p_joint": p_joint_cal,
+            **({"p_joint_ci95": p_joint_ci95} if p_joint_ci95 is not None else {}),
             "raw_score": round(raw_score, 4),
             "status": "paused" if paused_reason else "active",
             "refuted_reason": refuted_reason or paused_reason,
@@ -1368,6 +1398,8 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
     p["p_indicative"] = p_indicative
     p["p_calibrated"] = p_calibrated
     p["max_p_joint"] = p_calibrated
+    if top_active and top_active.get("p_joint_ci95"):
+        p["p_calibrated_ci95"] = top_active["p_joint_ci95"]
     p["top_p_identity"] = round(p_id_top_active, 4)
     p["top_p_breach"] = round(p_br_top_active, 4)
     p["verdict_tier"] = verdict_tier
@@ -1379,7 +1411,13 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
     )
     p["severity"] = "strong" if verdict_tier in ("likely_illegal", "high_priority") else "review"
     p["detected_at"] = audit_date
-    p["freshness_factor"] = freshness_factor
+    p["register_freshness_survival"] = freshness_factor
+    p["freshness_factor"] = round(
+        float(top_active["freshness_factor"])
+        if (top_active and top_active.get("scope") == "licence" and top_active.get("freshness_factor") is not None)
+        else freshness_factor,
+        4,
+    )
     p["register_status"] = register_status
     p["council_register_url"] = resolve_council_register_url(council)
     p["prs_exemptions_url"] = PRS_EXEMPTIONS_URL
@@ -1652,7 +1690,7 @@ def apply_landlord_correlation_prior(
                 continue
 
             n_multi += 1
-            other_strong_vals = [v for v in other_streets.values() if v >= 0.70]
+            other_strong_vals = [v for v in other_streets.values() if v >= 0.50]
             s_tilde = sum(other_strong_vals)
             agent_norm = re.sub(r"\s+", " ", str(p.get("agent_name") or "").strip())
             corpus_n = int((corpus_counts_by_agent or {}).get(agent_norm, 0))
@@ -1676,10 +1714,10 @@ def apply_landlord_correlation_prior(
             # Evaluate held-out LOO Brier proxy on multi-property landlords with known strong/clean split
             is_other_strong = len(other_strong_vals) >= 1
             if other_streets:
-                y_proxy = 1.0 if float(p.get("p_statutory") or 0.0) >= 0.75 else 0.0
+                y_proxy = 1.0 if float(p.get("p_statutory") or 0.0) >= 0.50 else 0.0
                 brier_before_sq.append((p_cal_before - y_proxy) ** 2)
 
-            if abs(lr - 1.0) > 1e-3 and sv_status != "refuted_wrong_uprn":
+            if abs(lr - 1.0) > 1e-3:
                 for f in active_flags:
                     if f.get("status") == "paused" or float(f.get("freshness_factor") or 0.0) <= 0.0:
                         continue
@@ -1690,10 +1728,17 @@ def apply_landlord_correlation_prior(
                     o_post = (p_br0 / (1.0 - p_br0)) * lr
                     p_br1 = _clamp(o_post / (1.0 + o_post), 0.02, 0.98)
                     f["p_breach"] = round(p_br1, 4)
+                    old_j = float(f.get("p_joint") or 0.0)
                     f["p_joint"] = round(
                         _clamp(float(f["p_identity"]) * p_br1 * float(f["freshness_factor"]), 0.0, 0.98),
                         4,
                     )
+                    if isinstance(f.get("p_joint_ci95"), list) and len(f["p_joint_ci95"]) == 2 and old_j > 0.0:
+                        scale = p_br1 / p_br0
+                        f["p_joint_ci95"] = [
+                            f["p_joint"],
+                            round(_clamp(float(f["p_joint_ci95"][1]) * scale, f["p_joint"], 0.98), 4),
+                        ]
 
                 active_flags.sort(key=lambda fl: (0 if fl.get("category") != "advisory" else 1, -fl["p_joint"], 0 if fl["category"] == "statutory" else 1))
                 p_statutory = round(min(0.98, max((f["p_joint"] for f in active_flags
@@ -1728,6 +1773,10 @@ def apply_landlord_correlation_prior(
                 if top_active:
                     p["top_p_identity"] = round(float(top_active["p_identity"]), 4)
                     p["top_p_breach"] = round(float(top_active["p_breach"]), 4)
+                    if top_active.get("p_joint_ci95"):
+                        p["p_calibrated_ci95"] = top_active["p_joint_ci95"]
+                    if top_active.get("scope") == "licence" and top_active.get("freshness_factor") is not None:
+                        p["freshness_factor"] = round(float(top_active["freshness_factor"]), 4)
                 p["verdict_tier"] = new_tier
                 p["verdict_label"] = TIER_META[new_tier]["label"]
                 p["tier_detail"] = tier_detail(
@@ -1745,7 +1794,7 @@ def apply_landlord_correlation_prior(
 
             p_cal_after = float(p.get("p_calibrated") or 0.0)
             if other_streets:
-                y_proxy = 1.0 if float(p.get("p_statutory") or 0.0) >= 0.75 else 0.0
+                y_proxy = 1.0 if float(p.get("p_statutory") or 0.0) >= 0.50 else 0.0
                 brier_after_sq.append((p_cal_after - y_proxy) ** 2)
             bfs.append(lr)
             p["landlord_prior"] = {
@@ -2304,13 +2353,17 @@ def sanitise_public_payload(
         p.pop("refuted_flags", None)
         p.pop("flag_probs", None)
         full_pc = extract_full_postcode(p.get("full_postcode"), p.get("epc_postcode"), p.get("determined_postcode"))
-        if p.get("sv_refutation_fixed"):
+        is_confirmed_door = (p.get("determined_postcode_type") == "exact_door") or (sv.get("status") == "confirmed_match")
+        unconfirmed_or_refuted = (not is_confirmed_door) or (sv.get("status") == "refuted_wrong_uprn")
+        if p.get("sv_refutation_fixed") or unconfirmed_or_refuted:
             sv.pop("rejected_epc_address", None)
             p["epc_address"] = None
             p["epc_postcode"] = None
             p["epc_lmk_key"] = None
-            p["epc_url"] = build_epc_postcode_search_url(full_pc or p.get("full_postcode"))
-        if full_pc and not p.get("full_postcode"):
+            p["epc_url"] = EPC_TYPE_OF_PROPERTY_URL if unconfirmed_or_refuted else build_epc_postcode_search_url(full_pc or p.get("full_postcode"))
+            if not is_confirmed_door or sv.get("status") == "refuted_wrong_uprn":
+                p["full_postcode"] = None
+        elif full_pc and not p.get("full_postcode"):
             p["full_postcode"] = full_pc
 
         p["agent_name"] = anonymise_landlord_name(p.get("agent_name"), name_map, used_aliases)

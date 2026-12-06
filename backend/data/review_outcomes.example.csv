@@ -1,0 +1,9 @@
+# Reviewed compliance outcomes template for Landlord Radar calibration and Brier/ECE verification.
+# Copy to `review_outcomes.csv` (kept out of public static exports) and append verified outcomes from
+# housing officers, reviewers, or Right-of-Reply responses before running `scripts/run_audits.py`.
+#
+# Valid `outcome` values recognised by `audits.reliability()`:
+#   confirmed_unlicensed | confirmed_breach | confirmed_licensed | exempt | not_hmo | wrong_address
+listing_id,reviewed_at,reviewer_org,outcome,notes
+# openrent-example-0001,2026-12-01,Example Council Housing Team,confirmed_unlicensed,Officer inspection confirmed 6 sharers without Part 2 licence
+# openrent-example-0002,2026-12-02,Example Agent Right-of-Reply,confirmed_licensed,Late-issued Part 2 licence ref HMO/2026/0142 verified on live register

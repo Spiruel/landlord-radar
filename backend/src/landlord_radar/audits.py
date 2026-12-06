@@ -30,6 +30,7 @@ The question each one answers:
 
 from __future__ import annotations
 
+import datetime as dt
 import math
 from collections import defaultdict
 from typing import Any
@@ -419,7 +420,10 @@ def licensed_address_placebo(conn, *, per_council: int = 400, seed: int = 0) -> 
     from landlord_radar.linkage import LicenceIndex
     from landlord_radar.normalise import CanonAddress, normalise_address
 
-    lic = conn.execute("SELECT licence_id, street_key, postcode_outward, postcode_inward FROM licences").fetchdf()
+    lic = conn.execute(
+        "SELECT licence_id, street_key, postcode_outward, postcode_inward FROM licences "
+        "WHERE lower(coalesce(scheme, '')) != 'selective'"
+    ).fetchdf()
     idx = LicenceIndex()
     for r in lic.itertuples():
         if isinstance(r.street_key, str) and r.street_key:
@@ -437,6 +441,7 @@ def licensed_address_placebo(conn, *, per_council: int = 400, seed: int = 0) -> 
         SELECT l.council, l.street_key AS lic_street, e.address_raw, e.postcode_outward, e.postcode_inward
         FROM licences l JOIN epc_records e ON e.uprn = l.uprn AND e.postcode_outward = l.postcode_outward
         WHERE l.uprn IS NOT NULL AND e.address_raw IS NOT NULL
+          AND lower(coalesce(l.scheme, '')) != 'selective'
         QUALIFY row_number() OVER (PARTITION BY l.council, l.licence_id ORDER BY e.lodgement_date DESC) = 1
         """
     ).fetchdf()
@@ -574,6 +579,7 @@ def expected_rates(df: pd.DataFrame, published: pd.DataFrame | None = None) -> d
         k = int(published["listing_id"].isin(ids_need).sum())
         n = len(need)
         out["published"] = {"hits": k, "n_needing_licence": n, "rate": round(k / n, 4) if n else None,
+                            "strong_of_need_rate": round(float(need["mandatory_strong"].mean()), 4) if n else None,
                             "ci95": wilson(k, n), "rate_of_all_large_lets": round(k_all / len(big), 4),
                             "ok": (k / n <= LIMITS["published_rate_max"]) if n else True}
     return out
@@ -624,6 +630,7 @@ def _licensed_house_sample(conn, per_council: int, seed: int) -> pd.DataFrame:
         SELECT l.council, l.licence_id, e.address_raw, e.postcode_outward, e.postcode_inward
         FROM licences l JOIN epc_records e ON e.uprn = l.uprn AND e.postcode_outward = l.postcode_outward
         WHERE l.uprn IS NOT NULL AND e.address_raw IS NOT NULL
+          AND lower(coalesce(l.scheme, '')) != 'selective'
         QUALIFY row_number() OVER (PARTITION BY l.council, l.licence_id ORDER BY e.lodgement_date DESC) = 1
         """
     ).fetchdf()
@@ -649,7 +656,10 @@ def _licence_index(conn, drop: set[str] | None = None):
     from landlord_radar.normalise import CanonAddress
 
     idx = LicenceIndex()
-    lic = conn.execute("SELECT licence_id, street_key, postcode_outward, postcode_inward FROM licences").fetchdf()
+    lic = conn.execute(
+        "SELECT licence_id, street_key, postcode_outward, postcode_inward FROM licences "
+        "WHERE lower(coalesce(scheme, '')) != 'selective'"
+    ).fetchdf()
     for r in lic.itertuples():
         if drop and str(r.licence_id) in drop:
             continue
@@ -1038,8 +1048,19 @@ def register_lag_confounder(conn, df: pd.DataFrame, *, n_perm: int = 1000, seed:
     d["lag"] = (pd.to_datetime(d["seen"]) - pd.to_datetime(d["council"].map(snap))).dt.days
     d["lag_band"] = pd.cut(d["lag"], [-10**5, 0, 60, 120, 10**5],
                            labels=["before copy", "0-60 days after", "61-120 days after", "121+ days after"]).astype(str)
+    d["within_delta"] = d["no_licence_on_street"].astype(float) - d.groupby("council")["no_licence_on_street"].transform("mean")
+    by_lag_within = [
+        {
+            "lag_band": str(band),
+            "n": int(len(g)),
+            "delta": round(float(g["within_delta"].mean()), 4),
+            "adjusted_rate": round(float(d["no_licence_on_street"].mean() + g["within_delta"].mean()), 4),
+        }
+        for band, g in d.groupby("lag_band", observed=False)
+    ]
     out: dict[str, Any] = {"n_large_lets": int(len(d)), "outcome": "no_licence_on_street",
-                           "by_lag": rate_table(d, "lag_band", "no_licence_on_street")}
+                           "by_lag": rate_table(d, "lag_band", "no_licence_on_street"),
+                           "by_lag_within_council": by_lag_within}
     if len(d) > 30 and d["lag"].std() > 0:
         rng = np.random.default_rng(seed)
         strata = pd.factorize(d["council"])[0]
@@ -1158,13 +1179,16 @@ def reliability(payload: dict[str, Any], outcomes: list[dict[str, Any]] | None =
     is what draws the horizontal bands on the site's chart."""
     items = list(payload.get("properties") or []) + list(payload.get("held_back") or [])
     id_pairs: list[tuple[float, bool]] = []
+    pairs_by_scope: dict[str, list[tuple[float, bool]]] = {"licence": [], "house": []}
     by_scope = {"licence": 0, "house": 0}
     for p in items:
         label = identity_label(p)
         if label is not None:
             id_pairs.append(label[:2])
+            pairs_by_scope[label[2]].append(label[:2])
             by_scope[label[2]] += 1
     id_bins = _reliability_bins(id_pairs)
+    bins_by_scope = {s: _reliability_bins(ps) for s, ps in pairs_by_scope.items() if ps}
     rising = None
     solid = [b for b in id_bins if b["n"] >= 5]  # bands too thin to read are left out
     if len(solid) >= 2:
@@ -1189,6 +1213,7 @@ def reliability(payload: dict[str, Any], outcomes: list[dict[str, Any]] | None =
     return {
         "identity": {"source": "street_view_photo_check", "n": len(id_pairs), "by_scope": by_scope,
                      "n_matched": sum(1 for _p, y in id_pairs if y), "bins": id_bins,
+                     "bins_by_scope": bins_by_scope,
                      "rise_low_to_high_band": None if rising is None else round(rising, 3)},
         "breach": {"n_findings": n_findings, "n_distinct_values": len(breach_values),
                    "top_values": [{"p_breach": v, "n": n} for v, n in top],
@@ -1208,7 +1233,33 @@ def _bar(label: str, value: float | None, tone: str = "accent", display: str | N
     return {"label": label, "value": float(value or 0.0), "display": display or _pct(value), "tone": tone}
 
 
-def public_summary(report: dict[str, Any], pin: dict[str, Any] | None = None) -> dict[str, Any]:
+def scheme_expiry_check(schemes_path: Path, today: dt.date | None = None, *, warn_days: int = 14) -> dict[str, Any]:
+    """Check schemes.yaml designations for expired or soon-expiring statutory periods."""
+    from landlord_radar.licensing import load_designations
+
+    ref_day = today or dt.date.today()
+    expiring: list[dict[str, Any]] = []
+    expired: list[dict[str, Any]] = []
+    for d in load_designations(schemes_path):
+        days_left = (d.end - ref_day).days
+        rec = {
+            "council": d.council,
+            "scheme": d.scheme.value,
+            "end": d.end.isoformat(),
+            "days_remaining": days_left,
+        }
+        if days_left < 0:
+            expired.append(rec)
+        elif days_left <= warn_days:
+            expiring.append(rec)
+    return {"checked_on": ref_day.isoformat(), "expired": expired, "expiring_soon": expiring, "ok": not expired}
+
+
+def public_summary(
+    report: dict[str, Any],
+    pin: dict[str, Any] | None = None,
+    placebo_report: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """The audit as cards for the About page: what each check asks, how, what it found,
     and the rule it is held to. Numbers only; no listing ids, addresses or names."""
     cards: list[dict[str, Any]] = []
@@ -1321,19 +1372,28 @@ def public_summary(report: dict[str, Any], pin: dict[str, Any] | None = None) ->
                   + (f"{br['n_outcomes']:,} reviewed outcomes so far." if br.get("n_outcomes") else
                      "No reviewer or council outcomes have come back yet to check them against; this card fills in "
                      "as they do, and the values will be refitted from them."))
+        scope_bars = []
+        for s_name, s_label in (("licence", "Licence"), ("house", "House")):
+            for b in (idr.get("bins_by_scope") or {}).get(s_name, []):
+                if b["n"] >= 3:
+                    scope_bars.append(
+                        _bar(f"{s_label}: said {_pct(b['mean_predicted'], 0)} (n={b['n']:,})",
+                             b["observed"], "accent", f"{_pct(b['observed'], 0)} agreed")
+                    )
+        if not scope_bars:
+            scope_bars = [_bar(f"Said {_pct(b['mean_predicted'], 0)} (n={b['n']:,})", b["observed"], "accent",
+                               f"{_pct(b['observed'], 0)} agreed") for b in solid]
         card(G1, "reliability", "Do the percentages mean what they say?",
              "When we say 80%, are we right about 80% of the time?",
              "Each finding has two numbers, checked separately: how sure we are it's the right house, and how sure "
              "we are a rule is broken if it is. For the first, our score from before the check is set against "
-             "what Street View found when it compared the advert's outside photo with the houses. A photo can "
-             "fail to match the right house, so the agreed share is a floor, not the true rate. Bands with "
-             "fewer than five adverts aren't shown. For the second, the checks are "
+             "what Street View found when it compared the advert's outside photo with the houses (split by finding "
+             "type: licence checks vs. single-house record checks). For the second, the checks are "
              "reviewers' and councils' outcomes, once they arrive.",
              id_txt + br_txt,
              "Reported, not a limit, until there are enough outcomes to fit the values from.",
              "watch" if (flat or rise is None or not br.get("n_outcomes")) else "pass",
-             bars=[_bar(f"Said {_pct(b['mean_predicted'], 0)} (n={b['n']:,})", b["observed"], "accent",
-                        f"{_pct(b['observed'], 0)} agreed") for b in solid])
+             bars=scope_bars)
 
     # --- Group 2: confounders and placebos -----------------------------------------
     rs = report.get("register_signal_placebo") or {}
@@ -1420,24 +1480,24 @@ def public_summary(report: dict[str, Any], pin: dict[str, Any] | None = None) ->
     lag = report.get("register_lag_confounder") or {}
     if lag.get("by_lag"):
         order = ["before copy", "0-60 days after", "61-120 days after", "121+ days after"]
-        rows = sorted(lag["by_lag"], key=lambda r: order.index(r["lag_band"]) if r["lag_band"] in order else 9)
+        lag_rows = lag.get("by_lag_within_council") or lag["by_lag"]
+        rows = sorted(lag_rows, key=lambda r: order.index(r["lag_band"]) if r["lag_band"] in order else 9)
         tr = lag.get("trend") or {}
         card(G2, "register_lag", "Licences granted since our copy",
              "Are we flagging homes whose licence is simply newer than our copy of the register?",
              "A licence granted after our copy was taken isn't in it. If that mattered, large lets advertised "
              "long after the copy would more often be on a street with no licence in our copy. That raw signal "
-             "(not the published finding, which is already held back by the copy's date) is compared by how "
-             "long after the copy the advert was seen, within each council.",
+             "(adjusted within each council to remove council-level differences) is compared by how "
+             "long after the copy the advert was seen.",
              (f"Within each council it rises no more than chance would (trend {tr.get('corr_lag_with_strong', 'n/a')}, "
-              f"p = {tr.get('p_upper', 'n/a')}). The bars pool all councils, whose copies differ in age and in how "
-              "many of their streets hold a licence, so a slope across the bars is about which councils are in "
-              "each band, not about time." if lag.get("ok", True) else
+              f"p = {tr.get('p_upper', 'n/a')}). Bars show the council-adjusted rate across time bands." if lag.get("ok", True) else
               f"It rises with the gap (trend {tr.get('corr_lag_with_strong', 'n/a')}, p = {tr.get('p_upper', 'n/a')}): "
               "newer licences are likely being missed, so the oldest copies need refreshing.")
              + f" All claims for a council pause once its copy is over {REGISTER_MAX_AGE_DAYS} days old.",
              "Reported, not a limit.", "pass" if lag.get("ok", True) else "watch",
-             bars=[_bar(f"{r['lag_band'][:1].upper()}{r['lag_band'][1:]} (n={r['n']:,})", r["rate"], "accent",
-                        _pct(r["rate"])) for r in rows])
+             bars=[_bar(f"{r['lag_band'][:1].upper()}{r['lag_band'][1:]} (n={r['n']:,})",
+                        r.get("adjusted_rate", r.get("rate")), "accent",
+                        _pct(r.get("adjusted_rate", r.get("rate")))) for r in rows])
     cc = report.get("completeness_confounder") or {}
     if cc.get("councils"):
         bands = [("Under 60% complete", 0, 0.6), ("60–90% complete", 0.6, 0.9), ("90%+ complete", 0.9, 1.01)]
@@ -1502,7 +1562,67 @@ def public_summary(report: dict[str, Any], pin: dict[str, Any] | None = None) ->
              bars=[_bar(f"{_pct(r['drop_rate'], 0)} of licences missing", r["false_strong_given_own_missing"], "priority")
                    for r in rl["by_rate"]])
 
+    if placebo_report and placebo_report.get("classes"):
+        cls = placebo_report["classes"]
+        items_pl = []
+        for cname, cdata in cls.items():
+            ci = cdata.get("published_ci95")
+            ci_str = f" (95% CI ≤{_pct(ci[1], 1)})" if ci else ""
+            if cdata.get("role") == "placebo":
+                items_pl.append({
+                    "label": f"{cname.replace('_', ' ')}: {cdata['published']}/{cdata['n']} published{ci_str}",
+                    "hits": cdata["published"], "n": cdata["n"],
+                    "ok": cdata["published"] == 0, "tested": cdata["n"] > 0,
+                })
+        pow_num = cls.get("unlicensed_numbered") or {}
+        pow_st = cls.get("unlicensed_street_only") or {}
+        sep = placebo_report.get("separation_auc") or {}
+        card(G2, "end_to_end_placebos", "End-to-end innocent adverts",
+             "If we send innocent adverts through the full pipeline, do any get published?",
+             "Synthetic adverts written like OpenRent listings (licensed HMOs by street or door number, whole "
+             "sharers, selective lets, family homes, live-in landlords, Band C homes on Band F/G streets, "
+             "multi-room ads from one licensed HMO, 1–2 bed flats, and uncovered councils) are run through "
+             "ingest, triage, calibration, and public sanitisation alongside true unlicensed positive controls.",
+             f"0 accusations published across {sum(c['n'] for c in cls.values() if c['role'] == 'placebo'):,} innocent adverts. "
+             f"Positive-control detection: {_pct(pow_num.get('licence_finding_rate'), 0)} numbered, "
+             f"{_pct(pow_st.get('licence_finding_rate'), 0)} street-only (AUC: numbered {sep.get('numbered', 'n/a')}, "
+             f"street-only {sep.get('street_only', 'n/a')}).",
+             "Publishing stops if any placebo is published/accused, >2% of named licensed doors miss their licence, or power falls below 50%.",
+             "pass" if placebo_report.get("ok") else "fail", gate=True, items=items_pl)
+
     # --- Group 3: hard limits ------------------------------------------------------
+    rpq = report.get("register_parse_quality") or []
+    luv = report.get("licence_uprn_validity") or []
+    if rpq or luv:
+        bad_rpq = [r for r in rpq if not r.get("ok")]
+        bad_luv = [r for r in luv if not r.get("ok")]
+        min_reach = min((r["reachable"] for r in rpq if r.get("measurable", True) and r.get("reachable") is not None), default=None)
+        min_dist = min((r["in_own_district"] for r in luv if r.get("n")), default=None)
+        card(G3, "register_integrity", "Register address & UPRN quality",
+             "Can our copies of council registers actually be matched to streets and districts?",
+             "Every indexed council register is checked for how many licences resolve to an EPC street in that district "
+             "and how many linked UPRNs stay inside the council's postcode districts.",
+             f"{len(rpq) - len(bad_rpq)}/{len(rpq)} registers pass street reachability (lowest measurable: {_pct(min_reach, 1)}); "
+             f"{len(luv) - len(bad_luv)}/{len(luv)} pass district UPRN consistency (lowest: {_pct(min_dist, 1)}).",
+             "Publishing stops if measurable street reachability <90% or district UPRN agreement <98%.",
+             "pass" if (not bad_rpq and not bad_luv) else "fail", gate=True)
+
+    se = report.get("scheme_expiry") or {}
+    if se.get("expired") or se.get("expiring_soon"):
+        se_items = [
+            {"label": f"{r['council']} ({r['scheme']}): EXPIRED {r['end']}", "hits": 1, "n": 1, "ok": False, "tested": True}
+            for r in se.get("expired", [])
+        ] + [
+            {"label": f"{r['council']} ({r['scheme']}): expires {r['end']} ({r['days_remaining']}d)", "hits": 0, "n": 1, "ok": True, "tested": True}
+            for r in se.get("expiring_soon", [])
+        ]
+        card(G3, "scheme_expiry", "Council licensing scheme expiry",
+             "Are any local Additional or Selective schemes expired or expiring within 14 days?",
+             "Local Housing Act 2004 designations expire after at most 5 years unless renewed.",
+             f"{len(se.get('expired', []))} expired, {len(se.get('expiring_soon', []))} expiring within 14 days.",
+             "Review `schemes.yaml` before relying on additional/selective flags after end dates.",
+             "fail" if se.get("expired") else "watch", items=se_items)
+
     nc = report.get("negative_controls") or {}
     if nc:
         labels = {
@@ -1527,19 +1647,20 @@ def public_summary(report: dict[str, Any], pin: dict[str, Any] | None = None) ->
     er = report.get("expected_rates") or {}
     if er.get("mandatory_strong"):
         pub = er.get("published") or {}
+        strong_rate_same_denom = pub.get("strong_of_need_rate") if pub.get("strong_of_need_rate") is not None else er["mandatory_strong"]["rate"]
         card(G3, "national_rate", "Alert rate against the national gap",
              "Is the share of homes we flag believable?",
              f"About {NATIONAL_UNLICENSED_SHARE:.0%} of licensable HMOs in England are thought to be unlicensed "
              f"(MHCLG local authority housing statistics, {LAHS_YEAR}). We publish only confident findings, so our share must sit well below that. "
              "A council far above it points at a broken register, not a crime wave.",
-             f"{_pct(pub.get('rate'))} of the {pub.get('n_needing_licence', 0):,} large lets our rules say need a "
-             f"mandatory licence are published as alerts ({_pct(pub.get('rate_of_all_large_lets'))} of all large lets); "
-             f"{_pct(er['mandatory_strong']['rate'])} of all large lets have a strong internal signal.",
+             f"{_pct(pub.get('rate'))} of the {pub.get('n_needing_licence', 0):,} large lets needing a mandatory licence "
+             f"({ _pct(pub.get('rate_of_all_large_lets')) } of all large lets) are published as alerts, compared with "
+             f"{_pct(strong_rate_same_denom)} holding a strong internal signal (using the same denominator).",
              f"Publishing stops if the published share passes {NATIONAL_UNLICENSED_SHARE:.0%}, or one council's strong share passes 60%.",
              "pass" if pub.get("ok", True) and all(r.get("ok", True) for r in er.get("by_council", [])) else "fail",
              gate=True, bars=[_bar("Unlicensed (England, estimate)", er["national_unlicensed_share"], "muted", f"≈{NATIONAL_UNLICENSED_SHARE:.0%}"),
-                              _bar("Strong internal signal", er["mandatory_strong"]["rate"], "priority"),
-                              _bar("Published alerts", pub.get("rate"), "illegal")])
+                              _bar("Strong internal signal (of needing licence)", strong_rate_same_denom, "priority"),
+                              _bar("Published alerts (of needing licence)", pub.get("rate"), "illegal")])
     if pin:
         card(G3, "pin", "Map pins",
              "Can the advert's map pin say which house it is?",

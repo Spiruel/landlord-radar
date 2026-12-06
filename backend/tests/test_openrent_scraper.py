@@ -663,3 +663,26 @@ def test_description_is_the_full_advert_not_the_meta_teaser():
     assert "live with the owner" in text and "..." not in text
     teaser_only = '<html><head><meta name="twitter:description" content="Room to rent ..."></head></html>'
     assert parser._get_description(BeautifulSoup(teaser_only, "html.parser")) == "Room to rent ..."
+
+
+def test_parse_and_store_records_raw_html_sha256_and_archives_html(tmp_path):
+    import hashlib
+
+    html = '<html><body><h1>3 Bed House, Oak Road, Leeds</h1><div id="descriptionText"><p>Three sharers.</p></div></body></html>'
+    parser = scraper_parser.PropertyParser("https://www.openrent.co.uk")
+    data = parser.parse_property("https://www.openrent.co.uk/123456", html)
+    expected = hashlib.sha256(html.encode("utf-8")).hexdigest()
+    assert data["raw_html_sha256"] == expected
+
+    db_path = tmp_path / "hash.db"
+    with scraper_storage.PropertyStore(db_path) as store:
+        store.queue_upsert(data)
+        store.flush()
+        row = store.conn.execute("SELECT raw_html_sha256 FROM properties WHERE url = ?", [data["url"]]).fetchone()
+        assert row == (expected,)
+
+    out_dir = tmp_path / "raw_html"
+    digest = scraper_main._maybe_save_raw_html(out_dir, data["url"], html)
+    assert digest == expected
+    archived = list(out_dir.glob("123456_*.html"))
+    assert len(archived) == 1 and archived[0].read_text(encoding="utf-8") == html

@@ -1,13 +1,13 @@
 {
- "fitted_at": "2026-12-05",
+ "fitted_at": "2026-12-06",
  "routes": {
   "licence": {
-   "k": 81,
-   "n": 113,
-   "rate": 0.7168,
-   "lo": 0.6277,
-   "hi": 0.7917,
-   "note": "Street View photo checks of licence findings: the house it lands on is not licensed."
+   "k": 33,
+   "n": 39,
+   "rate": 0.8462,
+   "lo": 0.7027,
+   "hi": 0.9275,
+   "note": "Human-labelled adverts (real_advert_labels.jsonl, verdict 'match'): true house sits on the advertised street."
   },
   "confirmed": {
    "k": 4,
@@ -24,6 +24,16 @@
    "lo": 0.0,
    "hi": null,
    "note": "Not measurable yet (see scripts/fit_identity.py): no credit until confirmed."
+  }
+ },
+ "diagnostics": {
+  "confirmed_zero_licence": {
+   "k": 11,
+   "n": 11,
+   "rate": 1.0,
+   "lo": 0.7412,
+   "hi": 1.0,
+   "note": "Diagnostic: confirmed_match adverts on streets with zero licences that are unlicensed."
   }
  }
 }

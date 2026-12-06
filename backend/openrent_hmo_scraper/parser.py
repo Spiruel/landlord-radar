@@ -1,4 +1,5 @@
 # parser.py
+import hashlib
 import re
 from urllib.parse import urljoin
 
@@ -92,6 +93,11 @@ class PropertyParser:
             "landlord_name": self._get_landlord_name(soup),
             "lat": lat,
             "lng": lng,
+            "raw_html_sha256": (
+                hashlib.sha256(html.encode("utf-8", errors="replace")).hexdigest()
+                if html is not None
+                else None
+            ),
         }
         return data
 

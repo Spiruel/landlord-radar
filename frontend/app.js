@@ -294,18 +294,11 @@
     toastTimer = setTimeout(() => el.classList.remove("show"), 4200);
   }
 
-  // Keep only non-refuted High Priority / Likely Illegal properties.
+  // Keep only High Priority / Likely Illegal properties published by the backend.
   function isPublicAlertProperty(p) {
     if (!ALLOWED_TIERS.has(p.verdict_tier)) return false;
     const activeFlags = p.calibrated_flags || [];
-    if (activeFlags.length === 0) return false;
-    const sv = p.sv_verification || {};
-    // A Shadow HMO model lead is about the advert and is shown at street level only.
-    const isShadowLead = activeFlags.some((f) => f.shadow_lead);
-    if (sv.status === "refuted_wrong_uprn" && (p.p_statutory || 0) < 0.50 && !isShadowLead) {
-      return false;
-    }
-    return true;
+    return activeFlags.length > 0;
   }
 
   // Parse street sweep counts ("Checked all N building(s)... K address(es) on this street satisfy")
@@ -405,7 +398,7 @@
           B("Yes", { sub: { q: "How many licences are on this street, in this postcode district?", b: [
           B("None", O("flag", "Unlicensed whichever house it is; what's left to doubt is whether the advert names the right street, and the register's completeness")),
           B("Some", { sub: { q: "Could any licensed house be this let?", b: [
-            B("Yes: one is licensed for at least the advert's size, or its size isn't recorded, or it's split into licensed flats", O("lead", "Weighed house by house: each licensed home counts several times as likely to be the advert as each unlicensed home that could hold it (a weight fitted from adverts whose house is known). If the licence holder has the advertiser's name, that home counts far more")),
+            B("Yes: one is licensed for at least the advert's size, or its size isn't recorded, or it's split into licensed flats (a selective-only licence does not clear a Part 2 HMO)", O("lead", "Weighed house by house: each licensed home counts several times as likely to be the advert as each unlicensed home that could hold it (a weight fitted from adverts whose house is known), capped at 28% on mixed streets")),
             B("No: every licensed house is licensed for fewer people than the advert offers", O("hp", "Unlicensed, or over its licence: an offence either way. The weaker of the two confidences is used")),
           ] } }),
           B("Also: separate lets by different landlords, advertised at the same time, outnumber the homes that could make them legal", O("lead", "At least the difference must be unlicensed; no let's chance of being a legal one can exceed legal homes ÷ lets")),
@@ -545,7 +538,7 @@
         ${frameHouse(152, "door 85", "29%", false)}
         <text x="226" y="34" font-size="9" fill="var(--text-1)">red: fails the test</text>
         <text x="226" y="48" font-size="9" fill="var(--text-1)">green: could be legal</text>
-        <text x="226" y="70" font-size="9.5" font-weight="700" fill="var(--text-0)">certainty ≈ 95% × 71%</text>
+        <text x="226" y="70" font-size="9.5" font-weight="700" fill="var(--text-0)">share ≈ 71% (capped by fitted rate)</text>
         <text x="16" y="102" font-size="9" fill="var(--text-2)">Illustration: if 85 held a licence, its 29% share would no longer count.</text>
       </svg>
     `;
@@ -580,8 +573,8 @@
       </div>
       <div class="explainer-diagram-card">
         <h4>Which numbers are checked, and which are set by hand</h4>
-        <p><strong>Fitted from real outcomes:</strong> how much likelier a licensed home is to be the advert (from adverts whose house is known); how often a map pin falls on the right house; how closely Street View similarity tracks the right house (a blind test); and how complete each council's register copy is (against the council's own returns).</p>
-        <p><strong>Set by hand, not yet checked against outcomes:</strong> the "rule broken" score for each kind of evidence in the advert (92% for a room let in a shared house; 85% for two separate signs of sharing, or three for a whole-house let; 65% for one sign, or 55% for a whole-house let), which is why the chart of findings shows horizontal bands; the 95% confidence that a street-only advert names the right street; and the weight given to a licence holder with the advertiser's name.</p>
+        <p><strong>Fitted from real outcomes:</strong> how much likelier a licensed home is to be the advert (from adverts whose house is known); how often a street-only advert names the right street (measured from human-labelled adverts); the 28% mixed-street cap; how often a map pin falls on the right house; how closely Street View similarity tracks the right house (a blind test); and how complete each council's register copy is (against the council's own returns).</p>
+        <p><strong>Set by hand, not yet checked against outcomes:</strong> the "rule broken" score for each kind of evidence in the advert (92% for a room let in a shared house; 85% for two separate signs of sharing, or three for a whole-house let; 65% for one sign, or 55% for a whole-house let), which is why the chart of findings shows horizontal bands; and the weight given to a licence holder with the advertiser's name.</p>
         <p>The About page's test cards include one that sets our right-house scores against what Street View found. Until its agreement rate clearly rises with the score, treat a street-level alert as a strong lead for the council to check against its live register, not as proof about a particular door. When councils or reviewers report outcomes, the hand-set values will be refitted from them.</p>
       </div>
       <div class="explainer-diagram-card">
@@ -627,7 +620,7 @@
   const TUTORIAL_SLIDES = [
     {
       title: "Welcome to Landlord Radar",
-      lead: "Inspect High Priority and Likely Illegal shared rentals flagged across England using public council registers, energy certificates, and Street View.",
+      lead: "Inspect High Priority and Likely Illegal shared rentals flagged across England and Wales using public council registers, energy certificates, and Street View.",
       graphic: `
         <div class="tut-schematic-row">
           <div><strong>LANDLORD RADAR</strong><div class="card-sub">Public Register, EPC &amp; Street View Audit</div></div>
@@ -656,7 +649,7 @@
           <span class="chip">Search street, postcode, landlord…</span>
         </div>`,
       items: [
-        ["Street View map sightlines", "Green map pins mark homes where Google Street View frontage checks were run. Expand the Street View section of a property to show its camera sightline on the map."],
+        ["Street View map sightlines", "Green map pins mark homes confirmed on Google Street View; red and amber pins mark Likely Illegal and High Priority alerts. Expand Street View on a property to inspect its camera sightline on the map."],
         ["Saved shortlist", "Star any property to save it locally in your browser under Saved (★)."],
         ["Privacy-safe landlord aliases", "Landlord names on the public site use consistent anonymous aliases (such as altruistic-hat)."],
       ],
@@ -690,7 +683,7 @@
       lead: "Licensing changes over time — always check the date an alert was made and verify against live official records.",
       graphic: `
         <div class="tut-schematic-row">
-          <span class="chip aging">Classified: 27 Nov 2026</span>
+          <span class="chip aging">Classified: __AUDIT_DATE__</span>
           <span class="chip fresh">OpenRent ↗</span>
           <span class="chip fresh">Official EPC ↗</span>
           <span class="chip fresh">HMO Register ↗</span>
@@ -733,8 +726,16 @@
 
   function getTutorialSlides() {
     const repeatOn = isRepeatLandlordsEnabled();
+    const auditIso = (state.data && state.data.stats && state.data.stats.calibration_summary && state.data.stats.calibration_summary.audit_date)
+      || (state.data && state.data.generated_at) || "";
+    const auditLabel = auditIso ? fmtDate(auditIso) : "latest check";
+    const baseSlides = TUTORIAL_SLIDES_BASE.map((sl) => (
+      sl.graphic && sl.graphic.includes("__AUDIT_DATE__")
+        ? { ...sl, graphic: sl.graphic.replace("__AUDIT_DATE__", esc(auditLabel)) }
+        : sl
+    ));
     return [
-      ...TUTORIAL_SLIDES_BASE,
+      ...baseSlides,
       repeatOn
         ? {
             title: "4. Repeat Landlords & Council Coverage",
@@ -769,7 +770,7 @@
     ];
   }
 
-  const TUTORIAL_SLIDES_BASE = TUTORIAL_SLIDES.slice(0, 3);
+  const TUTORIAL_SLIDES_BASE = TUTORIAL_SLIDES.slice(0, 4);
 
   function renderTutorialStep() {
     const slides = getTutorialSlides();
@@ -829,7 +830,7 @@
     }
     const tutOpen = document.getElementById("modal-tutorial").classList.contains("open");
     if (!tutOpen) return;
-    if (e.key === "ArrowRight" && state.tutStep < TUTORIAL_SLIDES.length - 1) {
+    if (e.key === "ArrowRight" && state.tutStep < getTutorialSlides().length - 1) {
       state.tutStep += 1;
       renderTutorialStep();
     } else if (e.key === "ArrowLeft" && state.tutStep > 0) {
@@ -1012,7 +1013,15 @@
     markerById = {};
     if (!list.length) {
       listEl.innerHTML = `<div class="loading-state">No flagged properties match your current filters.</div>`;
+      if (!state.heldBackPanel) {
+        const panel = document.getElementById("dossier-panel");
+        if (panel) panel.innerHTML = `<div class="loading-state">No flagged properties match your current filters.</div>`;
+      }
       return;
+    }
+    if (!state.heldBackPanel) {
+      const panel = document.getElementById("dossier-panel");
+      if (panel) panel.innerHTML = `<div class="loading-state">Select a flagged property to inspect why it was held back rather than published as an alert.</div>`;
     }
     const catalog = (state.data && state.data.rule_catalog) || {};
     const findingChips = (h) => (h.findings || []).map((k) => `<span class="chip missing">${esc((catalog[k] && catalog[k].label) || k)}</span>`).join("");
@@ -1038,6 +1047,9 @@
       const card = document.createElement("div");
       card.className = "prop-card held-back";
       card.dataset.id = h.listing_id;
+      card.tabIndex = 0;
+      card.setAttribute("role", "button");
+      card.setAttribute("aria-label", `Inspect held-back property at ${h.address || h.listing_id}`);
       card.innerHTML = `
         <div class="card-top">
           <div>
@@ -1054,13 +1066,21 @@
         </div>
         <div class="chips-row">${findingChips(h)}</div>
       `;
-      card.addEventListener("click", () => {
+      const activateHeldBack = () => {
         listEl.querySelectorAll(".prop-card.selected").forEach((c) => c.classList.remove("selected"));
         card.classList.add("selected");
         showHeldBack(h, reasonLabel, reasonText);
+        if (window.innerWidth <= 860) setMobileTab("dossier");
         if (marker) {
           map.setView(marker.getLatLng(), Math.max(map.getZoom(), 16));
           marker.openPopup();
+        }
+      };
+      card.addEventListener("click", activateHeldBack);
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          activateHeldBack();
         }
       });
       frag.appendChild(card);
@@ -1214,6 +1234,8 @@
 
     if (!list.length) {
       listEl.innerHTML = `<div class="loading-state">No alerts match your current filters. Try clicking Reset or choosing another council.</div>`;
+      const panel = document.getElementById("dossier-panel");
+      if (panel) panel.innerHTML = `<div class="loading-state">No alerts match your current filters.</div>`;
       syncSvRay();
       return;
     }
@@ -1319,7 +1341,16 @@
         </div>
       `;
 
+      card.tabIndex = 0;
+      card.setAttribute("role", "button");
+      card.setAttribute("aria-label", `Open dossier for ${dispAddr}`);
       card.addEventListener("click", () => selectProperty(p.listing_id, true, true));
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          selectProperty(p.listing_id, true, true);
+        }
+      });
       frag.appendChild(card);
     });
 
@@ -1358,7 +1389,7 @@
       ray_confirmed_no_exterior_photo: ["Indoor Photos Only", "missing"],
       no_streetview_coverage: ["No Street View Coverage", "missing"],
     };
-    const [badgeTxt, badgeCls] = statusMap[sv.status] || [sv.status.replace(/_/g, " "), "aging"];
+    const [badgeTxt, badgeCls] = statusMap[sv.status] || [titleCaseStreet(String(sv.status || "checked").replace(/_/g, " ")), "aging"];
 
     // Show the three photos whenever the comparison ran with all of them (confirmed,
     // ruled out, or look-alike terrace), so every Street View pill on the card has the
@@ -1528,7 +1559,9 @@
       ? `<div class="sv-summary-box"><strong>No single house matched:</strong> the photo didn't match the first house suggested for this advert, but Street View narrowed it to the next-door houses shown above. We don't name one of them, so the location stays at street level (<strong>${esc(dispAddr)}</strong>).</div>`
       : sv.status === "refuted_wrong_uprn"
       ? `<div class="sv-summary-box"><strong>Candidate door ruled out:</strong> Street View ruled out the first candidate door${sv.has_exterior_photo ? " by photo" : " from the advert's own Street View view"}${sweep ? ` and compared ${sweep.houses_checked} candidate houses along the street without a clear match` : ""}, so the location stays at street level (<strong>${esc(dispAddr)}</strong>). ${(p.flag_kinds || []).some((k) => k.startsWith("no_licence_"))
-          ? "The licence alert still stands because no building on this street holds a matching HMO licence."
+          ? (p.street_alternative_status === "stronger_match"
+              ? "The licence alert still stands because no building on this street holds a matching HMO licence."
+              : "The street-level licence alert still stands at reduced confidence because some homes on this street hold a licence.")
           : "The remaining alert is about the advert itself, so it doesn't depend on which house it is."}</div>`
       : "";
     const techLogHtml = sv.evidence_summary
@@ -1664,7 +1697,7 @@
           <div class="rule-desc">${esc(ruleDesc)}</div>
           ${f.identity_note && !isPaused ? `<div class="rule-desc rule-identity-note">${esc(f.identity_note)}</div>` : ""}
           ${f.staleness_note && !isPaused ? `<div class="rule-desc rule-identity-note">${esc(f.staleness_note)}</div>` : ""}
-          ${!isPaused && !isAdvisory && !f.shadow_lead && f.p_breach != null ? `<div class="rule-breakdown">${f.scope === "advert" ? "" : `Right house <strong>${pct(f.p_identity)}</strong> · `}Rule breached <strong>${pct(f.p_breach)}</strong> · Register freshness <strong>${pct(f.freshness_factor)}</strong></div>` : ""}
+          ${!isPaused && !isAdvisory && !f.shadow_lead && f.p_breach != null ? `<div class="rule-breakdown">${f.scope === "advert" ? "" : `Right house <strong>${pct(f.p_identity)}</strong> · `}Rule breached <strong>${pct(f.p_breach)}</strong> · Register freshness <strong>${pct(f.freshness_factor)}</strong>${Array.isArray(f.p_joint_ci95) && f.p_joint_ci95[1] > f.p_joint + 0.005 ? ` · Joint 95% CI <strong>${pct(f.p_joint_ci95[0])}–${pct(f.p_joint_ci95[1])}</strong>` : ""}</div>` : ""}
           ${f.statute && f.kind !== "shadow_hmo_indicator" ? `<div class="rule-statute">Rule: ${esc(f.statute)}</div>` : ""}
         </div>
       `;
@@ -1865,7 +1898,10 @@
 
     // 4. Check It Yourself
     const regUrl = p.council_register_url || null;
-    const fullPc = p.full_postcode || (isFullUkPostcode(p.epc_postcode) ? p.epc_postcode : (isFullUkPostcode(p.determined_postcode) ? p.determined_postcode : ""));
+    const isExactDoor = p.determined_postcode_type === "exact_door" && !(p.sv_verification && p.sv_verification.status === "refuted_wrong_uprn");
+    const fullPc = isExactDoor
+      ? (p.full_postcode || (isFullUkPostcode(p.epc_postcode) ? p.epc_postcode : (isFullUkPostcode(p.determined_postcode) ? p.determined_postcode : "")))
+      : "";
     const regPostcode = fullPc || p.determined_postcode || p.postcode_outward || "";
     const buildRegisterLookup = (baseUrl, postcode) => {
       const pc = String(postcode || "").trim();
@@ -1886,7 +1922,7 @@
       return { url: baseUrl, prefilled: false, kind: "public register" };
     };
     const regLookup = regUrl ? buildRegisterLookup(regUrl, regPostcode) : null;
-    const hasExactCert = Boolean(!p.sv_refutation_fixed && p.epc_lmk_key && p.epc_url && String(p.epc_url).includes("/energy-certificate/"));
+    const hasExactCert = Boolean(isExactDoor && p.epc_lmk_key && p.epc_url && String(p.epc_url).includes("/energy-certificate/"));
     const epcPostcodeUrl = fullPc
       ? `https://find-energy-certificate.service.gov.uk/find-a-certificate/search-by-postcode?postcode=${encodeURIComponent(fullPc)}`
       : "https://find-energy-certificate.service.gov.uk/find-a-certificate/type-of-property";
@@ -1915,6 +1951,9 @@
 
     const monthly = Number(p.rent_pcm) || 0;
     const annualRro = monthly ? `£${Math.round(monthly * 24).toLocaleString("en-GB")}` : "up to 24 months' rent";
+    const calCiTxt = Array.isArray(p.p_calibrated_ci95) && p.p_calibrated_ci95[1] > (p.p_calibrated || 0) + 0.005
+      ? ` (${pct(p.p_calibrated_ci95[0])}–${pct(p.p_calibrated_ci95[1])})`
+      : "";
 
     panel.innerHTML = `
       <div class="dossier-header">
@@ -1931,7 +1970,7 @@
       <div class="verdict-callout tier-${tier}">
         <div class="verdict-callout-top">
           <span>${esc(tierLabel)}</span>
-          <span>${pct(p.p_calibrated)} confident</span>
+          <span>${pct(p.p_calibrated)} confident${calCiTxt}</span>
         </div>
         <p>${esc(p.tier_detail || (state.data.tier_meta && state.data.tier_meta[tier] && state.data.tier_meta[tier].detail) || "")}</p>
       </div>
@@ -2000,7 +2039,7 @@
           </div>
           ${p.evasion_signals && p.evasion_signals.length ? `<div><strong>Hidden-HMO clues (${p.evasion_score}/100${p.shadow_hmo_role === "not_counted" ? ", not counted" : ""}):</strong><ul class="ev-list">${p.evasion_signals.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
           ${evListHtml ? `<div><strong>Full check notes:</strong><ul class="ev-list">${evListHtml}</ul></div>` : ""}
-          <div style="font-size:0.68rem;color:var(--text-2);">ID: <code>${esc(p.listing_id)}</code> · Coords: ${p.lat}, ${p.lng} · Pin accuracy: ±${p.uncertainty_radius_m || "?"}m</div>
+          <div style="font-size:0.68rem;color:var(--text-2);">ID: <code>${esc(p.listing_id)}</code> · Coords: ${p.lat}, ${p.lng} · Pin accuracy: ±${p.uncertainty_radius_m || "?"}m${p.evidence_sha256 ? ` · Evidence SHA-256: <code title="${esc(p.evidence_sha256)}">${esc(String(p.evidence_sha256).slice(0, 12))}</code>${p.evidence_archived_at ? ` (archived ${esc(fmtDate(p.evidence_archived_at))})` : ""}` : ""}</div>
         </div>
       </details>
 
@@ -2011,6 +2050,10 @@
         </summary>
         <div class="expand-body">
           <p>Tenants in an unlicensed HMO can claim back up to 24 months' rent through a <strong>Rent Repayment Order</strong> (up to about <strong>${esc(annualRro)}</strong> here), and councils can impose a civil penalty of up to £40,000 (Renters' Rights Act 2025).</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+            <button type="button" class="btn btn-sm primary" onclick="window.__openReportModal(${jsArg(p.listing_id)})">Draft Council Housing Report</button>
+            <button type="button" class="btn btn-sm" onclick="window.__openCorrectionModal(${jsArg(p.listing_id)})">Landlord or agent? Report a licence or correction</button>
+          </div>
         </div>
       </details>
     `;
@@ -2171,10 +2214,12 @@
           const max = Math.max(...bs.map((b) => b.value), 1e-9);
           return `<div class="aud-bars">${bs.map((b) => `
             <div class="aud-bar"><span class="aud-bar-lab">${esc(b.label)}</span>
-              <span class="aud-bar-track"><span class="aud-bar-fill" style="width:${Math.max(1.5, (b.value / max) * 100).toFixed(1)}%;background:${tone[b.tone] || tone.accent}"></span></span>
+              <span class="aud-bar-track"><span class="aud-bar-fill" style="width:${b.value <= 0 ? 0 : Math.max(1.5, (b.value / max) * 100).toFixed(1)}%;background:${tone[b.tone] || tone.accent}"></span></span>
               <span class="aud-bar-val">${esc(b.display)}</span></div>`).join("")}</div>`;
         };
-        const items = (is) => is.length ? `<ul class="aud-items">${is.map((i) => `<li class="${i.ok ? "ok" : "bad"}"><span>${i.ok ? "✓" : "✗"}</span> ${esc(i.label)} <em>${i.hits} of ${Number(i.n).toLocaleString("en-GB")}</em></li>`).join("")}</ul>` : "";
+        const items = (is) => is.length ? `<ul class="aud-items">${is.map((i) => i.tested === false
+          ? `<li class="untested"><span>–</span> ${esc(i.label)} <em>not tested</em></li>`
+          : `<li class="${i.ok ? "ok" : "bad"}"><span>${i.ok ? "✓" : "✗"}</span> ${esc(i.label)} <em>${i.hits} of ${Number(i.n).toLocaleString("en-GB")}</em></li>`).join("")}</ul>` : "";
         const groups = [];
         (s.cards || []).forEach((c) => {
           let g = groups.find((x) => x.name === c.group);
@@ -2218,7 +2263,7 @@
         `<a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG LAHS 2024–25</a> · ` +
         `<a href="https://statswales.gov.wales/" target="_blank" rel="noopener">StatsWales 2024–25</a> · ` +
         `<a href="https://epc.opendatacommunities.org/" target="_blank" rel="noopener">GOV.UK EPC Register</a> · ` +
-        `<a href="https://prsregister.beis.gov.uk/NdsBeisUi/used-service-before" target="_blank" rel="noopener">GOV.UK PRS Exemptions</a> · ` +
+        `<a href="https://www.view-energy-efficiency-exemptions.service.gov.uk/" target="_blank" rel="noopener">GOV.UK PRS Exemptions</a> · ` +
         `<a href="https://www.ordnancesurvey.co.uk/products/os-open-uprn" target="_blank" rel="noopener">OS Open UPRN</a>.`;
     }
     const el = document.getElementById("sg-funnel");
@@ -2543,7 +2588,13 @@
 
   function populateSelects() {
     const props = (state.data && state.data.properties) || [];
-    const councils = Array.from(new Set(props.map((p) => p.council).filter(Boolean))).sort();
+    const regs = (state.data && state.data.registers) || [];
+    const held = (state.data && state.data.held_back) || [];
+    const councils = Array.from(new Set([
+      ...props.map((p) => p.council),
+      ...regs.map((r) => r.council),
+      ...held.map((h) => h.council),
+    ].filter(Boolean))).sort();
     const cSel = document.getElementById("select-council");
     councils.forEach((c) => {
       const opt = document.createElement("option");
@@ -2584,7 +2635,7 @@
       metricsEl.innerHTML = `
         <div><strong>Shadow HMO model: agreement with the rule-based verdicts (${shadow.n_labelled} adverts the rules decided, across ${shadow.n_unique_landlord_groups} landlord groups, each landlord kept to one fold):</strong></div>
         <div style="margin:4px 0 6px;">Its labels are the rules' own verdicts, not confirmed breaches, so these scores show how well it reproduces the rules, not how often it is right.</div>
-        <div style="margin:4px 0 6px;">The Shadow HMO pattern never adds to other evidence. Where the usual checks already decide a property, it is shown but not counted. It only puts a property on the list when those checks got stuck (the house couldn't be pinned down, the register is missing or older than the advert, or the advert doesn't say how many people share) and the model scores the advert at ${pct(shadow.operating_threshold)} or more. The model reads only the advert's wording, price and terms; place names and postcodes are removed first.</div>
+        <div style="margin:4px 0 6px;">The Shadow HMO pattern never adds to other evidence and never triggers a public alert on its own unless standard rule checks could not settle the listing (unresolved house, stale/missing register, or missing household-size wording) and the model scores the advert at ${pct(shadow.operating_threshold)} or more. Where the usual checks already decide a property, it is shown only as a cue and not counted. The model reads only the advert's wording, price and terms; place names and postcodes are removed first.</div>
         <div class="model-bench-grid">
           <div class="sv-metric-pill"><span>Agreement PR-AUC (grouped)</span><strong>${gcv.pr_auc} (vs ${base.pr_auc} baseline)</strong></div>
           <div class="sv-metric-pill"><span>Agreement ROC-AUC (grouped)</span><strong>${gcv.roc_auc} (vs ${base.roc_auc} baseline)</strong></div>
@@ -2715,6 +2766,7 @@
       `- Advertised Size & Rent: ${p.bedrooms || "?"} bedrooms, £${p.rent_pcm || "?"}/month`,
       `- Date Classified / Flagged: ${fmtDate(p.detected_at)} (${daysBetween(p.detected_at)} days ago)`,
       `- Council Register Snapshot Checked: ${fmtDate(p.register_snapshot_date)}`,
+      p.evidence_sha256 ? `- Evidence Archive SHA-256: ${p.evidence_sha256}` : null,
       svLine,
       "",
       "How This Was Worked Out:",
@@ -2726,10 +2778,31 @@
     document.getElementById("btn-email-report").href = `mailto:?subject=${encodeURIComponent("Suspected Unlicensed Rental: " + (p.determined_address || p.address))}&body=${encodeURIComponent(txt)}`;
     document.getElementById("modal-report").classList.add("open");
   };
+  window.__openCorrectionModal = (id) => {
+    const p = (state.data.properties || []).find((x) => x.listing_id === id);
+    if (!p) return;
+    const txt = [
+      `Subject: Licence Update / Right-of-Reply Correction — ${p.listing_id} (${p.council})`,
+      "",
+      "Hello Landlord Radar maintainers,",
+      "",
+      "I am the landlord, managing agent, or council officer for this listing and wish to provide a licence reference or correction:",
+      `- Listing ID: ${p.listing_id}`,
+      `- Advertised Street / Area: ${p.determined_address || p.address} (${p.council})`,
+      `- Public Alias: ${p.agent_name}`,
+      p.evidence_sha256 ? `- Evidence SHA-256: ${p.evidence_sha256}` : null,
+      "",
+      "Details / Licence Reference / Reason for Correction:",
+      "[Please include council licence reference number, issue date, exemption reference, or clarify why an HMO licence is not required (e.g. single family / resident landlord + <=2 lodgers / pending duly made application ref).]",
+    ].filter((line) => line !== null).join("\n");
+    document.getElementById("report-textarea").value = txt;
+    document.getElementById("btn-email-report").href = `mailto:?subject=${encodeURIComponent("Right of Reply / Licence Update: " + p.listing_id)}&body=${encodeURIComponent(txt)}`;
+    document.getElementById("modal-report").classList.add("open");
+  };
 
   // ---- Probability scatter: Right house (p_identity) against Rule breached (p_breach) ----
   // The two stay separate axes (CLAUDE.md invariant 1); the faint curves only mark where
-  // their product, the ranking score, crosses 50% and 80%.
+  // their product, the ranking score, crosses 28% (High Priority) and 50% (Likely Illegal).
   const SCATTER_COLOURS = { likely_illegal: "#b91c1c", high_priority: "#d97706", flagged: "#64748b" };
   const scatter = { points: [], hover: null, box: null };
 
@@ -2801,9 +2874,9 @@
     ctx.fillText("Right house (identity)", m.l + pw / 2, h - 6);
     ctx.save(); ctx.translate(13, m.t + ph / 2); ctx.rotate(-Math.PI / 2);
     ctx.fillText("Rule breached (if it is that house)", 0, 0); ctx.restore();
-    // Where the product of the two crosses 50% and 80%.
+    // Where the product of the two crosses 28% and 50%.
     ctx.setLineDash([4, 4]);
-    [0.5, 0.8].forEach((k) => {
+    [0.28, 0.5].forEach((k) => {
       ctx.strokeStyle = ink; ctx.globalAlpha = 0.35;
       ctx.beginPath();
       for (let x = k; x <= 1.0001; x += 0.01) {
@@ -3104,6 +3177,9 @@
   document.getElementById("btn-open-method").addEventListener("click", () => document.getElementById("modal-method").classList.add("open"));
   document.getElementById("btn-close-method").addEventListener("click", () => document.getElementById("modal-method").classList.remove("open"));
   document.getElementById("btn-close-report").addEventListener("click", () => document.getElementById("modal-report").classList.remove("open"));
+  document.getElementById("modal-report").addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) document.getElementById("modal-report").classList.remove("open");
+  });
   document.getElementById("btn-close-lightbox").addEventListener("click", () => document.getElementById("modal-lightbox").classList.remove("open"));
   document.getElementById("modal-lightbox").addEventListener("click", (e) => {
     if (e.target === e.currentTarget) document.getElementById("modal-lightbox").classList.remove("open");
@@ -3113,7 +3189,7 @@
   });
   document.getElementById("btn-copy-report").addEventListener("click", () => {
     const txt = document.getElementById("report-textarea").value;
-    if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
+    if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => showToast("Report copied to clipboard.")).catch(() => {});
   });
   document.getElementById("btn-dismiss-banner").addEventListener("click", () => document.getElementById("deep-link-banner").classList.add("hidden"));
 

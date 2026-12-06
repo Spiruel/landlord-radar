@@ -1,3 +1,5 @@
+> **Historical experiment snapshot (November 2026, 80-house blind Street View test).** Production decision thresholds in [`streetview.py`](../../src/landlord_radar/streetview.py) were subsequently updated (`CONFIRM_MIN_SIMILARITY = 0.82`, `CONFIRM_MIN_MARGIN = 0.20`, `REFUTE_MAX_SIMILARITY = 0.55`, `REFUTE_MARGIN = -0.15`), alongside trained frontage scoring when model weights are installed.
+
 # Blind Street View frontage test
 
 80 random houses, each with 5.7 same-side neighbours on average.

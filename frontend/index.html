@@ -6,7 +6,6 @@
     <title>Landlord Radar — Public Register &amp; Street View Compliance Audit</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <link rel="stylesheet" href="./styles.css">
-    <script defer src="/analytics.js"></script>
   </head>
   <body>
     <header class="topbar">
@@ -40,7 +39,7 @@
     <!-- VIEW 1: PROPERTIES (DEFAULT — HIGH CONFIDENCE ONLY) -->
     <main id="view-properties" class="workspace" data-mobile-tab="list">
       <aside class="panel-list">
-        <div class="tier-bar tier-bar-3" id="tier-bar" role="tablist" aria-label="Property status tiers">
+        <div class="tier-bar tier-bar-3" id="tier-bar" role="group" aria-label="Filter by alert tier">
           <button type="button" class="tier-pill active" data-tier="ALL">
             <span>All Alerts</span>
             <strong id="cnt-all">–</strong>
@@ -156,7 +155,7 @@
       <div class="subview-header">
         <div>
           <h2>Indexed HMO Registers &amp; National Coverage</h2>
-          <p class="subview-sub">Missing-licence confidence decays as a council register ages and pauses automatically once a snapshot passes 180 days. <a href="./admin.html">Register admin: refresh steps for councils that need a person →</a></p>
+          <p class="subview-sub">Missing-licence confidence decays as a council register ages and pauses automatically once a snapshot passes 180 days. Inspect each council's indexed register copy, source links, and national coverage.</p>
         </div>
         <div class="subview-kpis" id="coverage-kpis"></div>
       </div>
@@ -251,6 +250,16 @@
           </div>
           <div id="audit-cards"><div class="loading-state">Loading the latest test results…</div></div>
         </article>
+
+        <article class="card-block sg-card sg-wide" id="privacy-right-of-reply">
+          <h3>Privacy Notice &amp; Right of Reply (UK GDPR)</h3>
+          <ul class="sg-list">
+            <li><strong>Public sources &amp; purpose:</strong> Landlord Radar cross-checks publicly advertised rental listings against statutory council HMO registers, GOV.UK Energy Performance Certificates, GOV.UK PRS Exemptions, and OS Open UPRN in support of housing compliance research and local authority enforcement.</li>
+            <li><strong>Data minimisation &amp; pseudonyms:</strong> Real landlord and agent names are replaced on public views with consistent anonymous aliases, and raw scraped advert HTML or full private dossiers are kept offline rather than published.</li>
+            <li><strong>Street-level safeguard:</strong> Listings without a readable house number in the advert or a confirmed Street View frontage match stay at street level and never assert an exact house number or EPC certificate.</li>
+            <li><strong>Right of reply &amp; corrections:</strong> If you are a landlord, managing agent, or council housing officer and hold a valid HMO licence, exemption certificate, or duly made application (or spot an error), open the listing and click <strong>Landlord or agent? Report a licence or correction</strong> under <em>Tenant Rights &amp; Report to Council</em> with the listing ID and archive SHA-256 hash so the record can be re-checked and updated.</li>
+          </ul>
+        </article>
       </div>
     </section>
 
@@ -283,7 +292,7 @@
             <button type="button" id="btn-tut-later" class="btn btn-sm btn-ghost">Remind me later</button>
           </div>
           <div class="tut-footer-right">
-            <span id="tut-counter" class="tut-counter">1 / 5</span>
+            <span id="tut-counter" class="tut-counter">1 / 4</span>
             <button type="button" id="btn-tut-prev" class="btn btn-sm" aria-label="Previous step">‹</button>
             <button type="button" id="btn-tut-next" class="btn btn-sm primary" aria-label="Next step">Next ›</button>
           </div>

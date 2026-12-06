@@ -19,11 +19,12 @@
 #                                           Street View on every flagged property not yet checked
 #                                           (alerts first, then the held-back ones marked "pending"); ends by rebuilding
 #                                           frontend/api/v1 (the static API) and pruning unreferenced sv_assets
-#   4. run_audits.py --strict               gate: a failing audit stops the publish (CLAUDE.md);
-#                                           also writes frontend/audits.json for the About page
-#      run_placebos.py --strict             innocent-by-construction adverts through the real pipeline,
+#   4. run_placebos.py --strict             innocent-by-construction adverts through the real pipeline,
 #                                           on a copy of the store: none may publish or be accused
-#   5. commit frontend/api, sv_assets, audits.json, backend/docs and push to origin master
+#      run_audits.py --strict               gate: a failing audit stops the publish (CLAUDE.md);
+#                                           also writes frontend/audits.json for the About page
+#      check_public_hygiene.py              verify zero raw PII leaks, valid hashes, and intact assets
+#   5. commit frontend/api, sv_assets, audits.json, registers_manifest.yaml and push to origin master
 #
 # Must be run on master with a clean tree for the published paths: data committed on a
 # side branch never reaches the site, which only deploys from master.
@@ -39,12 +40,12 @@ for arg in "$@"; do
     --no-vision) VISION=0 ;;
     --no-push)   PUSH=0 ;;
     --registers) REGISTERS=1 ;;
-    -h|--help)   sed -n '2,24p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help)   sed -n '2,29p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
 done
 
-PUBLISHED=(frontend/api frontend/sv_assets frontend/audits.json backend/docs backend/data/registers_manifest.yaml)
+PUBLISHED=(frontend/api frontend/sv_assets frontend/audits.json backend/data/registers_manifest.yaml)
 step() { printf '\n\033[1m== %s ==\033[0m\n' "$*"; }
 
 cd "$REPO"
@@ -88,9 +89,10 @@ else
   uv run python scripts/rebuild_site.py
 fi
 
-step "4. Audits (strict)"
-uv run python scripts/run_audits.py --strict
+step "4. Placebos, audits & public hygiene (strict)"
 uv run python scripts/run_placebos.py --strict
+uv run python scripts/run_audits.py --strict
+python3 scripts/check_public_hygiene.py
 
 step "5. Publish"
 cd "$REPO"

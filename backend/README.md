@@ -4,12 +4,11 @@ Cross-references UK rental adverts against public licensing registers and open
 property data to surface probable regulatory breaches, with calibrated
 uncertainty and a human reviewer at the end.
 
-Status: working skeleton with a tested matching core. Data acquisition is not
-implemented and must run outside this repository's sandbox.
+Status: live pipeline and static GitHub Pages frontend (`frontend/`). Data acquisition runs via the Raspberry Pi OpenRent scraper (`openrent_hmo_scraper/`), council register importers (`acquire_council_registers.py`, `sync_wdtk_registers.py`, `register_desk.py`), EPC/OS Open UPRN/PRS exemptions loaders, Street View frontage verification (`streetview.py`), and gated publication (`scripts/update_site.sh`).
 
 ```
 uv sync
-uv run pytest          # 34 tests
+uv run pytest          # offline unit tests (730+ tests)
 uv run python scripts/demo.py
 ```
 
@@ -51,9 +50,11 @@ the review queue at 0.36-0.41.
 **Tier 0 - advert only, no matching.** No register join, so `p_identity` is
 1.0. Prohibited payments under the Tenant Fees Act 2019, deposits above the
 five-week cap (six above £50k annual rent), holding deposits above one week,
-blanket source-of-income exclusions, and MEES breaches where the advert states
-an EPC band. Deterministic rules, no per-listing model cost, fully auditable.
-Build this first: it is nearly free and immediately actionable.
+MEES breaches where the advert states an EPC band, and Renters' Rights Act 2025
+checks from 1 May 2026 (children/benefits bans ss.33–34, rental bidding
+s.56(3)(a), rent in advance ss.8–9 — held as `advisory` notes only so they do
+not shift licensing probabilities or verdict tiers). Deterministic rules,
+minimal per-listing model cost, auditable.
 
 **Tier 1 - licensing absence.** Requires the register join and the scheme
 registry. Highest legal stakes and highest value.
@@ -64,8 +65,8 @@ which many do not.
 
 **Tier 3 - cross-source contradiction.** Advertised bedrooms against EPC
 habitable rooms, as an indicator of unauthorised conversion or loss of all
-communal space. Weakest tier; the demo contains a deliberate false positive
-here (see Limitations).
+communal space. Weakest tier; gated heavily until Street View or EPC linkage
+confirms the exact building.
 
 ## Data sources and their constraints
 
@@ -107,7 +108,7 @@ designation. Every line is a verbatim restatement of a public register with the
 source named. No inference, no probability, no accusation. This is arguably
 *more* useful to a tenant than a verdict, because a tenant holding a licence
 number and an occupancy limit can bring a Rent Repayment Order claim worth up
-to twelve months' rent.
+to 24 months' rent (under the Renters' Rights Act 2025; previously 12 months).
 
 **Private surface - the discrepancy engine.** Flags, posteriors and the review
 queue stay internal, feeding referrals to councils and, where a finding is
@@ -118,6 +119,15 @@ If the flags must be public, the defensible version publishes aggregate
 geography ("this ward has 340 licensed HMOs and an estimated 900 HMO-sized
 lets") rather than per-property conclusions.
 
+> **Current live architecture note (Dec 2026):** `frontend/` currently publishes
+> calibrated `Likely Illegal` and `High Priority` alerts (and `held-back/`
+> records) directly via `frontend/api/v1/` with anonymised landlord aliases and
+> `sv_assets/` frontage images, plus EPC addresses/postcodes where matched.
+> Moving from this research/public prototype to council production deployment
+> requires restoring the strict public-vs-council split (or formal defamation /
+> Royal Mail PAF / copyright / UK GDPR Art. 14 DPIA sign-off and raw-HTML/WARC
+> chain-of-custody archiving via `evidence_archive.py`).
+
 GDPR: licence holder names in registers are personal data where the landlord is
 an individual. The special-purposes exemption in DPA 2018 Sch 2 Part 5 para 26
 covers journalism but is not a blanket permission, and it fits the private
@@ -126,16 +136,18 @@ publishing names.
 
 ## Scraping
 
-You have accepted the terms-of-service risk, so this is engineering rather than
-advice. Two practical consequences:
+Two engineering principles apply when acquiring public listings:
 
-1. **Decouple acquisition from analysis.** Write raw responses to an immutable
-   snapshot store first and parse from the store. When a source starts blocking,
-   the corpus survives. Nothing in this repository does any fetching.
-2. **Store extracted facts, not prose.** Republishing advert text or photographs
-   on a public site is a copyright and database-right problem distinct from the
-   scraping itself, and it is the one most likely to produce a takedown.
-   `Listing.description` is for rule evaluation, not for display.
+1. **Decouple acquisition from analysis.** Ideally write raw responses to an
+   immutable snapshot store first and parse from the store so evidence
+   survives source changes. (`openrent_hmo_scraper` currently writes parsed
+   fields to DuckDB; `evidence_archive.py` exists for hashing/archiving public
+   snapshots but is not yet wired into `publish_site_from_store`.)
+2. **Store extracted facts, not prose.** Republishing advert text or
+   photographs on a public site carries copyright and database-right risk.
+   `Listing.description` is for rule evaluation, not for display, and
+   `frontend/sv_assets/` exterior crops should be restricted to an authenticated
+   council/review surface in production.
 
 ## Cost
 
@@ -167,10 +179,13 @@ Laplace smoothing dominates.
 
 ## Limitations and known failure modes
 
-- **Scheme registry is the weak point.** Additional and selective designations
-  are per-council, ward-based, and expire. `data/schemes.yaml` uses postcode
-  districts as a proxy for wards and will misclassify at boundaries. The proper
-  fix is point-in-polygon against ward geometry using UPRN coordinates.
+- **Scheme registry is still incomplete.** Additional and selective designations
+  are per-council, ward-based, and expire. GeoJSON boundary polygons are now
+  loaded for Nottingham and Liverpool (`data/boundaries/*.geojson`), while
+  Barking & Dagenham, Waltham Forest, and Lambeth still use postcode-district
+  proxies in `data/schemes.yaml` (which can misclassify near ward borders,
+  e.g. Waltham Forest's three excluded wards), and most of the 22 indexed
+  councils still lack `schemes.yaml` entries for local schemes.
 - **Comma-less addresses lose one to two points of posterior** because the
   locality token contaminates the street key ("victoria ter leeds" against
   "victoria ter"). Measured and pinned in
@@ -181,17 +196,26 @@ Laplace smoothing dominates.
   costs recall and buys precision, which is the correct trade here.
 - **`s.257` HMOs cannot be established from an advert** and self-contained units
   are excluded entirely, so converted blocks of flats are invisible.
-- **Documented false positive.** In the demo, `room_count_inflation` fires on
-  L001 at 0.67 by matching an EPC to a street-only address. Tier 3 needs a
-  confident UPRN before it should be trusted. Demo precision@12 of 0.75 is
-  entirely accounted for by that flag plus the two correctly-demoted
-  street-level base rates; precision@5 is 1.0.
+- **Documented demo baseline.** In the synthetic demo fixture, `room_count_inflation`
+  fires on L001 by matching an EPC to a street-only address; demo currently
+  reports precision@5 of `1.0` and full-queue precision@11 of `0.9091`
+  (`L007` dropped on 6 Dec 2026 when the street base rate moved to `28%`).
 - Demo fixtures are synthetic. Reported precision measures internal
   consistency, not real-world performance, and should not be quoted as if it did.
 
-## Not built yet
+## Still to build / harden for production
 
-Acquisition and snapshot store; EPC and OS Open UPRN loaders; ward-boundary
-geography; the tribunal-decision validation harness; agent and phone-number
-clustering for rent-to-rent chains; Article 4 direction cross-reference; the
-public address-lookup surface.
+- **Immutable raw-response snapshot store & wired evidence archiving:** Save raw
+  OpenRent HTML/headers at scrape time and wire `evidence_archive.py` (with real
+  SHA-256 hashes per register snapshot) into `publish_site_from_store()`.
+- **Council outcome feedback loop (`review_outcomes.csv`) & `calibrate()`:** Only
+  0 adjudicated council outcomes exist today, leaving `p_breach` hand-set.
+- **Corporate ownership & planning joins:** Add Companies House officers/PSCs,
+  Land Registry corporate/overseas ownership, and Article 4 direction checks on
+  top of existing Splink entity resolution (`entity_resolution.py`).
+- **Authenticated council referral portal:** Move unredacted alerts, case packs
+  (CSV/PDF/ZIP), and advert photos behind council auth, leaving the public site
+  as a pure register-fact lookup.
+- **Devolved nations & full scheme coverage:** Complete GeoJSON boundaries across
+  all indexed councils and add Wales (Renting Homes / Rent Smart Wales) and
+  Scotland (`s.92B` registration number) rules before scraping devolved areas.

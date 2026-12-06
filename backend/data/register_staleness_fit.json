@@ -1,5 +1,5 @@
 {
- "fitted_at": "2026-12-05",
+ "fitted_at": "2026-12-06",
  "councils": {
   "Waltham Forest": {
    "effective_date": "2026-07-28",
@@ -16,6 +16,14 @@
    "grants_per_month": 11.75,
    "unlicensed_stock": 155.6,
    "hazard_per_month": 0.07554
+  },
+  "Sheffield": {
+   "effective_date": "2026-10-28",
+   "export_lag_months": 1,
+   "typical_per_month": 30,
+   "grants_per_month": 33.25,
+   "unlicensed_stock": 578.7,
+   "hazard_per_month": 0.05746
   },
   "Westminster": {
    "effective_date": "2026-02-28",
@@ -69,17 +77,41 @@
    "unlicensed_stock": 1298.9,
    "hazard_per_month": 0.06435
   },
-  "Greenwich": {
-   "note": "no usable issue dates: the median hazard applies",
-   "effective_date": "2026-07-17"
+  "Nottingham": {
+   "effective_date": "2026-10-28",
+   "export_lag_months": 1,
+   "typical_per_month": 76,
+   "grants_per_month": 89.0,
+   "unlicensed_stock": 1342.1,
+   "hazard_per_month": 0.06632
   },
-  "Barking and Dagenham": {
-   "effective_date": "2025-10-28",
-   "export_lag_months": 10,
-   "typical_per_month": 1,
-   "grants_per_month": 1.67,
-   "unlicensed_stock": 57.6,
-   "hazard_per_month": 0.02896
+  "Cheltenham": {
+   "effective_date": "2026-09-28",
+   "export_lag_months": 1,
+   "typical_per_month": 16,
+   "grants_per_month": 17.33,
+   "unlicensed_stock": 283.5,
+   "hazard_per_month": 0.06114
+  },
+  "Bath and North East Somerset": {
+   "effective_date": "2026-11-27",
+   "export_lag_months": 0,
+   "typical_per_month": 13,
+   "grants_per_month": 16.92,
+   "unlicensed_stock": 444.5,
+   "hazard_per_month": 0.03806
+  },
+  "Southwark": {
+   "note": "no usable issue dates: the median hazard applies",
+   "effective_date": "2026-04-29"
+  },
+  "Liverpool": {
+   "effective_date": "2026-11-17",
+   "export_lag_months": 0,
+   "typical_per_month": 59,
+   "grants_per_month": 71.67,
+   "unlicensed_stock": 1100.9,
+   "hazard_per_month": 0.0651
   },
   "Leicester": {
    "effective_date": "2026-04-28",
@@ -96,22 +128,6 @@
    "grants_per_month": 25.92,
    "unlicensed_stock": 912.7,
    "hazard_per_month": 0.02839
-  },
-  "Cheltenham": {
-   "effective_date": "2026-09-28",
-   "export_lag_months": 1,
-   "typical_per_month": 16,
-   "grants_per_month": 17.33,
-   "unlicensed_stock": 283.5,
-   "hazard_per_month": 0.06114
-  },
-  "Nottingham": {
-   "effective_date": "2026-10-28",
-   "export_lag_months": 1,
-   "typical_per_month": 76,
-   "grants_per_month": 89.0,
-   "unlicensed_stock": 1342.1,
-   "hazard_per_month": 0.06632
   },
   "Bristol, City of": {
    "effective_date": "2026-08-28",
@@ -133,33 +149,17 @@
    "unlicensed_stock": 2093.4,
    "hazard_per_month": 0.04001
   },
-  "Sheffield": {
-   "effective_date": "2026-10-28",
-   "export_lag_months": 1,
-   "typical_per_month": 30,
-   "grants_per_month": 33.25,
-   "unlicensed_stock": 578.7,
-   "hazard_per_month": 0.05746
-  },
-  "Bath and North East Somerset": {
-   "effective_date": "2026-11-27",
-   "export_lag_months": 0,
-   "typical_per_month": 13,
-   "grants_per_month": 16.92,
-   "unlicensed_stock": 444.5,
-   "hazard_per_month": 0.03806
-  },
-  "Southwark": {
+  "Greenwich": {
    "note": "no usable issue dates: the median hazard applies",
-   "effective_date": "2026-04-29"
+   "effective_date": "2026-07-17"
   },
-  "Liverpool": {
-   "effective_date": "2026-11-17",
-   "export_lag_months": 0,
-   "typical_per_month": 59,
-   "grants_per_month": 71.67,
-   "unlicensed_stock": 1100.9,
-   "hazard_per_month": 0.0651
+  "Barking and Dagenham": {
+   "effective_date": "2025-10-28",
+   "export_lag_months": 10,
+   "typical_per_month": 1,
+   "grants_per_month": 1.67,
+   "unlicensed_stock": 57.6,
+   "hazard_per_month": 0.02896
   }
  },
  "median_hazard_per_month": 0.04085,

@@ -55,3 +55,9 @@ data/register_desk_jobs/
 # Frontage matcher training: cached features and weights are rebuilt by the scripts
 data/vision_model/*.pt
 data/bin/
+data/evidence_archive/
+
+# Un-sanitised local docs bundle (raw PII stays off git; only frontend/api + frontend/sv_assets publish)
+docs/data.json
+docs/index.html
+docs/sv_assets/

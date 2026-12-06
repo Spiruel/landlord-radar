@@ -36,7 +36,8 @@ from typing import Any
 LAHS_FILE = Path(__file__).resolve().parents[2] / "data" / "lahs" / "Local_Authority_Housing_Statistics_2024_25.xlsx"
 WALES_HMOS_FILE = Path(__file__).resolve().parents[2] / "data" / "lahs" / "wales_hmos_2024_25.json"
 WINDOW_MONTHS = 59
-CURRENT_SHARE = 0.5   # a month counts as "normal" at half the council's median monthly issues
+CURRENT_SHARE = 0.5
+EFFECTIVE_SHARE = 0.3   # a month counts as "normal" at half the council's median monthly issues
 MIN_MEDIAN_FOR_HOLES = 3  # small councils legitimately issue nothing in some months
 
 
@@ -144,6 +145,12 @@ def date_quality(monthly: dict[dt.date, int], snapshot: dt.date) -> dict[str, An
     recent_missing = sum(max(0.0, med - c) for c in counts[:current_idx])
     holes = (sum(med for c in counts[current_idx + 1:] if c == 0) if med >= MIN_MEDIAN_FOR_HOLES else 0.0)
     held = sum(counts)
+    # Spatial completeness up to the effective month (excluding post-effective lag months
+    # already priced temporally by register_staleness.still_unlicensed).
+    eff_idx = next((i for i, c in enumerate(counts) if c >= EFFECTIVE_SHARE * med), current_idx)
+    held_eff = sum(counts[eff_idx:])
+    holes_eff = (sum(med for c in counts[eff_idx + 1:] if c == 0) if med >= MIN_MEDIAN_FOR_HOLES else 0.0)
+    spatial_comp = round(held_eff / (held_eff + holes_eff), 4) if (held_eff + holes_eff) > 0 else 1.0
     m = win[current_idx]
     nxt = dt.date(m.year + (m.month == 12), m.month % 12 + 1, 1)
     return {
@@ -153,6 +160,7 @@ def date_quality(monthly: dict[dt.date, int], snapshot: dt.date) -> dict[str, An
         "missing_holes": round(holes),
         "empty_months": sum(1 for c in counts if c == 0),
         "completeness": round(held / (held + recent_missing + holes), 4),
+        "spatial_completeness": spatial_comp,
     }
 
 
@@ -180,14 +188,16 @@ def register_quality(conn) -> dict[str, dict[str, Any]]:
             official = round(min(1.0, held_hmo.get(council, 0) / rec["licensed"]), 4)
         d_hmo = date_quality(monthly_hmo.get(council, {}), s) if s else None
         d_all = date_quality(monthly_all.get(council, {}), s) if s else None
-        hmo_vals = [v for v in (official, d_hmo["completeness"] if d_hmo else None) if v is not None]
+        # Use spatial_completeness (historical holes up to effective date) so trailing export lag
+        # is priced once via register_staleness.still_unlicensed rather than double-counted.
+        hmo_vals = [v for v in (official, d_hmo["spatial_completeness"] if d_hmo else None) if v is not None]
         out[council] = {
             "official": official,
             "official_licensed": rec["licensed"] if rec else None,
             "dates_hmo": d_hmo,
             "dates_all": d_all,
             "mandatory": min(hmo_vals) if hmo_vals else None,
-            "other": d_all["completeness"] if d_all else None,
+            "other": d_all["spatial_completeness"] if d_all else None,
             "currency_date": (d_all or d_hmo or {}).get("currency_date"),
         }
     return out

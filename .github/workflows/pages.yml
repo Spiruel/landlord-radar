@@ -36,6 +36,8 @@ jobs:
           v="${GITHUB_SHA::8}"
           sed -i -e "s#\./api\.js\"#./api.js?v=${v}\"#" -e "s#\./app\.js\"#./app.js?v=${v}\"#" -e "s#\./styles\.css\"#./styles.css?v=${v}\"#" frontend/index.html
           grep -n "?v=${v}" frontend/index.html
+      - name: Public hygiene & audit gate
+        run: python3 backend/scripts/check_public_hygiene.py --deploy-check
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:

@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from landlord_radar import audits as A  # noqa: E402
 from landlord_radar.identity_fit import FIT_PATH  # noqa: E402
+from landlord_radar.normalise import normalise_address  # noqa: E402
 from landlord_radar.street_identity import wilson  # noqa: E402
 
 LABELS = ROOT / "data" / "vision_calibration" / "real_advert_labels.jsonl"
@@ -42,19 +43,59 @@ def route(k: int, n: int, note: str) -> dict:
 
 
 def licence_route(conn) -> dict:
-    """Every licence finding of the latest run whose advert Street View checked with an
-    outside photo and whose house it landed on was looked up on the register. Read from
-    the store, not the published payload, which is itself shaped by this fit."""
-    run = A.latest_run_id(conn)
-    k, n = conn.execute(
-        """SELECT count(*) FILTER (WHERE NOT door_licensed), count(*)
-           FROM streetview_verifications
-           WHERE has_exterior_photo AND status IN ('confirmed_match', 'refuted_wrong_uprn')
-             AND door_licensed IS NOT NULL
-             AND listing_id IN (SELECT listing_id FROM flags
-                                WHERE kind LIKE 'no_licence_%' AND (run_id = ? OR run_id LIKE ?))""",
-        [run, f"{run}-%"]).fetchone()
-    return route(int(k), int(n), "Street View photo checks of licence findings: the house it lands on is not licensed.")
+    """Human-labelled street-level accuracy: how often the advert's stated street matches
+    the street of the real ground-truth property (real_advert_labels.jsonl, verdict 'match').
+    Evaluated purely against labelled ground truth so refuted wrong doors never contaminate it."""
+    if not LABELS.exists():
+        return route(0, 0, "Human-labelled adverts (real_advert_labels.jsonl): labels file missing.")
+    labels: dict[str, list[str]] = {}
+    for line in LABELS.read_text().splitlines():
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        lid = str(r.get("listing_id") or "")
+        if r.get("verdict") == "match" and r.get("label_uprns") and lid:
+            labels[lid] = [str(u) for u in r["label_uprns"]]
+    k = n = 0
+    for lid, uprns in labels.items():
+        row = conn.execute("SELECT street_key FROM listings WHERE listing_id = ?", [lid]).fetchone()
+        lsk = row[0] if row else None
+        if not lsk:
+            continue
+        epc_sks = {
+            r[0]
+            for r in conn.execute(
+                "SELECT DISTINCT street_key FROM epc_records WHERE uprn IN (SELECT unnest(?))",
+                [uprns],
+            ).fetchall()
+            if r[0]
+        }
+        if not epc_sks:
+            continue
+        n += 1
+        k += int(lsk in epc_sks)
+    return route(k, n, "Human-labelled adverts (real_advert_labels.jsonl, verdict 'match'): true house sits on the advertised street.")
+
+
+def confirmed_zero_licence_diagnostic(conn) -> dict:
+    """Diagnostic: distinct Street View confirmed_match homes on streets with zero licences."""
+    rows = conn.execute(
+        """SELECT DISTINCT sv.listing_id, sv.door_licensed, l.street_key, l.postcode_outward
+           FROM streetview_verifications sv
+           JOIN listings l USING (listing_id)
+           WHERE sv.has_exterior_photo AND sv.status = 'confirmed_match'
+             AND sv.door_licensed IS NOT NULL AND l.street_key IS NOT NULL AND l.postcode_outward IS NOT NULL"""
+    ).fetchall()
+    k = n = 0
+    for _lid, dlic, lsk, ow in rows:
+        n_lic = conn.execute(
+            "SELECT count(*) FROM licences WHERE street_key = ? AND postcode_outward = ?",
+            [lsk, ow],
+        ).fetchone()[0]
+        if n_lic == 0:
+            n += 1
+            k += int(not dlic)
+    return route(k, n, "Diagnostic: confirmed_match adverts on streets with zero licences that are unlicensed.")
 
 
 def confirmed_route(conn) -> dict:
@@ -86,11 +127,16 @@ def main() -> None:
             "confirmed": confirmed_route(conn),
             "house": route(0, 0, "Not measurable yet (see scripts/fit_identity.py): no credit until confirmed."),
         },
+        "diagnostics": {
+            "confirmed_zero_licence": confirmed_zero_licence_diagnostic(conn),
+        },
     }
     conn.close()
     FIT_PATH.write_text(json.dumps(out, indent=1))
     for name, r in out["routes"].items():
         print(f"{name:10s} {r['k']}/{r['n']}  lower bound {r['lo']}")
+    for name, r in out["diagnostics"].items():
+        print(f"[diag] {name:24s} {r['k']}/{r['n']}  lower bound {r['lo']}")
 
 
 if __name__ == "__main__":

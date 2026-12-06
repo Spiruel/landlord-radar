@@ -55,6 +55,17 @@ def identity_cap(scope: str, *, confirmed: bool) -> float | None:
     return lower_bound("licence" if scope == "licence" else "house")
 
 
+def identity_bounds(scope: str, *, confirmed: bool = False) -> tuple[float, float] | None:
+    """95% Wilson (lo, hi) bounds for this finding's identity route, if measured."""
+    if scope == "advert":
+        return None
+    kind = "confirmed" if confirmed else ("licence" if scope == "licence" else "house")
+    entry = (load_fit().get("routes") or {}).get(kind) or {}
+    if not entry.get("n") or entry.get("hi") is None or entry.get("lo") is None:
+        return None
+    return float(entry["lo"]), float(entry["hi"])
+
+
 def p_street_known() -> float:
     """How sure a street-only advert can be before the street's homes are weighed: the
     measured licence-finding rate, not a hand-set value."""

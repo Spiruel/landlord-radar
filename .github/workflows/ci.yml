@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Syntax-check frontend scripts
+        run: |
+          node --check frontend/app.js
+          node --check frontend/api.js
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --frozen --group dev
+
+      - name: Run unit tests & offline synthetic demo
+        working-directory: backend
+        run: |
+          uv run pytest -q
+          uv run python scripts/demo.py
+
+      - name: Run public hygiene & PII gate
+        run: python3 backend/scripts/check_public_hygiene.py

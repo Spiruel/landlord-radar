@@ -113,6 +113,20 @@ def main() -> int:
     outcomes = pd.read_csv(outcomes_csv, dtype=str).to_dict("records") if outcomes_csv.exists() else []
     if Path(args.published).exists():
         report["reliability"] = A.reliability(json.loads(Path(args.published).read_text()), outcomes)
+    schemes_path = ROOT / "data" / "schemes.yaml"
+    if schemes_path.exists():
+        report["scheme_expiry"] = A.scheme_expiry_check(schemes_path)
+    ftt_parquet = ROOT / "data" / "parquet" / "ftt_rro_decisions.parquet"
+    if ftt_parquet.exists() and len(df):
+        try:
+            from landlord_radar.ftt_validation import evaluate_openrent_against_ftt
+
+            ftt_df = pd.read_parquet(ftt_parquet)
+            report["ftt_validation"] = evaluate_openrent_against_ftt(
+                df, pd.to_numeric(df.get("max_p_joint"), errors="coerce").fillna(0.0).tolist(), ftt_df,
+            )
+        except Exception as exc:
+            report["ftt_validation"] = {"error": str(exc)}
     conn.close()
 
     fails = []
@@ -145,11 +159,13 @@ def main() -> int:
     out = ROOT / "data" / "audits" / f"audit-{dt.date.today().isoformat()}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=1, default=str))
-    # The plain-words version for the site's About page.
+    # The plain-words version for the site's About page (merging latest end-to-end placebo report if present).
     pin_path = ROOT / "data" / "audits" / "pin_precision.json"
     pin = json.loads(pin_path.read_text()) if pin_path.exists() else None
+    placebo_path = ROOT / "data" / "audits" / f"placebo-{dt.date.today().isoformat()}.json"
+    placebo_report = json.loads(placebo_path.read_text()) if placebo_path.exists() else None
     public = ROOT.parent / "frontend" / "audits.json"
-    public.write_text(json.dumps(A.public_summary(report, pin), separators=(",", ":"), default=str))
+    public.write_text(json.dumps(A.public_summary(report, pin, placebo_report=placebo_report), separators=(",", ":"), default=str))
 
     lp = report["landlord_placebo"]["name_council"]
     print(f"adverts {report['n_adverts']}, homes {lp['flagged|none']['n_homes']}, "

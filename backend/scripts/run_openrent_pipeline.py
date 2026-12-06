@@ -985,6 +985,7 @@ def main() -> None:
         listings, index, designations, council=None,
         licences=licences_by_key, portfolio_holders=portfolio_holders,
         street_gazetteer=street_gazetteer,
+        epc_index=epc_index,
         first_seen_by_id=first_seen_by_id,
         sibling_sharing_by_id=sibling_sharing_by_id,
     )

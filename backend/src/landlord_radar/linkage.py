@@ -58,16 +58,16 @@ class Agreement(StrEnum):
 # same number as the listing is around 1 in 200.
 WEIGHTS: dict[str, dict[Agreement, tuple[float, float]]] = {
     "postcode": {
-        Agreement.EXACT: (0.90, 0.450),    # full unit postcode; near-neutral in block
-        Agreement.PARTIAL: (0.08, 0.350),  # outward code only
-        Agreement.MISSING: (0.02, 0.100),
-        Agreement.DISAGREE: (0.005, 0.600),
+        Agreement.EXACT: (0.90, 0.300),    # full unit postcode; near-neutral in block (sum u = 1.00)
+        Agreement.PARTIAL: (0.08, 0.233),  # outward code only
+        Agreement.MISSING: (0.02, 0.067),
+        Agreement.DISAGREE: (0.005, 0.400),
     },
     "street": {
-        Agreement.EXACT: (0.93, 0.800),    # a blocking key: deliberately weak
-        Agreement.NEAR: (0.05, 0.060),     # token-set overlap, e.g. trailing locality
-        Agreement.MISSING: (0.01, 0.030),
-        Agreement.DISAGREE: (0.01, 0.850),
+        Agreement.EXACT: (0.93, 0.460),    # a blocking key: deliberately weak (sum u = 1.00)
+        Agreement.NEAR: (0.05, 0.034),     # token-set overlap, e.g. trailing locality
+        Agreement.MISSING: (0.01, 0.017),
+        Agreement.DISAGREE: (0.01, 0.489),
     },
     "number": {
         Agreement.EXACT: (0.90, 0.006),    # the real discriminator

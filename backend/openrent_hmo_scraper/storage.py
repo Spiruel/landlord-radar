@@ -23,6 +23,7 @@ PROPERTIES_SCHEMA_SQL = '''
         lat DOUBLE,
         lng DOUBLE,
         epc_rating VARCHAR,
+        raw_html_sha256 VARCHAR,
         last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
 '''
@@ -57,8 +58,8 @@ UPSERT_PROPERTY_SQL = '''
     INSERT INTO properties (
         url, title, price, location, bedrooms, bathrooms,
         property_type, description, features, date_available, is_hmo,
-        landlord_id, landlord_name, lat, lng, epc_rating, last_seen
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        landlord_id, landlord_name, lat, lng, epc_rating, raw_html_sha256, last_seen
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (url) DO UPDATE SET
         title=excluded.title,
         price=excluded.price,
@@ -75,6 +76,7 @@ UPSERT_PROPERTY_SQL = '''
         lat=excluded.lat,
         lng=excluded.lng,
         epc_rating=excluded.epc_rating,
+        raw_html_sha256=COALESCE(excluded.raw_html_sha256, properties.raw_html_sha256),
         last_seen=excluded.last_seen
 '''
 
@@ -90,6 +92,7 @@ def ensure_schema(conn: duckdb.DuckDBPyConnection) -> None:
     conn.execute('ALTER TABLE properties ADD COLUMN IF NOT EXISTS lat DOUBLE')
     conn.execute('ALTER TABLE properties ADD COLUMN IF NOT EXISTS lng DOUBLE')
     conn.execute('ALTER TABLE properties ADD COLUMN IF NOT EXISTS epc_rating VARCHAR')
+    conn.execute('ALTER TABLE properties ADD COLUMN IF NOT EXISTS raw_html_sha256 VARCHAR')
     conn.execute(CRAWL_STATE_SCHEMA_SQL)
     conn.execute(LISTING_IDS_SCHEMA_SQL)
 
@@ -122,6 +125,7 @@ def _row_tuple(data: dict, now: datetime.datetime | None = None) -> tuple:
         data.get("lat"),
         data.get("lng"),
         data.get("epc_rating"),
+        data.get("raw_html_sha256"),
         ts,
     )
 
@@ -384,17 +388,19 @@ def merge_delta_parquets(db_path, delta_paths) -> int:
                 row_count = conn.execute(f"SELECT COUNT(*) FROM read_parquet('{quoted}')").fetchone()[0]
                 if not row_count:
                     continue
+                cols = {r[0] for r in conn.execute(f"DESCRIBE SELECT * FROM read_parquet('{quoted}')").fetchall()}
+                raw_sha_sel = "raw_html_sha256" if "raw_html_sha256" in cols else "NULL::VARCHAR AS raw_html_sha256"
                 conn.execute(
                     f'''
                     INSERT INTO properties (
                         url, title, price, location, bedrooms, bathrooms,
                         property_type, description, features, date_available, is_hmo,
-                        landlord_id, landlord_name, lat, lng, epc_rating, last_seen
+                        landlord_id, landlord_name, lat, lng, epc_rating, raw_html_sha256, last_seen
                     )
                     SELECT
                         url, title, price, location, bedrooms, bathrooms,
                         property_type, description, features, date_available, is_hmo,
-                        landlord_id, landlord_name, lat, lng, epc_rating, last_seen
+                        landlord_id, landlord_name, lat, lng, epc_rating, {raw_sha_sel}, last_seen
                     FROM read_parquet('{quoted}')
                     ON CONFLICT (url) DO UPDATE SET
                         title=excluded.title,
@@ -412,6 +418,7 @@ def merge_delta_parquets(db_path, delta_paths) -> int:
                         lat=excluded.lat,
                         lng=excluded.lng,
                         epc_rating=excluded.epc_rating,
+                        raw_html_sha256=COALESCE(excluded.raw_html_sha256, properties.raw_html_sha256),
                         last_seen=excluded.last_seen
                     WHERE excluded.last_seen >= properties.last_seen OR properties.last_seen IS NULL
                     '''

@@ -6,10 +6,11 @@ to break without noticing.
 
 ## What this is
 
-A local pipeline that cross-references UK rental adverts against public
-licensing registers and open property data to surface probable regulatory
-breaches, with calibrated uncertainty and a human reviewer at the end. It runs
-locally. Nothing is published.
+A pipeline that cross-references UK rental adverts against public licensing
+registers and open property data to surface probable regulatory breaches, with
+calibrated uncertainty and a human reviewer at the end. It runs locally and
+exports a static API (`frontend/api/v1/`) and public UI (`frontend/`) to GitHub
+Pages from `master` via `scripts/update_site.sh`.
 
 ## Commands
 
@@ -36,7 +37,7 @@ licences could be any house there) but never more than `NATIONAL_UNLICENSED_SHAR
 Routine update (Pi scrape -> live site), on master:
 
 ```
-scripts/update_site.sh            # pull from pi, pipeline, Street View, audits --strict, commit, push
+scripts/update_site.sh            # pull from pi, pipeline, staleness/identity fits, Street View, audits --strict, placebos --strict, commit, push
 scripts/update_site.sh --help     # --no-pull, --no-vision, --no-push, --registers (monthly)
 ```
 
@@ -46,7 +47,7 @@ reaches the site. The site reads its data through `frontend/api.js` from a stati
 property, registers one postcode district at a time); the whole public payload is
 `backend/docs/public.json`, which audits and scripts read and which is not served. Publishing prunes `sv_assets` images that no published data refers to
 (`sv_assets.prune_unreferenced_assets`). Pi-side ops (push code, cron, status) are
-`scripts/sync_pi.sh`.
+`scripts/sync_pi.sh`; manual register triage/ingestion is handled by `register_desk.py` (`scripts/register_desk.py` + browser extension in `frontend/tools/register-collector/`). Note that `evidence_archive.py` and `shadow_model.py` are also in production codebase (`evidence_archive.py` awaits wiring into `publish_site_from_store`, and `shadow_model` scores internal `Needs Verification` leads without auto-publishing).
 
 `run_audits.py` (landlord_radar/audits.py) writes data/audits/audit-<date>.json. With
 --strict it fails on: a negative control firing (a mandatory finding on a 1-2 bed let,
@@ -146,9 +147,11 @@ change and an explicit note in the commit message.
 Do not "fix" these silently or treat them as bugs without reading the README
 section on them: comma-less addresses losing one to two points of posterior
 via locality contamination of the street key; `s.257` HMOs being invisible;
-self-contained units being excluded entirely; the postcode-district proxy for
-ward-based designations in `data/schemes.yaml`; and the deliberate
-`room_count_inflation` false positive in the demo, which accounts for the
+self-contained units being excluded entirely; GeoJSON ward boundaries live only
+for Nottingham and Liverpool (`data/boundaries/*.geojson`) while Barking &
+Dagenham, Waltham Forest and Lambeth still rely on postcode-district proxies
+in `data/schemes.yaml` (and most indexed councils lack local scheme entries);
+and the deliberate `room_count_inflation` false positive in the demo, which accounts for the
 precision@11 (the full queue - `demo.py` reports it against `len(queue)`,
 not a fixed number, so this label tracks whatever the fixture set currently
 produces) of 0.9091 (13 / 0.7692 until 6 Dec 2026, when the street base rate
@@ -171,8 +174,19 @@ this note.
   flags in `triage.py`/`store.py` when a property is presumed covered.
 - **Council resolution.** `councils.py` resolves postcode to local authority
   (ONS Postcode Directory via postcodes.io, outward-code fallback) and feeds
-  `store.py`'s `council` lookup. Ward geometry for designations is still the
-  postcode-district proxy noted under known limitations.
+  `store.py`'s `council` lookup. GeoJSON boundary polygons are live for
+  Nottingham and Liverpool (`data/boundaries/*.geojson`), while remaining
+  designations in `data/schemes.yaml` use the postcode-district proxy noted
+  under known limitations.
+- **Landlord-level entity resolution (partial).** `entity_resolution.py` (Splink 4)
+  clusters adverts on agent, phone, and licence holder; corporate/overseas
+  ownership joins (Companies House, Land Registry) remain in the backlog.
+- **Photo-to-Street-View frontage & door-number verification.** `streetview.py`,
+  `frontage_model.py`, `similarity_map.py`, `door_numbers.py`, `view_set.py`, and
+  `scripts/run_vision_batch.py` fetch OpenRent gallery photos and Street View
+  imagery (CLIP exterior classifier + DINOv2/Lab/HOG/ORB frontage matching +
+  OCR door numbers + street sweeps), fitted into `data/identity_fit.json` via
+  `identity_fit.py` / `scripts/fit_identity.py`.
 - **Listing deduplication and observation history.** `triage.
   property_candidate_key` (SQL equivalent: `store._PROPERTY_CANDIDATE_KEY_SQL`,
   kept in sync via a cross-consistency test) groups listings on
@@ -212,41 +226,25 @@ this note.
 
 ## Backlog, in priority order
 
-1. **Landlord-level entity resolution.** Cluster on agent, phone and licence
-   holder; join to Companies House officers and PSCs and to Land Registry
-   corporate and overseas ownership data. The landlord is the unit of
-   enforcement, not the property.
+1. **Corporate landlord & planning joins.** Extend `entity_resolution.py`
+   (already clustering agent, phone and licence holder) with Companies House
+   officers/PSCs, Land Registry corporate/overseas ownership, and Article 4
+   directions. The landlord is the unit of enforcement, not the property.
 2. **Floorplan extraction.** Room count and room area directly, checked against
    the minimum sleeping-room sizes in the 2018 mandatory conditions
    regulations. Run on the flagged residue only, for cost.
-3. **Scotland.** Adverts must carry the landlord registration number or the
-   phrase "landlord registration pending" under s.92B of the Antisocial
-   Behaviour etc. (Scotland) Act 2004. That is a text-only detection needing no
-   address matching, against a single national register, with an HMO threshold
-   of three rather than five. Better data than anywhere in England.
-4. **Validation harness.** First-tier Tribunal (Property Chamber) Rent
-   Repayment Order decisions as adjudicated positives. Plus aggregate
-   plausibility checks (`scripts/validate_plausibility.py` has a first pass):
-   licensed HMO count against estimated HMO stock per council will reveal a
-   precision problem without adjudicating anything.
-5. **Review loop.** Capture rejection *reasons*, not just accept/reject, so
-   false positives can be attributed to stale register versus address parse
-   versus household inference. `calibrate()` needs this input to be worth
-   running.
-6. **Photo-to-Street-View cross-check.** A real case this session (Ferndale
-   Avenue, E17) showed a confident (p=0.90) geo-match land on the wrong
-   building because OpenRent's own map pin was ~58m off the true address -
-   the pin was 5m from the matched building and correct by every measure
-   available to this pipeline, so no code bug was involved. Comparing a
-   listing's own photos against Street View imagery for the matched
-   address (and any close blind-spot candidate) is the most promising way
-   to catch this class of error, but is a genuinely new kind of capability
-   for this project: it needs listing photos (not currently scraped),
-   Street View imagery (Google Maps Platform, not a free UK government
-   source like everything else this pipeline depends on), and either a
-   human reviewer glancing at both or an actual image-similarity model
-   (this project has had zero ML dependencies so far - invariant 6).
-   Deliberately not started - flagged here as a real option, not a plan.
+3. **Wales & Scotland.** Gate devolved jurisdictions cleanly in `text_rules.py`
+   and `licensing.py`: Rent Smart Wales + Renting Homes (Wales) Act 2016 before
+   ingesting Welsh districts, and Scotland landlord registration (`s.92B`
+   Antisocial Behaviour etc. (Scotland) Act 2004, HMO threshold 3).
+4. **Validation harness wiring & ground truth.** `ftt_validation.py` (FTT RRO
+   decisions) and `scripts/validate_plausibility.py` exist, but are not yet
+   wired into `run_audits.py` or `update_site.sh`. Expand verified
+   `identity_fit` and FTT evaluation sets.
+5. **Review loop & chain of custody.** Capture council/reviewer rejection
+   *reasons* in `data/review_outcomes.csv` so `calibrate()` can fit empirical
+   `p_breach`, wire `evidence_archive.py` into `publish_site_from_store()`, and
+   capture raw advert HTML/WARC snapshots at scrape time.
 
 ## Style
 

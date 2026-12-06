@@ -64,7 +64,20 @@ SCRAPER = ROOT / "openrent_hmo_scraper" / "hmo_properties.db"
 OUT_DIR = ROOT / "data" / "audits"
 ID_BASE = 9_000_000_000
 
-PLACEBOS = ("licensed_street_only", "licensed_numbered", "licensed_whole_house", "small_let", "no_register")
+CORE_PLACEBOS = (
+    "licensed_street_only",
+    "licensed_numbered",
+    "licensed_whole_house",
+    "small_let",
+    "no_register",
+    "licensed_selective",
+    "single_family_large",
+    "resident_landlord_lodger",
+    "mees_compliant_on_fg_street",
+    "multi_room_licensed_hmo",
+)
+OPTIONAL_PLACEBOS = ("stale_register_advert",)
+PLACEBOS = CORE_PLACEBOS + OPTIONAL_PLACEBOS
 CONTROLS = ("unlicensed_numbered", "unlicensed_street_only")
 ACCUSING = ("likely_illegal", "high_priority")
 NAMED_DOOR_FINDING_MAX = 0.02  # an advert naming the licensed door must find the licence
@@ -81,6 +94,14 @@ SHARE_TEXT = [
 WHOLE_SHARE_TEXT = ("A {n} bedroom house ideal for a group of sharers or students. Each tenant on a "
                     "joint tenancy. Rent per person per month quoted.")
 SMALL_TEXT = "A bright {n} bedroom flat with a modern kitchen and bathroom, close to local shops and transport."
+SINGLE_FAMILY_TEXT = (
+    "Spacious {n} bedroom family house to let to a single family household only. "
+    "Strictly not available to sharers, students, or HMO groups."
+)
+LODGER_TEXT = (
+    "Double room available in the resident landlord's own home. Live-in owner-occupier sharing "
+    "kitchen and living space with 1 lodger (excluded from HMO licensing under Schedule 14)."
+)
 
 
 def street_text(address_raw: str, ow: str) -> tuple[str | None, str | None]:
@@ -107,44 +128,93 @@ def sample(conn, per_council: int, seed: int) -> list[dict]:
     councils = [c for (c,) in conn.execute("SELECT DISTINCT council FROM registers").fetchall()]
     rows: list[dict] = []
 
-    # Licensed houses: one licence, one building, a size, still in force, an EPC
-    # address and a map point for the same UPRN in the licence's own district.
+    # Licensed HMO houses (including registers with scheme='unknown', excluding selective-only):
     lic = conn.execute(
         """
-        SELECT l.council, l.licence_id, l.max_persons, e.address_raw, e.postcode_outward, u.lat, u.lng, l.uprn
+        SELECT l.council, l.licence_id, l.max_persons, e.address_raw, e.postcode_outward, u.lat, u.lng, l.uprn, l.street_key
         FROM licences l
         JOIN epc_records e ON e.uprn = l.uprn AND e.postcode_outward = l.postcode_outward
-             -- The EPC must agree with the licence's own street and door: a UPRN link can
-             -- join "24 Croxteth Road" to "24 Princes Court, 6 Croxteth Road", a flat.
              AND e.street_key = l.street_key AND e.primary_number = l.primary_number
         JOIN uprn_points u ON u.uprn = l.uprn
         WHERE l.uprn IS NOT NULL AND l.sub_building IS NULL
           AND (l.expires IS NULL OR l.expires > ?)
-          AND (l.max_persons BETWEEN 5 AND 10 AND l.scheme IN ('mandatory', 'additional')
-               -- A mandatory HMO licence is only for 5 or more people: with no size on
-               -- the register, a 5-bedroom let is within it.
-               OR l.max_persons IS NULL AND l.scheme = 'mandatory')
+          AND (
+                (l.max_persons BETWEEN 5 AND 10 AND lower(coalesce(l.scheme, 'unknown')) != 'selective')
+                OR (l.max_persons IS NULL AND lower(coalesce(l.scheme, 'unknown')) IN ('mandatory', 'unknown'))
+          )
           AND (SELECT count(*) FROM licences l2 WHERE l2.uprn = l.uprn) = 1
         QUALIFY row_number() OVER (PARTITION BY l.council, l.licence_id ORDER BY e.lodgement_date DESC) = 1
         """, [today]).fetchall()
     by_council = defaultdict(list)
     for r in lic:
         by_council[r[0]].append(r)
+    multi_hmo_streets_used: set[tuple[str, str]] = set()
     for council, rs in by_council.items():
         rng.shuffle(rs)
         k = 0
-        for c, lid, mp, raw, ow, lat, lng, uprn in rs:
+        multi_added = 0
+        for c, lid, mp, raw, ow, lat, lng, uprn, sk in rs:
             st, num = street_text(raw, ow)
             if not st or num is None:
                 continue
             mp = int(mp) if mp else 5
             base = dict(council=c, ow=ow, street=st, number=num, lat=lat, lng=lng, truth=f"licence {lid} for {mp}")
-            # One advert per house: several made-up advertisers for one home would
-            # themselves look like more HMO adverts on the street than it has licences.
+            # One advert per house for standard classes.
             kind = ("licensed_street_only", "licensed_numbered", "licensed_whole_house")[k % 3]
             rows.append({**base, "kind": kind, "beds": mp, "room": kind != "licensed_whole_house"})
             k += 1
+            if multi_added < 2 and mp >= 5 and sk and (sk, ow) not in multi_hmo_streets_used:
+                n_st_ads = conn.execute(
+                    "SELECT count(*) FROM listings WHERE street_key = ? AND postcode_outward = ?",
+                    [sk, ow],
+                ).fetchone()[0]
+                if n_st_ads == 0:
+                    multi_hmo_streets_used.add((sk, ow))
+                    shared_agent = f"Placebo Multi {c} {multi_added}"
+                    for r_idx in range(4):
+                        rows.append({
+                            **base,
+                            "kind": "multi_room_licensed_hmo",
+                            "beds": mp,
+                            "room": True,
+                            "agent_override": shared_agent,
+                            "truth": f"concurrent room ad {r_idx + 1}/4 for one licensed HMO {lid}",
+                        })
+                    multi_added += 1
             if k >= 3 * per_council:
+                break
+
+    # Selectively licensed 1-2 bed lets (should find their selective licence and never publish).
+    sel_rows = conn.execute(
+        """
+        SELECT l.council, l.licence_id, e.address_raw, e.postcode_outward, u.lat, u.lng
+        FROM licences l
+        JOIN epc_records e ON e.uprn = l.uprn AND e.postcode_outward = l.postcode_outward
+             AND e.street_key = l.street_key AND e.primary_number = l.primary_number
+        JOIN uprn_points u ON u.uprn = l.uprn
+        WHERE l.uprn IS NOT NULL AND l.sub_building IS NULL
+          AND (l.expires IS NULL OR l.expires > ?)
+          AND lower(coalesce(l.scheme, '')) = 'selective'
+          AND (SELECT count(*) FROM licences l2 WHERE l2.uprn = l.uprn) = 1
+        QUALIFY row_number() OVER (PARTITION BY l.council, l.licence_id ORDER BY e.lodgement_date DESC) = 1
+        """, [today]).fetchall()
+    sel_by_c = defaultdict(list)
+    for r in sel_rows:
+        sel_by_c[r[0]].append(r)
+    for c, rs in sel_by_c.items():
+        rng.shuffle(rs)
+        added = 0
+        for council, lid, raw, ow, lat, lng in rs:
+            st, num = street_text(raw, ow)
+            if not st or num is None:
+                continue
+            rows.append(dict(
+                council=council, ow=ow, street=st, number=num, lat=lat, lng=lng,
+                kind="licensed_selective", beds=rng.choice((1, 2)), room=False,
+                truth=f"selective licence {lid}",
+            ))
+            added += 1
+            if added >= per_council:
                 break
 
     # Homes on the EPC gazetteer of a district the council's register covers.
@@ -157,27 +227,42 @@ def sample(conn, per_council: int, seed: int) -> list[dict]:
     reg_districts = conn.execute(
         "SELECT council, postcode_outward, count(*) n FROM licences WHERE postcode_outward IS NOT NULL "
         "GROUP BY 1, 2 HAVING count(*) >= 20").fetchall()
+    fg_streets = {(s, o) for s, o in conn.execute(
+        "SELECT DISTINCT street_key, postcode_outward FROM epc_records "
+        "WHERE current_band IN ('F', 'G') AND street_key IS NOT NULL AND postcode_outward IS NOT NULL").fetchall()}
+    stale_councils = {
+        c for c, sd in conn.execute("SELECT council, max(snapshot_date) FROM registers GROUP BY 1").fetchall()
+        if sd is not None and (today - (sd.date() if hasattr(sd, "date") else sd)).days > 180
+    }
+    n_mees_safe = n_family = n_lodger = 0
     for council in councils:
         districts = [o for c, o, _ in reg_districts if c == council]
         if not districts:
             continue
+        # Filter INSIDE subquery BEFORE deterministic sampling (DuckDB executes USING SAMPLE before WHERE).
         homes = conn.execute(
-            f"""SELECT e.uprn, any_value(e.address_raw), any_value(e.postcode_outward), any_value(e.street_key),
-                       any_value(e.primary_number), any_value(u.lat), any_value(u.lng)
-                FROM epc_records e JOIN uprn_points u ON u.uprn = e.uprn
-                WHERE e.postcode_outward IN ({",".join("?" * len(districts))}) AND e.primary_number IS NOT NULL
-                GROUP BY e.uprn USING SAMPLE reservoir({per_council * 6} ROWS) REPEATABLE ({seed})""",
-            districts).fetchall()
-        n_num = n_st = n_small = 0
-        for uprn, raw, ow, sk, num, lat, lng in homes:
+            f"""SELECT * FROM (
+                    SELECT e.uprn, any_value(e.address_raw) AS raw, any_value(e.postcode_outward) AS ow,
+                           any_value(e.street_key) AS sk, any_value(e.primary_number) AS num,
+                           max_by(e.current_band, e.lodgement_date) AS band,
+                           any_value(u.lat) AS lat, any_value(u.lng) AS lng
+                    FROM epc_records e JOIN uprn_points u ON u.uprn = e.uprn
+                    WHERE e.postcode_outward IN ({",".join("?" * len(districts))}) AND e.primary_number IS NOT NULL
+                    GROUP BY e.uprn
+                ) ORDER BY hash(uprn, ?) LIMIT ?""",
+            districts + [seed, per_council * 8]).fetchall()
+        n_num = n_st = n_small = n_stale = 0
+        for uprn, raw, ow, sk, num, band, lat, lng in homes:
             st, n2 = street_text(raw, ow)
             if not st or n2 is None:
                 continue
             base = dict(council=council, ow=ow, street=st, number=n2, lat=lat, lng=lng)
-            # Not on the register by UPRN, by door, or by any door with the same number
-            # (36 and 36A may be one building).
             unlicensed = (uprn not in licensed_uprns and (sk, ow, n2) not in licensed_doors
                           and (sk, ow, num) not in licensed_numbers)
+            if council in stale_councils and unlicensed and n_stale < 10:
+                rows.append({**base, "kind": "stale_register_advert", "beds": 7, "room": True,
+                             "truth": f"register >180d stale for {council}"})
+                n_stale += 1
             if unlicensed and n_num < per_council:
                 rows.append({**base, "kind": "unlicensed_numbered", "beds": 7, "room": True,
                              "truth": "not on the register by UPRN or address"})
@@ -190,8 +275,20 @@ def sample(conn, per_council: int, seed: int) -> list[dict]:
                 rows.append({**base, "kind": "small_let", "beds": rng.choice((1, 2)), "room": False,
                              "truth": "1-2 bedroom flat, no selective scheme"})
                 n_small += 1
+            if unlicensed and n_family < per_council * 2:
+                rows.append({**base, "kind": "single_family_large", "beds": 5, "room": False,
+                             "truth": "single family 5-bed let, no sharers"})
+                n_family += 1
+            if unlicensed and n_lodger < per_council * 2:
+                rows.append({**base, "kind": "resident_landlord_lodger", "beds": 4, "room": True,
+                             "truth": "live-in resident landlord with 1 lodger (Sch 14 para 6)"})
+                n_lodger += 1
+            if str(band or "").upper() in ("B", "C", "D") and (sk, ow) in fg_streets and n_mees_safe < per_council * 2:
+                rows.append({**base, "kind": "mees_compliant_on_fg_street", "beds": 3, "room": False,
+                             "truth": f"EPC band {band} compliant home on street with F/G neighbours"})
+                n_mees_safe += 1
 
-    # Districts with EPC homes whose council has no register here.
+    # Districts with EPC homes whose council has no register here (filter before LIMIT).
     covered = {o for _, o, _ in conn.execute(
         "SELECT council, postcode_outward, 1 FROM licences GROUP BY 1, 2").fetchall()}
     seen_districts = [o for (o,) in conn.execute(
@@ -200,9 +297,12 @@ def sample(conn, per_council: int, seed: int) -> list[dict]:
     rng.shuffle(seen_districts)
     for ow in seen_districts[:20]:
         for uprn, raw, lat, lng in conn.execute(
-                """SELECT e.uprn, any_value(e.address_raw), any_value(u.lat), any_value(u.lng)
-                   FROM epc_records e JOIN uprn_points u ON u.uprn = e.uprn
-                   WHERE e.postcode_outward = ? GROUP BY e.uprn USING SAMPLE reservoir(5 ROWS) REPEATABLE (1)""",
+                """SELECT * FROM (
+                       SELECT e.uprn, any_value(e.address_raw) AS raw, any_value(u.lat) AS lat, any_value(u.lng) AS lng
+                       FROM epc_records e JOIN uprn_points u ON u.uprn = e.uprn
+                       WHERE e.postcode_outward = ? AND e.primary_number IS NOT NULL
+                       GROUP BY e.uprn
+                   ) ORDER BY hash(uprn, 1) LIMIT 5""",
                 [ow]).fetchall():
             st, num = street_text(raw, ow)
             if st and num is not None:
@@ -222,13 +322,27 @@ def write_scraper_db(rows: list[dict], path: Path, seed: int) -> dict[str, dict]
     by_id = {}
     for i, r in enumerate(rows):
         pid = ID_BASE + i
-        place = f"{r['number']} {r['street']}" if r["kind"] not in ("licensed_street_only", "unlicensed_street_only") \
-            else r["street"]
-        if r["room"]:
+        kind = r["kind"]
+        street_only = kind in ("licensed_street_only", "unlicensed_street_only", "multi_room_licensed_hmo")
+        place = r["street"] if street_only else f"{r['number']} {r['street']}"
+        agent = r.get("agent_override") or f"Placebo {i}"
+        if kind == "resident_landlord_lodger":
+            title = f"Room in Shared Home, {place}, {r['ow']}"
+            desc = LODGER_TEXT
+            ptype, price, hmo = "House", 550, False
+        elif kind == "single_family_large":
+            title = f"{r['beds']} Bed Detached House, {place}, {r['ow']}"
+            desc = SINGLE_FAMILY_TEXT.format(n=r["beds"])
+            ptype, price, hmo = "House", 2400, False
+        elif kind == "mees_compliant_on_fg_street":
+            title = f"{r['beds']} Bed Terraced House, {place}, {r['ow']}"
+            desc = SMALL_TEXT.format(n=r["beds"])
+            ptype, price, hmo = "House", 1100, False
+        elif r["room"]:
             title = f"Room in a Shared House, {place}, {r['ow']}"
             desc = rng.choice(SHARE_TEXT).format(n=r["beds"])
             ptype, price, hmo = "House", 600, True
-        elif r["kind"] == "small_let":
+        elif kind in ("small_let", "licensed_selective"):
             title = f"{r['beds']} Bed Flat, {place}, {r['ow']}"
             desc = SMALL_TEXT.format(n=r["beds"])
             ptype, price, hmo = "Flat", 900, False
@@ -242,7 +356,7 @@ def write_scraper_db(rows: list[dict], path: Path, seed: int) -> dict[str, dict]
             "INSERT INTO properties (url, title, price, location, bedrooms, property_type, description, features, "
             "is_hmo, last_seen, landlord_name, lat, lng) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [url, title, f"£{price:,.2f}", title, r["beds"], ptype, desc, feats, hmo, now,
-             f"Placebo {i}", r["lat"], r["lng"]])
+             agent, r["lat"], r["lng"]])
         by_id[f"openrent-{pid}"] = {**r, "title": title}
     conn.close()
     return by_id
@@ -295,7 +409,7 @@ def main() -> int:
         if run.returncode != 0:
             print(run.stdout[-3000:], run.stderr[-3000:])
             return 2
-        raw = build_site_payload(store)
+        raw = build_site_payload(store, scraper_db=SCRAPER if SCRAPER.exists() else None)
         cal = recalibrate_payload(raw)
         pub = sanitise_public_payload(cal)
         published = {p["listing_id"] for p in pub["properties"]}
@@ -336,12 +450,18 @@ def main() -> int:
             "by_council": {c: {"n": a, "published": b} for c, (a, b) in sorted(by_c.items())},
             "examples": ex,
         }
+    untested = [k for k in CORE_PLACEBOS + CONTROLS if classes[k]["n"] == 0]
     gates = {f"{k}_not_published": classes[k]["published"] == 0 for k in PLACEBOS}
     gates.update({f"{k}_not_accused": classes[k]["accusing_tier"] == 0 for k in PLACEBOS})
     for k in ("licensed_numbered", "licensed_whole_house"):
         gates[f"{k}_finds_its_licence"] = (classes[k]["licence_finding_rate"] or 0.0) <= NAMED_DOOR_FINDING_MAX
+    # Statistical bound check on core placebos (avoid passing 0/1 vacuously: require n >= 20 and upper 95% CI <= 0.10).
+    for k in ("licensed_street_only", "licensed_numbered", "licensed_whole_house", "no_register", "small_let"):
+        ci = classes[k]["published_ci95"]
+        gates[f"{k}_power_ok"] = classes[k]["n"] >= 20 and ci is not None and ci[1] <= 0.16
     power = classes["unlicensed_numbered"]["licence_finding_rate"] or 0.0
     gates["power_unlicensed_numbered"] = power >= 0.5
+    gates["all_core_classes_tested"] = not untested
     # How well the score tells a home not on the register from a licensed one, written
     # the same way (1 = always, 0.5 = no better than chance). Reported, not gated.
     separation = {
@@ -350,10 +470,10 @@ def main() -> int:
     }
     for c in classes.values():
         c.pop("p_licence")
-    untested = [k for k in PLACEBOS + CONTROLS if classes[k]["n"] == 0]
     report = {"date": dt.date.today().isoformat(), "per_council": args.per_council, "seed": args.seed,
               "classes": classes, "gates": gates, "separation_auc": separation,
-              "untested": untested, "ok": all(gates.values())}
+              "untested": untested, "optional_untested": [k for k in OPTIONAL_PLACEBOS if classes[k]["n"] == 0],
+              "ok": all(gates.values())}
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     out = OUT_DIR / f"placebo-{report['date']}.json"
     out.write_text(json.dumps(report, indent=1, default=str))

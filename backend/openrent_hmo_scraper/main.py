@@ -2,6 +2,7 @@
 import argparse
 import datetime as dt
 import glob
+import hashlib
 import json
 import re
 import signal
@@ -179,6 +180,19 @@ def _new_id_order(i: int, slug_by_id: dict[int, str]) -> tuple:
     return (rank, -i)
 
 
+def _maybe_save_raw_html(raw_html_dir: Path | None, url: str, html: str | None) -> str | None:
+    if html is None:
+        return None
+    digest = hashlib.sha256(html.encode("utf-8", errors="replace")).hexdigest()
+    if raw_html_dir is not None:
+        lid = listing_id_from_url(url) or "unknown"
+        raw_html_dir.mkdir(parents=True, exist_ok=True)
+        out_path = raw_html_dir / f"{lid}_{digest[:12]}.html"
+        if not out_path.exists():
+            out_path.write_text(html, encoding="utf-8")
+    return digest
+
+
 def scrape_location_by_ids(
     ids: list[int],
     first_page_links: list[str],
@@ -197,6 +211,7 @@ def scrape_location_by_ids(
     touch_min_age_hours: int,
     stop_check=None,
     fetch_links_page=None,
+    save_raw_html_dir: Path | None = None,
 ) -> dict:
     """Fetch only adverts never looked at before, from the search's full id list.
 
@@ -275,6 +290,9 @@ def scrape_location_by_ids(
                 continue
             print(f"Processing {location} new {n}/{len(new_ids)}: {final_url}")
             data = parser.parse_property(final_url, html)
+            digest = _maybe_save_raw_html(save_raw_html_dir, final_url, html)
+            if digest and not data.get("raw_html_sha256"):
+                data["raw_html_sha256"] = digest
             store.queue_upsert(data)
             store.record_listing_ids([(i, final_url, True)], now=now)
             listing_ids[i] = (final_url, True)
@@ -326,6 +344,7 @@ def scrape_location(
     url_by_id: dict[int, str] | None = None,
     listing_ids: dict[int, tuple] | None = None,
     refetch_days: int = REFETCH_DAYS,
+    save_raw_html_dir: Path | None = None,
 ) -> dict:
     """Scrape one location term: from the search's full id list where the page carries one
     (scrape_location_by_ids), else by paging with incremental early-stop."""
@@ -370,6 +389,7 @@ def scrape_location(
                 touch_min_age_hours=touch_min_age_hours, stop_check=stop_check,
                 fetch_links_page=((lambda page: scraper.get_listing_links(scraper.fetch_search_page(page)))
                                   if hasattr(scraper, "fetch_search_page") else None),
+                save_raw_html_dir=save_raw_html_dir,
             )
         print(f"No id list on the search page for '{location}'; falling back to paging.")
 
@@ -439,6 +459,9 @@ def scrape_location(
         try:
             html = parser.fetch_property_page(link)
             data = parser.parse_property(link, html)
+            digest = _maybe_save_raw_html(save_raw_html_dir, link, html)
+            if digest and not data.get("raw_html_sha256"):
+                data["raw_html_sha256"] = digest
             store.queue_upsert(data)
             known[link] = dt.datetime.now()
             counters["saved"] += 1
@@ -496,6 +519,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--targets", default=TARGETS_FILE)
     ap.add_argument("--delta-dir", default=DELTA_DIR)
     ap.add_argument("--no-delta", action="store_true")
+    ap.add_argument("--save-raw-html-dir", default=None, help="Optional directory to archive content-addressed raw advert HTML.")
     ap.add_argument("--heartbeat", default=HEARTBEAT_FILE)
     ap.add_argument("--merge-deltas", nargs="+", default=None, help="Merge delta Parquet file(s) into --db and exit.")
     return ap
@@ -608,6 +632,7 @@ def run_scraper(args: argparse.Namespace) -> dict:
                     url_by_id=url_by_id,
                     listing_ids=listing_ids,
                     refetch_days=args.refetch_days,
+                    save_raw_html_dir=Path(args.save_raw_html_dir) if getattr(args, "save_raw_html_dir", None) else None,
                 )
                 counters["locations_attempted"] += 1
                 # Periodic checkpoint every 15 locations instead of committing on every location (saves SD wear)
