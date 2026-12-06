@@ -440,13 +440,13 @@ def test_street_level_discrepancy_flags_shortfall_and_probability():
     idx = _index("1 Example Road, Leeds, LS6 1AA", "2 Example Road, Leeds, LS6 1AA")
     street_addr = normalise_address("Example Road, Leeds LS6")
     listings = [
-        _listing(listing_id="L5", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=street_addr,
+        _listing(listing_id="L5", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=street_addr,
                  description="Five bed house share, bills included, pppw."),
-        _listing(listing_id="L6a", bedrooms=7, tenure=Tenure.ROOM_ONLY, address=street_addr,
+        _listing(listing_id="L6a", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=street_addr,
                  description="Six bed house share, bills included, pppw."),
-        _listing(listing_id="L6b", bedrooms=7, tenure=Tenure.ROOM_ONLY, address=street_addr,
+        _listing(listing_id="L6b", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=street_addr,
                  description="Six bed house share, bills included, pppw."),  # same house as L6a
-        _listing(listing_id="L7", bedrooms=8, tenure=Tenure.ROOM_ONLY, address=street_addr,
+        _listing(listing_id="L7", bedrooms=7, tenure=Tenure.ROOM_ONLY, address=street_addr,
                  description="Seven bed house share, bills included, pppw."),
     ]
     flags = street_level_discrepancy_flags(listings, idx, [])
@@ -466,7 +466,7 @@ def test_street_count_ignores_selective_licences():
 
     idx = _index("1 Example Road, Leeds, LS6 1AA", "2 Example Road, Leeds, LS6 1AA")
     street_addr = normalise_address("Example Road, Leeds LS6")
-    listings = [_listing(listing_id="L5", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=street_addr,
+    listings = [_listing(listing_id="L5", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=street_addr,
                          description="Five bed house share, bills included, pppw.")]
     sel = {k: SimpleNamespace(scheme=SchemeType.SELECTIVE, licence_holder=None) for k in ("L0", "L1")}
     assert street_level_discrepancy_flags(listings, idx, []) == []  # 2 licences, 1 let: no shortfall
@@ -527,9 +527,9 @@ def test_street_level_discrepancy_flags_skips_streets_not_in_gazetteer():
     idx = _index("1 Example Road, Leeds, LS6 1AA")  # LS6 covered, 1 licence
     street_addr = normalise_address("Example Road, Leeds LS6")
     listings = [
-        _listing(listing_id="L5", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=street_addr,
+        _listing(listing_id="L5", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=street_addr,
                  description="Five bed house share, bills included, pppw."),
-        _listing(listing_id="L6", bedrooms=7, tenure=Tenure.ROOM_ONLY, address=street_addr,
+        _listing(listing_id="L6", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=street_addr,
                  description="Six bed house share, bills included, pppw."),
     ]
     # 2 likely-HMOs vs 1 licence would look like a shortfall of 1, but
@@ -557,12 +557,12 @@ def test_street_level_discrepancy_flags_reweights_by_agent_cross_street_footprin
 
     listings = [
         # Example Road: 2 candidates, 1 licence -> shortfall 1
-        _listing(listing_id="A1", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=example_addr,
+        _listing(listing_id="A1", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=example_addr,
                  agent="Rogue R.", description="Five bed house share, bills included, pppw."),
-        _listing(listing_id="A2", bedrooms=7, tenure=Tenure.ROOM_ONLY, address=example_addr,
+        _listing(listing_id="A2", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=example_addr,
                  agent=None, description="Six bed house share, bills included, pppw."),
         # Other Road: 1 candidate, 0 licences -> shortfall 1. Same agent as A1.
-        _listing(listing_id="B1", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=other_addr,
+        _listing(listing_id="B1", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=other_addr,
                  agent="Rogue R.", description="Five bed house share, bills included, pppw."),
     ]
     flags = street_level_discrepancy_flags(listings, idx, [], agent_risk_weight=0.5)
@@ -594,12 +594,12 @@ def test_street_level_discrepancy_flags_never_exceeds_probability_one():
     third_addr = normalise_address("Third Road, Leeds LS6")
     listings = [
         # Other Road: 2 candidates, 0 licences -> shortfall 2.
-        _listing(listing_id="O1", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=other_addr,
+        _listing(listing_id="O1", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=other_addr,
                  agent="Rogue R.", description="Five bed house share, bills included, pppw."),
-        _listing(listing_id="O2", bedrooms=7, tenure=Tenure.ROOM_ONLY, address=other_addr,
+        _listing(listing_id="O2", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=other_addr,
                  agent=None, description="Six bed house share, bills included, pppw."),
         # Third Road gives Rogue R. a cross-street footprint.
-        _listing(listing_id="T1", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=third_addr,
+        _listing(listing_id="T1", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=third_addr,
                  agent="Rogue R.", description="Five bed house share, bills included, pppw."),
     ]
     flags = street_level_discrepancy_flags(listings, idx, [])
@@ -624,11 +624,11 @@ def test_street_level_discrepancy_flags_agent_risk_weight_zero_matches_uniform_s
     example_addr = normalise_address("Example Road, Leeds LS6")
     other_addr = normalise_address("Other Road, Leeds LS6")
     listings = [
-        _listing(listing_id="A1", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=example_addr,
+        _listing(listing_id="A1", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=example_addr,
                  agent="Rogue R.", description="Five bed house share, bills included, pppw."),
-        _listing(listing_id="A2", bedrooms=7, tenure=Tenure.ROOM_ONLY, address=example_addr,
+        _listing(listing_id="A2", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=example_addr,
                  agent=None, description="Six bed house share, bills included, pppw."),
-        _listing(listing_id="B1", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=other_addr,
+        _listing(listing_id="B1", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=other_addr,
                  agent="Rogue R.", description="Five bed house share, bills included, pppw."),
     ]
     flags = street_level_discrepancy_flags(listings, idx, [], agent_risk_weight=0.0)
@@ -648,9 +648,9 @@ def _street_shortfall_scenario(holder: str):
     }
     street_addr = normalise_address("Example Road, Leeds LS6")
     listings = [
-        _listing(listing_id="L5", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=street_addr,
+        _listing(listing_id="L5", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=street_addr,
                  description="Five bed house share, bills included, pppw."),
-        _listing(listing_id="L6", bedrooms=7, tenure=Tenure.ROOM_ONLY, address=street_addr,
+        _listing(listing_id="L6", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=street_addr,
                  description="Six bed house share, bills included, pppw."),
     ]
     return idx, licences, listings
@@ -1596,22 +1596,11 @@ LAPSED = [
 ]
 
 
-def test_six_bed_share_needs_mandatory_licence():
+def test_five_bed_share_needs_mandatory_licence():
     reqs = required_licences(
-        _listing(bedrooms=6, tenure=Tenure.ROOM_ONLY), DESIG, council="Leeds"
+        _listing(bedrooms=5, tenure=Tenure.ROOM_ONLY), DESIG, council="Leeds"
     )
     assert SchemeType.MANDATORY in {r.scheme for r in reqs}
-
-
-def test_a_five_bed_room_advert_leaves_its_room_empty():
-    """The advertised room is empty when seen: 4 people, below the mandatory 5, still
-    over an additional scheme's 3. A whole-house let or a stated cap has no margin."""
-    room = {r.scheme for r in required_licences(_listing(bedrooms=5, tenure=Tenure.ROOM_ONLY), DESIG,
-                                                 council="Leeds")}
-    assert SchemeType.MANDATORY not in room and SchemeType.ADDITIONAL in room
-    capped = {r.scheme for r in required_licences(_listing(bedrooms=5, max_tenants=5, tenure=Tenure.ROOM_ONLY),
-                                                   DESIG, council="Leeds")}
-    assert SchemeType.MANDATORY in capped
 
 
 def test_family_let_needs_no_hmo_licence():
@@ -2093,11 +2082,20 @@ def test_street_count_counts_homes_live_at_the_same_time():
     so no shortfall. Live together, one of them must be unlicensed."""
     idx = _index("1 Example Road, Leeds, LS6 1AA")
     street_addr = normalise_address("Example Road, Leeds LS6")
-    a = _listing(listing_id="A", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=street_addr, agent="Ann B.",
+    a = _listing(listing_id="A", bedrooms=5, tenure=Tenure.ROOM_ONLY, address=street_addr, agent="Ann B.",
                  description="Five bed house share, bills included, pppw.", seen=dt.date(2026, 3, 1))
-    b = _listing(listing_id="B", bedrooms=7, tenure=Tenure.ROOM_ONLY, address=street_addr, agent="Carl D.",
+    b = _listing(listing_id="B", bedrooms=6, tenure=Tenure.ROOM_ONLY, address=street_addr, agent="Carl D.",
                  description="Six bed house share, bills included, pppw.", seen=dt.date(2026, 9, 1))
     first = {"A": dt.date(2026, 2, 1), "B": dt.date(2026, 8, 1)}
     assert street_level_discrepancy_flags([a, b], idx, [], first_seen_by_id=first) == []
     first_overlap = {"A": dt.date(2026, 2, 1), "B": dt.date(2026, 2, 15)}
     assert street_level_discrepancy_flags([a, b], idx, [], first_seen_by_id=first_overlap)
+
+
+def test_a_five_bed_room_let_counts_five_occupants_once_let():
+    """Invariant 3: the advertised room is empty when seen, but the finding is about the
+    home as the advert means to fill it."""
+    from landlord_radar.licensing import required_licences
+
+    listing = _listing(bedrooms=5, tenure=Tenure.ROOM_ONLY, description="Room in a shared house, rent per room")
+    assert any(r.scheme is SchemeType.MANDATORY and r.required for r in required_licences(listing, [], council=None))
