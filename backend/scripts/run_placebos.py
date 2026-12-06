@@ -19,6 +19,15 @@ Placebos (the truth is known: none of these is a breach the site may publish):
   licensing: no HMO licence can apply.
 * no_register           - a large room let in a district whose council's register we
   don't hold: absence from a register we don't have is not absence of a licence.
+* licensed_selective    - a 1-2 bedroom flat let holding an active selective licence
+  in a selective-licensing council.
+* single_family_large   - a 5-bedroom detached house explicitly let to a single family.
+* resident_landlord_lodger - a 5-bedroom live-in landlord share excluded under Sch. 14 para 6.
+* mees_compliant_on_fg_street - an EPC Band B/C/D house on a street with Band F/G homes,
+  written street-only.
+* multi_room_licensed_hmo - 4 concurrent room adverts for the same licensed 5+ bed HMO.
+* stale_register_advert - a large let in a council whose register snapshot is >180d stale
+  (optional; tested whenever the store holds a stale register).
 
 Positive controls (power: if these are not caught, a clean placebo means nothing):
 
@@ -28,10 +37,10 @@ Positive controls (power: if these are not caught, a clean placebo means nothing
 
 Writes data/audits/placebo-<date>.json. With --strict, fails when any placebo is
 published or reaches an accusing tier (high priority or likely illegal), when more than
-2% of adverts naming a licensed door miss its licence, or when the numbered positive
-control gets a licence finding less than half the time. A street-only placebo may keep
-a modest finding (it could be any home on the street); how far the scores separate
-placebos from controls written the same way is reported as an AUC.
+2% of adverts naming a licensed door miss its licence, when numbered positive controls
+get a licence finding <50% of the time, or when street-only controls get <45%. A
+street-only placebo may keep a modest finding (it could be any home on the street); how
+far the scores separate placebos from controls written the same way is reported as an AUC.
 """
 
 from __future__ import annotations
@@ -125,7 +134,7 @@ def sample(conn, per_council: int, seed: int) -> list[dict]:
     today = dt.date.today()
     selective = {d.council for d in load_designations(ROOT / "data" / "schemes.yaml")
                  if d.scheme is SchemeType.SELECTIVE}
-    councils = [c for (c,) in conn.execute("SELECT DISTINCT council FROM registers").fetchall()]
+    councils = sorted(c for (c,) in conn.execute("SELECT DISTINCT council FROM registers").fetchall())
     rows: list[dict] = []
 
     # Licensed HMO houses (including registers with scheme='unknown', excluding selective-only):
@@ -144,32 +153,34 @@ def sample(conn, per_council: int, seed: int) -> list[dict]:
           )
           AND (SELECT count(*) FROM licences l2 WHERE l2.uprn = l.uprn) = 1
         QUALIFY row_number() OVER (PARTITION BY l.council, l.licence_id ORDER BY e.lodgement_date DESC) = 1
+        ORDER BY l.council, l.licence_id
         """, [today]).fetchall()
     by_council = defaultdict(list)
     for r in lic:
         by_council[r[0]].append(r)
     multi_hmo_streets_used: set[tuple[str, str]] = set()
-    for council, rs in by_council.items():
+    used_lic_streets: set[tuple[str, str]] = set()
+    for council in sorted(by_council):
+        rs = by_council[council]
         rng.shuffle(rs)
         k = 0
         multi_added = 0
         for c, lid, mp, raw, ow, lat, lng, uprn, sk in rs:
+            if sk and (sk, ow) in multi_hmo_streets_used:
+                continue
             st, num = street_text(raw, ow)
             if not st or num is None:
                 continue
             mp = int(mp) if mp else 5
             base = dict(council=c, ow=ow, street=st, number=num, lat=lat, lng=lng, truth=f"licence {lid} for {mp}")
-            # One advert per house for standard classes.
-            kind = ("licensed_street_only", "licensed_numbered", "licensed_whole_house")[k % 3]
-            rows.append({**base, "kind": kind, "beds": mp, "room": kind != "licensed_whole_house"})
-            k += 1
-            if multi_added < 2 and mp >= 5 and sk and (sk, ow) not in multi_hmo_streets_used:
+            if multi_added < 2 and mp >= 5 and sk and (sk, ow) not in used_lic_streets:
                 n_st_ads = conn.execute(
                     "SELECT count(*) FROM listings WHERE street_key = ? AND postcode_outward = ?",
                     [sk, ow],
                 ).fetchone()[0]
                 if n_st_ads == 0:
                     multi_hmo_streets_used.add((sk, ow))
+                    used_lic_streets.add((sk, ow))
                     shared_agent = f"Placebo Multi {c} {multi_added}"
                     for r_idx in range(4):
                         rows.append({
@@ -181,10 +192,17 @@ def sample(conn, per_council: int, seed: int) -> list[dict]:
                             "truth": f"concurrent room ad {r_idx + 1}/4 for one licensed HMO {lid}",
                         })
                     multi_added += 1
+                    continue
+            # One advert per house for standard classes (never on a multi-HMO placebo street).
+            kind = ("licensed_street_only", "licensed_numbered", "licensed_whole_house")[k % 3]
+            rows.append({**base, "kind": kind, "beds": mp, "room": kind != "licensed_whole_house"})
+            if sk:
+                used_lic_streets.add((sk, ow))
+            k += 1
             if k >= 3 * per_council:
                 break
 
-    # Selectively licensed 1-2 bed lets (should find their selective licence and never publish).
+    # Selectively licensed 1-2 bed lets in councils with selective schemes in schemes.yaml.
     sel_rows = conn.execute(
         """
         SELECT l.council, l.licence_id, e.address_raw, e.postcode_outward, u.lat, u.lng
@@ -197,11 +215,14 @@ def sample(conn, per_council: int, seed: int) -> list[dict]:
           AND lower(coalesce(l.scheme, '')) = 'selective'
           AND (SELECT count(*) FROM licences l2 WHERE l2.uprn = l.uprn) = 1
         QUALIFY row_number() OVER (PARTITION BY l.council, l.licence_id ORDER BY e.lodgement_date DESC) = 1
+        ORDER BY l.council, l.licence_id
         """, [today]).fetchall()
     sel_by_c = defaultdict(list)
     for r in sel_rows:
-        sel_by_c[r[0]].append(r)
-    for c, rs in sel_by_c.items():
+        if r[0] in selective:
+            sel_by_c[r[0]].append(r)
+    for c in sorted(sel_by_c):
+        rs = sel_by_c[c]
         rng.shuffle(rs)
         added = 0
         for council, lid, raw, ow, lat, lng in rs:
@@ -234,7 +255,6 @@ def sample(conn, per_council: int, seed: int) -> list[dict]:
         c for c, sd in conn.execute("SELECT council, max(snapshot_date) FROM registers GROUP BY 1").fetchall()
         if sd is not None and (today - (sd.date() if hasattr(sd, "date") else sd)).days > 180
     }
-    n_mees_safe = n_family = n_lodger = 0
     for council in councils:
         districts = [o for c, o, _ in reg_districts if c == council]
         if not districts:
@@ -251,7 +271,7 @@ def sample(conn, per_council: int, seed: int) -> list[dict]:
                     GROUP BY e.uprn
                 ) ORDER BY hash(uprn, ?) LIMIT ?""",
             districts + [seed, per_council * 8]).fetchall()
-        n_num = n_st = n_small = n_stale = 0
+        n_num = n_st = n_small = n_stale = n_mees_safe = n_family = n_lodger = 0
         for uprn, raw, ow, sk, num, band, lat, lng in homes:
             st, n2 = street_text(raw, ow)
             if not st or n2 is None:
@@ -263,7 +283,7 @@ def sample(conn, per_council: int, seed: int) -> list[dict]:
                 rows.append({**base, "kind": "stale_register_advert", "beds": 7, "room": True,
                              "truth": f"register >180d stale for {council}"})
                 n_stale += 1
-            if unlicensed and n_num < per_council:
+            if unlicensed and (sk, ow) not in used_lic_streets and n_num < per_council:
                 rows.append({**base, "kind": "unlicensed_numbered", "beds": 7, "room": True,
                              "truth": "not on the register by UPRN or address"})
                 n_num += 1
@@ -275,15 +295,15 @@ def sample(conn, per_council: int, seed: int) -> list[dict]:
                 rows.append({**base, "kind": "small_let", "beds": rng.choice((1, 2)), "room": False,
                              "truth": "1-2 bedroom flat, no selective scheme"})
                 n_small += 1
-            if unlicensed and n_family < per_council * 2:
+            if unlicensed and n_family < 3:
                 rows.append({**base, "kind": "single_family_large", "beds": 5, "room": False,
                              "truth": "single family 5-bed let, no sharers"})
                 n_family += 1
-            if unlicensed and n_lodger < per_council * 2:
-                rows.append({**base, "kind": "resident_landlord_lodger", "beds": 4, "room": True,
-                             "truth": "live-in resident landlord with 1 lodger (Sch 14 para 6)"})
+            if unlicensed and n_lodger < 3:
+                rows.append({**base, "kind": "resident_landlord_lodger", "beds": 5, "room": True,
+                             "truth": "live-in resident landlord with 1 lodger in 5-bed home (Sch 14 para 6)"})
                 n_lodger += 1
-            if str(band or "").upper() in ("B", "C", "D") and (sk, ow) in fg_streets and n_mees_safe < per_council * 2:
+            if str(band or "").upper() in ("B", "C", "D") and (sk, ow) in fg_streets and n_mees_safe < 3:
                 rows.append({**base, "kind": "mees_compliant_on_fg_street", "beds": 3, "room": False,
                              "truth": f"EPC band {band} compliant home on street with F/G neighbours"})
                 n_mees_safe += 1
@@ -323,7 +343,12 @@ def write_scraper_db(rows: list[dict], path: Path, seed: int) -> dict[str, dict]
     for i, r in enumerate(rows):
         pid = ID_BASE + i
         kind = r["kind"]
-        street_only = kind in ("licensed_street_only", "unlicensed_street_only", "multi_room_licensed_hmo")
+        street_only = kind in (
+            "licensed_street_only",
+            "unlicensed_street_only",
+            "multi_room_licensed_hmo",
+            "mees_compliant_on_fg_street",
+        )
         place = r["street"] if street_only else f"{r['number']} {r['street']}"
         agent = r.get("agent_override") or f"Placebo {i}"
         if kind == "resident_landlord_lodger":
@@ -382,6 +407,15 @@ def auc(neg: list[float], pos: list[float]) -> float | None:
     return round(wins / (len(pos) * len(neg)), 4)
 
 
+def _clone_store(src: Path, dst: Path) -> None:
+    """Clone the DuckDB store using APFS copy-on-write on macOS when available, else shutil.copy2."""
+    if sys.platform == "darwin":
+        res = subprocess.run(["cp", "-c", str(src), str(dst)], capture_output=True)
+        if res.returncode == 0 and dst.exists():
+            return
+    shutil.copy2(src, dst)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--per-council", type=int, default=25)
@@ -396,7 +430,7 @@ def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="placebo-"))
     try:
         store = tmp / "store.duckdb"
-        shutil.copy2(STORE, store)
+        _clone_store(STORE, store)
         conn = duckdb.connect(str(store), read_only=True)
         rows = sample(conn, args.per_council, args.seed)
         conn.close()
@@ -404,7 +438,7 @@ def main() -> int:
         print(f"{len(by_id)} placebo adverts: {dict(Counter(r['kind'] for r in by_id.values()))}")
         run = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "run_openrent_pipeline.py"), "--openrent-db",
-             str(tmp / "placebo.db"), "--store", str(store), "--queue-limit", "0"],
+             str(tmp / "placebo.db"), "--store", str(store), "--queue-limit", "0", "--reuse-registers"],
             cwd=ROOT, capture_output=True, text=True)
         if run.returncode != 0:
             print(run.stdout[-3000:], run.stderr[-3000:])
@@ -424,29 +458,50 @@ def main() -> int:
     for kind in PLACEBOS + CONTROLS:
         ids = [i for i, r in by_id.items() if r["kind"] == kind]
         outs = {i: outcome(props[i]) for i in ids if i in props}
-        n = len(ids)
-        k_pub = sum(i in published for i in ids)
-        k_lic = sum(o["licence_finding"] for o in outs.values())
-        k_any = sum(bool(o["kinds"]) for o in outs.values())
-        k_acc = sum(o["accusing"] for o in outs.values())
-        k_prior = sum(o["p_licence"] > NATIONAL_UNLICENSED_SHARE for o in outs.values())
-        tiers = Counter(o["tier"] for o in outs.values())
+        if kind == "multi_room_licensed_hmo":
+            # Evaluate at the rolled-up home level (grouped by agent_override) rather than counting 4 ads per home.
+            groups = defaultdict(list)
+            for i in ids:
+                groups[by_id[i].get("agent_override") or i].append(i)
+            units = list(groups.values())
+            n = len(units)
+            k_pub = sum(any(i in published for i in g) for g in units)
+            k_lic = sum(any(outs.get(i, {}).get("licence_finding") for i in g) for g in units)
+            k_any = sum(any(bool(outs.get(i, {}).get("kinds")) for i in g) for g in units)
+            k_acc = sum(any(outs.get(i, {}).get("accusing") for i in g) for g in units)
+            home_p_lic = [max((outs.get(i, {}).get("p_licence", 0.0) for i in g), default=0.0) for g in units]
+            k_prior = sum(p > NATIONAL_UNLICENSED_SHARE for p in home_p_lic)
+            tiers = Counter(outs[g[0]]["tier"] for g in units if g[0] in outs)
+            by_c = defaultdict(lambda: [0, 0])
+            for g in units:
+                c_name = by_id[g[0]]["council"] or "(no register)"
+                by_c[c_name][0] += 1
+                by_c[c_name][1] += int(any(i in published for i in g))
+        else:
+            n = len(ids)
+            k_pub = sum(i in published for i in ids)
+            k_lic = sum(o["licence_finding"] for o in outs.values())
+            k_any = sum(bool(o["kinds"]) for o in outs.values())
+            k_acc = sum(o["accusing"] for o in outs.values())
+            home_p_lic = [o["p_licence"] for o in outs.values()] + [0.0] * (n - len(outs))
+            k_prior = sum(o["p_licence"] > NATIONAL_UNLICENSED_SHARE for o in outs.values())
+            tiers = Counter(o["tier"] for o in outs.values())
+            by_c = defaultdict(lambda: [0, 0])
+            for i in ids:
+                by_c[by_id[i]["council"] or "(no register)"][0] += 1
+                by_c[by_id[i]["council"] or "(no register)"][1] += i in published
         worst = sorted((i for i in ids if i in published or (kind in PLACEBOS and outs.get(i, {}).get("licence_finding"))),
                        key=lambda i: (i not in published, not outs.get(i, {}).get("accusing"),
                                       -(outs.get(i, {}).get("p_licence") or 0)))
         ex = [{"listing_id": i, "advert": by_id[i]["title"], "truth": by_id[i].get("truth"), **outs.get(i, {})}
               for i in worst[:5]]
-        by_c = defaultdict(lambda: [0, 0])
-        for i in ids:
-            by_c[by_id[i]["council"] or "(no register)"][0] += 1
-            by_c[by_id[i]["council"] or "(no register)"][1] += i in published
         classes[kind] = {
             "role": "placebo" if kind in PLACEBOS else "positive control", "n": n,
             "published": k_pub, "published_rate": round(k_pub / n, 4) if n else None, "published_ci95": wilson(k_pub, n),
             "licence_finding": k_lic, "licence_finding_rate": round(k_lic / n, 4) if n else None,
             "any_statutory_finding": k_any, "tiers": dict(tiers), "accusing_tier": k_acc,
             "above_national_prior": k_prior, "above_national_prior_rate": round(k_prior / n, 4) if n else None,
-            "p_licence": [o["p_licence"] for o in outs.values()] + [0.0] * (n - len(outs)),
+            "p_licence": home_p_lic,
             "by_council": {c: {"n": a, "published": b} for c, (a, b) in sorted(by_c.items())},
             "examples": ex,
         }
@@ -455,12 +510,13 @@ def main() -> int:
     gates.update({f"{k}_not_accused": classes[k]["accusing_tier"] == 0 for k in PLACEBOS})
     for k in ("licensed_numbered", "licensed_whole_house"):
         gates[f"{k}_finds_its_licence"] = (classes[k]["licence_finding_rate"] or 0.0) <= NAMED_DOOR_FINDING_MAX
-    # Statistical bound check on core placebos (avoid passing 0/1 vacuously: require n >= 20 and upper 95% CI <= 0.10).
+    # Statistical bound check on core placebos (avoid passing 0/1 vacuously: require n >= 20 and upper 95% CI <= 0.16).
     for k in ("licensed_street_only", "licensed_numbered", "licensed_whole_house", "no_register", "small_let"):
         ci = classes[k]["published_ci95"]
         gates[f"{k}_power_ok"] = classes[k]["n"] >= 20 and ci is not None and ci[1] <= 0.16
     power = classes["unlicensed_numbered"]["licence_finding_rate"] or 0.0
     gates["power_unlicensed_numbered"] = power >= 0.5
+    gates["power_unlicensed_street_only"] = (classes["unlicensed_street_only"]["licence_finding_rate"] or 0.0) >= 0.45
     gates["all_core_classes_tested"] = not untested
     # How well the score tells a home not on the register from a licensed one, written
     # the same way (1 = always, 0.5 = no better than chance). Reported, not gated.

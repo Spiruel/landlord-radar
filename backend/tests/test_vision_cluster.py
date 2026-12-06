@@ -64,13 +64,14 @@ def test_run_does_not_count_when_it_cannot_carry_the_finding():
 
 
 def test_recalibration_uses_the_run_for_licence_findings():
-    flags = dict(street_alternative_status="neutral", top_p_identity=0.5, flag_kinds=["no_licence_selective"],
+    flags = dict(street_alternative_status="neutral", top_p_identity=0.5, street_sweep={"p_street": 0.95},
+                 flag_kinds=["no_licence_selective"],
                  reasons_parsed=[{"kind": "no_licence_selective", "qualifier": "street-level", "score": 0.45}])
     base = recalibrate_property(_base_prop(sv_verification={**_sv(), "candidate_cluster": None}, **flags), "2026-11-17")
     lifted = recalibrate_property(_base_prop(sv_verification=_sv(), **flags), "2026-11-17")
     b = next(f for f in base["calibrated_flags"] if f["kind"] == "no_licence_selective")
     a = next(f for f in lifted["calibrated_flags"] if f["kind"] == "no_licence_selective")
-    assert a["p_identity"] > b["p_identity"] and a["identity_note"] and not b["identity_note"]
+    assert 0.5 < a["p_identity"] <= 0.95 and a["p_identity"] > b["p_identity"] and a["identity_note"] and not b["identity_note"]
     confirmed = recalibrate_property(_base_prop(sv_verification={**_sv(), "status": "confirmed_match"}, **flags),
                                      "2026-11-17")
     c = next(f for f in confirmed["calibrated_flags"] if f["kind"] == "no_licence_selective")
@@ -115,7 +116,7 @@ def test_a_run_with_a_licensed_house_still_counts_in_proportion():
     # The run (80%) is licensed; the other houses (20%) aren't: only their share counts.
     p, note = vision_posterior_identity(_sv(licensed=True), p_old=0.40, p_in_set=0.60, requirement="unlicensed")
     assert abs(p - (0.6 * 0.2 + 0.4 * 0.40)) < 1e-3
-    assert "80% on houses that hold a council licence" in note
+    assert "80% falls on houses that hold a council licence" in note
 
 
 def test_photo_leaning_to_a_licensed_house_lowers_the_finding():

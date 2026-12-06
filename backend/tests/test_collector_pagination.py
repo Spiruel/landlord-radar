@@ -4,6 +4,7 @@ Runs the real registers.js + collector.js scripts inside Node against an in-memo
 DOM + chrome.storage.local + MutationObserver harness (zero network access).
 """
 
+import os
 import pathlib
 import subprocess
 
@@ -1096,7 +1097,7 @@ def test_register_collector_multipage_pagination(tmp_path):
     script.write_text(NODE_HARNESS, encoding="utf-8")
     proc = subprocess.run(
         ["node", str(script)],
-        env={"PATH": "/usr/local/bin:/usr/bin:/bin:/Users/sambancroft/.local/bin",
+        env={"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
              "REGISTERS_JS": str(REGISTERS_JS),
              "COLLECTOR_JS": str(COLLECTOR_JS)},
         capture_output=True,

@@ -67,13 +67,41 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function safeHttpUrl(u) {
+    const s = String(u == null ? "" : u).trim();
+    return /^https?:\/\//i.test(s) ? s : "";
   }
 
   // A value as a JS string literal inside an inline handler attribute
   // (onclick="f(${jsArg(x)})"): JSON quoting survives apostrophes, esc() the attribute.
   function jsArg(str) {
     return esc(JSON.stringify(String(str == null ? "" : str)));
+  }
+
+  function copyText(text, okMsg) {
+    const str = String(text == null ? "" : text);
+    const fallback = () => {
+      const ta = document.createElement("textarea");
+      ta.value = str;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      let copied = false;
+      try { copied = document.execCommand("copy"); } catch {}
+      ta.remove();
+      showToast(copied ? okMsg : "Could not copy automatically. Please copy manually.");
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(str).then(() => showToast(okMsg)).catch(fallback);
+    } else {
+      fallback();
+    }
   }
 
   function daysBetween(isoDateStr) {
@@ -94,10 +122,19 @@
     return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   }
 
+  function fmtDateLong(isoDateStr) {
+    if (!isoDateStr) return "Not recorded";
+    const clean = String(isoDateStr).slice(0, 10);
+    const d = new Date(clean + "T00:00:00Z");
+    if (Number.isNaN(d.getTime())) return clean;
+    return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  }
+
   function openrentUrl(p) {
-    if (p.url) return p.url;
+    const safe = safeHttpUrl(p.url);
+    if (safe) return safe;
     const num = String(p.listing_id || "").replace(/^openrent-/, "");
-    return `https://www.openrent.co.uk/${num}`;
+    return `https://www.openrent.co.uk/${encodeURIComponent(num)}`;
   }
 
   function pct(val) {
@@ -120,10 +157,13 @@
   // so the text can't drift from the model. The fallback is the model's own default.
   function streetFit() {
     const f = ((state.data || {}).method_numbers || {}).street_identity || {};
-    return { r: Number(f.r_used || 8), rMle: f.r_mle != null ? Number(f.r_mle) : null,
-             ci: Array.isArray(f.r_ci95) ? f.r_ci95.map(Number) : null,
-             nCases: f.n_mixed_street_cases != null ? Number(f.n_mixed_street_cases) : null,
-             pStreet: Number(f.p_street_known || 0.95) };
+    return {
+      r: f.r_used != null ? Number(f.r_used) : 8,
+      rMle: f.r_mle != null ? Number(f.r_mle) : null,
+      ci: Array.isArray(f.r_ci95) ? f.r_ci95.map(Number) : null,
+      nCases: f.n_mixed_street_cases != null ? Number(f.n_mixed_street_cases) : null,
+      pStreet: f.p_street_known != null ? Number(f.p_street_known) : 0.95,
+    };
   }
 
   function addressBasis(p) {
@@ -138,101 +178,154 @@
     const doorMatch = /door\(s\) ([^)]+)\)/i.exec(note);
     const simPct = (v) => (v != null ? `${Math.round(v * 100)}%` : null);
     const pIdAddr = addrFlags.reduce((m, f) => Math.max(m, Number(f.p_identity) || 0), 0);
-    const landlordLine = "";  // other homes never raise a finding (see landlordPriorHtml)
-    // Only mention a ruled-out door when Street View actually compared photos.
-    const ruledOut = "";
 
-    // (c) Findings about the advert itself.
+    // (a) Findings about the advert wording or listing pattern itself.
     if (active.length && !addrFlags.length) {
       return {
-        key: "advert", label: "Address not needed", cls: "missing",
-        text: `${ruledOut}Every finding here is about the advert itself (its wording or the pattern of the listing), so it holds whichever house this is. We don't claim a specific address.`,
+        key: "advert",
+        label: "Address not needed",
+        cls: "missing",
+        headline: "Exact house number not needed.",
+        summary: "This finding relies only on the advert's wording and price.",
+        bullets: [],
+        limitations: "",
+        text: "Based on the advert wording and price, not a door number.",
       };
     }
-    // (d) Street View locked the address to one house.
+
+    // (b) Street View locked the address to a specific house.
     if (isSvConfirmed(p)) {
-      const door = sv.sv_reverse_address || p.determined_address || "the house";
-      const sims = simPct(sv.target_similarity) && simPct(sv.contrast_similarity)
-        ? ` (${simPct(sv.target_similarity)} similar, against ${simPct(sv.contrast_similarity)} for a neighbouring house)` : "";
+      const door = sv.sv_reverse_address || p.determined_address || "this property";
       const links = [];
-      if (p.epc_url && String(p.epc_url).includes("/energy-certificate/")) links.push(["EPC for this house", p.epc_url]);
-      if (p.streetview_url) links.push(["Street View of this house", p.streetview_url]);
-      const nbrNote = sv.view_set && (sv.view_set.houses || []).length > 1
-        ? " The photo may also show the house next door, so each finding also allows for the neighbours (see Street View below)." : "";
+      if (safeHttpUrl(p.epc_url) && String(p.epc_url).includes("/energy-certificate/")) links.push(["View energy certificate", p.epc_url]);
+      if (safeHttpUrl(p.streetview_url)) links.push(["Open Street View", p.streetview_url]);
+      const bullets = [];
+      const hasFrameNbr = sv.view_set && (sv.view_set.houses || []).length > 1;
+      const svWhen = sv.verified_at ? ` on ${fmtDateLong(sv.verified_at)}` : "";
+
       if (confirmBasis(p) === "number") {
         const photoLeads = sv.contrast_margin != null && sv.contrast_margin > 0;
-        return {
-          key: "confirmed", label: "Address from house number", cls: "fresh",
-          text: `The advert's photos show the house number ${sv.door_number_read}, which fits ${door} on the advertised street, so its licence and EPC records can be checked directly. ${photoLeads
-            ? `The Street View photo comparison agrees: the advert photo looks more like ${door} than any neighbour checked.`
-            : `The Street View photo comparison can't tell ${door} from its neighbours, but doesn't contradict the number.`}${nbrNote}`,
-          links,
-        };
+        bullets.push(["House number", `Advert photos show door ${sv.door_number_read}, matching ${door}.`]);
+        bullets.push(["Street View check", photoLeads
+          ? `Street View imagery${svWhen} matches ${door} (${simPct(sv.target_similarity)}) better than neighbours (${simPct(sv.contrast_similarity)}).`
+          : `Street View imagery${svWhen} shows look-alike neighbours and does not contradict door ${sv.door_number_read}.`]);
+      } else {
+        bullets.push(["Photo match", `Checked${svWhen}, the exterior photo matches ${door}${simPct(sv.target_similarity) ? ` (${simPct(sv.target_similarity)} similarity)` : ""}.`]);
+        if (simPct(sv.contrast_similarity)) {
+          bullets.push(["Closest neighbour", `The nearest look-alike house scored ${simPct(sv.contrast_similarity)} similarity.`]);
+        }
+      }
+      if (hasFrameNbr) {
+        bullets.push(["Adjacent houses", "Our estimate allows for neighbouring doors visible in the same street view frame."]);
       }
       return {
-        key: "confirmed", label: "Address locked by Street View", cls: "fresh",
-        text: `The advert's photo of the outside matches Google Street View of ${door}${sims}, so its licence and EPC records can be checked directly.${nbrNote}`,
+        key: "confirmed",
+        label: confirmBasis(p) === "number" ? "Confirmed by house number" : "Matched on Street View",
+        cls: "fresh",
+        headline: confirmBasis(p) === "number"
+          ? `Identified as ${door} from advert photos.`
+          : `Matched to ${door} on Google Street View.`,
+        summary: "",
+        bullets,
+        limitations: `Estimated likelihood of identifying the correct property: ${pct(pIdAddr)}.${hasFrameNbr ? " Adjacent homes appear in the same frame." : ""}`,
         links,
+        text: `Linked to ${door} via ${confirmBasis(p) === "number" ? "visible house number" : "Street View photo match"}.`,
       };
     }
-    // (a) No compatible legitimate address on the street.
+
+    // (c) Whole-street check with zero compatible licences.
     if (p.street_alternative_status === "stronger_match") {
       const nTxt = counts.n ? `all ${counts.n} buildings` : "every building";
+      const regWhen = p.register_snapshot_date ? ` from ${fmtDateLong(p.register_snapshot_date)}` : "";
       return {
-        key: "street", label: "Address doesn't matter", cls: "fresh",
-        text: `${ruledOut}The advert names the street but not the door. We checked ${nTxt} on ${street} and none of them could make this legal (for example by holding a matching HMO licence). So the finding holds whichever house it is; we don't need, or claim, the exact door. What's left to doubt is whether the advert names the right street.${landlordLine}`,
+        key: "street",
+        label: "Whole street checked",
+        cls: "fresh",
+        headline: `No licensed properties found on ${street}.`,
+        summary: `We checked ${nTxt} on ${street} against our register copy${regWhen}. The exact door number does not change this finding.`,
+        bullets: [],
+        limitations: `Estimated likelihood the advert names the right street: ${pct(pIdAddr)}. Remaining doubt is whether our register copy is complete.`,
+        text: `No licensed properties found among ${nTxt} on ${street}.`,
       };
     }
+
+    // (d) Street with some compliant or licensed houses.
     if (p.street_alternative_status === "weaker_match") {
       const sw = p.street_sweep || null;
       const lets = p.street_lets || null;
-      // How the percentage is worked out, from the sweep (street_identity.py).
-      let how = "";
+      const k = kMatch ? Number(kMatch[1]) : null;
+      const doors = doorMatch ? ` (such as number ${doorMatch[1]})` : "";
+      const kTxt = k ? `${k} building${k === 1 ? "" : "s"}` : "Some buildings";
+      const bullets = [];
+      let techBits = [];
       if (sw && sw.n_plausible != null) {
-        const u = Math.max(0, sw.n_plausible - sw.n_compliant);
-        how = ` Of ${sw.n_plausible} homes on ${street} that could hold a let this size, ${sw.n_compliant} could make it legal. `
-          + `A licensed home is counted as ${Number(sw.r || streetFit().r).toFixed(1)} times as likely to be the advert as each of the other ${u}, `
-          + `because licensed HMOs are the homes most often let room by room (fitted from adverts whose house is known; the cautious end of the fit).`;
-        if (sw.n_holder_match) how += ` The licence on ${sw.n_holder_match === 1 ? "one of them" : `${sw.n_holder_match} of them`} is held by someone with the advertiser's name, so the advert is much more likely to be that licensed home.`;
+        techBits.push(
+          `Our street model treats licensed homes as ${Number(sw.r || streetFit().r).toFixed(1)} times as likely to advertise room by room.`
+          + (sw.n_holder_match ? ` A licence matches the advertiser's name on ${sw.n_holder_match === 1 ? "one house" : `${sw.n_holder_match} houses`}.` : "")
+        );
       }
       if (lets && lets.at_least_unlicensed > 0) {
-        const lic = lets.n_legal_places === 1 ? "one licence" : `${lets.n_legal_places} licences`;
-        how += ` ${lets.n_lets} lets by different landlords, of different sizes or with their pins apart, were advertised on ${street} at the same time, and the licensed homes that could take them hold ${lic} between them. So if each of these lets needs a licence, at least ${lets.at_least_unlicensed} ${lets.at_least_unlicensed === 1 ? "is" : "are"} without one whichever houses they are, and this advert's chance of being a licensed home is shared out accordingly.`;
+        bullets.push(["Concurrent adverts", `${lets.n_lets} shared lets appeared on ${street} at once against ${lets.n_legal_places} licensed places.`]);
+        techBits.push(`Because at least ${lets.at_least_unlicensed} concurrent advert${lets.at_least_unlicensed === 1 ? " is" : "s are"} unlicensed, each advert's licensed probability is capped.`);
       }
-      const k = kMatch ? Number(kMatch[1]) : null;
-      const doors = doorMatch ? ` (e.g. door ${doorMatch[1]})` : "";
-      const kTxt = k ? `${k} building${k === 1 ? "" : "s"}` : "Some buildings";
-      // (b) Only a few compatible addresses: probability still clears the bar.
-      if (pIdAddr >= 0.85) {
-        return {
-          key: "few", label: "Few legal options on this street", cls: "fresh",
-          text: `${ruledOut}Only ${kTxt.toLowerCase()} on ${street}${doors} could make this legal, so there is still a ${Math.round(pIdAddr * 100)}% chance the advert is one of the non-compliant houses.${how} A Street View match would lock in the exact house.${landlordLine}`,
-        };
-      }
-      const tried = "";
+      const unlicSummary = sw && sw.n_plausible != null
+        ? `Out of ${sw.n_plausible} plausible buildings on ${street}, ${Math.max(0, sw.n_plausible - sw.n_compliant)} hold no covering licence.`
+        : `${kTxt} on ${street}${doors} could legally cover this let.`;
       return {
-        key: "unsettled", label: "Address not settled", cls: "aging",
-        text: `${ruledOut}${kTxt} on ${street}${doors} could make this legal, and we can't yet tell which house the advert is, so findings that depend on the address carry reduced confidence (${Math.round(pIdAddr * 100)}% chance it's a non-compliant one).${how} Street View settles cases like this: if it matches the advert to a different house that isn't licensed, the finding stands; if it lands on a compliant house, the listing is cleared.${tried}${landlordLine}`,
+        key: pIdAddr >= 0.85 ? "few" : "unsettled",
+        label: pIdAddr >= 0.85 ? "Few legal options on street" : "House number not yet settled",
+        cls: pIdAddr >= 0.85 ? "fresh" : "aging",
+        headline: pIdAddr >= 0.85
+          ? `Only ${kTxt.toLowerCase()} on ${street} could cover this let.`
+          : `${kTxt} on ${street} hold licences; exact door not confirmed.`,
+        summary: unlicSummary,
+        bullets,
+        limitations: `Estimated likelihood this advert is an unlicensed property on ${street}: ${pct(pIdAddr)}. We cannot rule out those licensed homes without a door number.`,
+        technical: techBits.join(" "),
+        text: `${kTxt} on ${street} could cover this let.`,
       };
     }
-    // (c) Other routes to an address.
+
+    // (e) Explicit house number in advert title/address.
     if (/^\s*\d+[a-z]?\s/i.test(String(p.address || ""))) {
+      const doorPart = String(p.address).split(",")[0].trim();
       return {
-        key: "advert-number", label: "House number in advert", cls: "fresh",
-        text: `${ruledOut}The advert itself gives the house number (${String(p.address).split(",")[0]}).${landlordLine}`,
+        key: "advert-number",
+        label: "House number in advert",
+        cls: "fresh",
+        headline: `Advert lists ${doorPart}.`,
+        summary: "We checked this door number directly against council and energy records.",
+        bullets: [],
+        limitations: "The number comes from the advert itself and is not confirmed on Street View.",
+        text: `Advert states ${doorPart}.`,
       };
     }
+
+    // (f) Matched via official EPC record.
     if (p.epc_match_label === "Confirmed Door Match" && p.determined_postcode_type === "exact_door" && p.determined_address) {
-      const closer = p.has_closer_non_epc_uprn
-        ? ` Another building without an EPC record stands nearby, so this match is less certain.` : "";
       return {
-        key: "epc", label: "Address from EPC record", cls: "fresh",
-        text: `${ruledOut}Matched to ${p.determined_address} through its official energy certificate (EPC): the house identified for this advert has that record.${closer}${landlordLine}`,
+        key: "epc",
+        label: "Matched via energy certificate",
+        cls: "fresh",
+        headline: `Matched to ${p.determined_address} via its energy certificate.`,
+        summary: `Official energy records link this listing to ${p.determined_address}${p.epc_lmk_key ? ` (Certificate ${p.epc_lmk_key})` : ""}.`,
+        bullets: [],
+        limitations: p.has_closer_non_epc_uprn
+          ? "Another building nearby lacks an energy certificate, so this match carries some uncertainty."
+          : "Record matching is an estimate without Street View or site inspection.",
+        text: `Matched to ${p.determined_address} via its EPC record.`,
       };
     }
+
     return {
-      key: "street", label: "Street known, house not confirmed", cls: "aging",
-      text: `${ruledOut}The advert names the street but not the house. Its map pin only directs our search, because a pin isn't necessarily where the home is, so the house isn't identified and findings that depend on it carry reduced confidence.${landlordLine}`,
+      key: "street",
+      label: "Street known, house unconfirmed",
+      cls: "aging",
+      headline: `Street-level location only (${street}).`,
+      summary: "The advert names the street without a house number.",
+      bullets: [],
+      limitations: "Confidence stays reduced until Street View or council checks confirm the door.",
+      text: "Advert names the street without a house number.",
     };
   }
 
@@ -417,7 +510,7 @@
         B("EPC band F or G, exemptions register not checked", O("pause", "Paused")),
         B("More bedrooms than the EPC's habitable rooms, or rooms below the legal minimum size", O("lead", "Room count or size (supporting evidence)")),
         B("“No DSS” style wording", O("lead", "Indicator only: noted on adverts already High Priority or above; does not affect probabilities or tier")),
-        B("Shadow-HMO model score", O("lead", "Never published on its own")),
+        B("Shadow-HMO model score", O("lead", "Never published on its own unless standard checks cannot settle the property and the model scores 50%+")),
       ] } },
       { title: "Score and publish", formula: "certainty = chance it's the right house × chance the breach is real × how current the register is", node: { q: "Each step above gives the doubt to the landlord. Then:", b: [
         B("More likely than not (50%+), a licence or house finding (not advert wording), and Street View confirmed the house or every building on the street fails", O("flag", "Likely Illegal: published")),
@@ -617,7 +710,7 @@
   });
 
   // Step-through Tutorial Splash Screen (Landsat-style, clean vector graphics)
-  const TUTORIAL_SLIDES = [
+  const TUTORIAL_SLIDES_BASE = [
     {
       title: "Welcome to Landlord Radar",
       lead: "Inspect High Priority and Likely Illegal shared rentals flagged across England and Wales using public council registers, energy certificates, and Street View.",
@@ -694,21 +787,6 @@
         ["Check it yourself", "Direct links open OpenRent, GOV.UK EPC records, PRS Exemptions, Google Street View, and the council HMO register."],
       ],
     },
-    {
-      title: "4. Repeat Landlords & Council Coverage",
-      lead: "Spot anonymised operators running multiple flagged homes and inspect register freshness across all 318 housing authorities in England & Wales.",
-      graphic: `
-        <div class="tut-schematic-row">
-          <span class="chip purple">Multi-Property Landlords</span>
-          <span class="chip fresh">318 E&amp;W Authorities</span>
-          <span class="chip aging">180-Day Freshness Limit</span>
-        </div>`,
-      items: [
-        ["Repeat Landlords tab", "Find anonymised landlord aliases linked to 2+ Likely Illegal or High Priority homes and trace them on the map."],
-        ["Council Registers tab", "See every indexed council HMO register, its live snapshot age, and national coverage weighted by expected HMOs across 318 authorities."],
-        ["Draft a council email", "Inside any property view, generate a ready-to-send housing enforcement email in one click."],
-      ],
-    },
   ];
 
   const FEATURE_REPEAT_LANDLORDS_MIN = 50;
@@ -770,7 +848,45 @@
     ];
   }
 
-  const TUTORIAL_SLIDES_BASE = TUTORIAL_SLIDES.slice(0, 4);
+  function getModalFocusables(modalEl) {
+    return Array.from(modalEl.querySelectorAll(
+      'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )).filter((el) => el.offsetParent !== null);
+  }
+  const MODAL_RETURN_FOCUS = new WeakMap();
+  function openModal(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (document.activeElement instanceof HTMLElement) {
+      MODAL_RETURN_FOCUS.set(el, document.activeElement);
+    }
+    el.classList.add("open");
+    const focusables = getModalFocusables(el);
+    if (focusables.length) focusables[0].focus();
+  }
+  function closeModal(id) {
+    const el = document.getElementById(id);
+    if (!el || !el.classList.contains("open")) return;
+    el.classList.remove("open");
+    const prev = MODAL_RETURN_FOCUS.get(el);
+    if (prev && typeof prev.focus === "function") prev.focus();
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab") return;
+    const openEl = Array.from(document.querySelectorAll(".modal-backdrop.open")).pop();
+    if (!openEl) return;
+    const focusables = getModalFocusables(openEl);
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  });
 
   function renderTutorialStep() {
     const slides = getTutorialSlides();
@@ -790,12 +906,12 @@
   function openTutorial() {
     state.tutStep = 0;
     renderTutorialStep();
-    document.getElementById("modal-tutorial").classList.add("open");
+    openModal("modal-tutorial");
   }
 
   function closeTutorial(persistDismiss) {
     if (persistDismiss) setTutorialDismissed();
-    document.getElementById("modal-tutorial").classList.remove("open");
+    closeModal("modal-tutorial");
   }
 
   document.getElementById("btn-open-tutorial").addEventListener("click", openTutorial);
@@ -822,9 +938,11 @@
   });
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      document.getElementById("modal-lightbox").classList.remove("open");
-      document.getElementById("modal-method").classList.remove("open");
-      document.getElementById("modal-report").classList.remove("open");
+      closeModal("modal-lightbox");
+      closeModal("modal-method");
+      closeModal("modal-report");
+      closeModal("modal-scatter");
+      closeModal("modal-register");
       closeTutorial(false);
       return;
     }
@@ -884,7 +1002,12 @@
     const filtered = props.filter((p) => {
       if (state.tier !== "ALL" && p.verdict_tier !== state.tier) return false;
       if (state.council !== "ALL" && p.council !== state.council) return false;
-      if (state.rule !== "ALL" && !(p.flag_kinds || []).includes(state.rule)) return false;
+      if (state.rule !== "ALL") {
+        const hasActiveRule = (p.calibrated_flags || []).some(
+          (f) => f.kind === state.rule && f.status !== "paused" && (f.p_joint || 0) > 0
+        );
+        if (!hasActiveRule) return false;
+      }
       if (!ignoreSv && state.svOnly && !isSvMatched(p)) return false;
       if (!ignoreSv && state.svCheckedOnly && !svWasCompared(p)) return false;
       if (state.savedOnly && !state.savedSet.has(p.listing_id)) return false;
@@ -941,7 +1064,8 @@
     // back as low confidence or ruled out by Street View.
     const st = (state.data && state.data.stats) || {};
     const heldBack = state.data && state.data.held_back;
-    const flagged = heldBack ? props.length + heldBack.length
+    const flagged = heldBack
+      ? props.length + heldBack.length
       : (st.excluded_low_or_refuted != null ? props.length + Number(st.excluded_low_or_refuted) : null);
     document.getElementById("cnt-flagged").textContent = flagged != null ? flagged.toLocaleString("en-GB") : "–";
     document.getElementById("cnt-illegal").textContent = (counts.likely_illegal || 0);
@@ -992,11 +1116,25 @@
       if (state.council !== "ALL" && h.council !== state.council) return false;
       if (!ignoreSv && state.svOnly && !isSvConfirmed(h)) return false;
       if (!ignoreSv && state.svCheckedOnly && !svCheckRan(h)) return false;
-      if (state.savedOnly && !state.savedSet.has(h.listing_id)) return false;
       if (state.rule !== "ALL" && !(h.findings || []).includes(state.rule)) return false;
       if (q && !`${h.address} ${h.council} ${h.postcode_outward} ${h.agent_name} ${h.listing_id}`.toLowerCase().includes(q)) return false;
       return true;
-    }).sort((a, b) => (b.p_calibrated || 0) - (a.p_calibrated || 0));
+    }).sort((a, b) => {
+      if (state.sortBy === "sv_first") {
+        const ra = isSvConfirmed(a) ? 2 : (svCheckRan(a) ? 1 : 0);
+        const rb = isSvConfirmed(b) ? 2 : (svCheckRan(b) ? 1 : 0);
+        if (ra !== rb) return rb - ra;
+      } else if (state.sortBy === "freshest") {
+        const ageA = a.register_snapshot_date ? (daysBetween(a.register_snapshot_date) ?? 9999) : 9999;
+        const ageB = b.register_snapshot_date ? (daysBetween(b.register_snapshot_date) ?? 9999) : 9999;
+        if (ageA !== ageB) return ageA - ageB;
+      } else if (state.sortBy === "rent_desc") {
+        return (b.rent_pcm || 0) - (a.rent_pcm || 0);
+      } else if (state.sortBy === "bedrooms_desc") {
+        return (b.bedrooms || 0) - (a.bedrooms || 0);
+      }
+      return (b.p_calibrated || 0) - (a.p_calibrated || 0);
+    });
   }
 
   function renderHeldBackView() {
@@ -1032,10 +1170,11 @@
     frag.appendChild(note);
     list.forEach((h) => {
       const [reasonLabel, reasonText] = HELD_BACK_REASONS[h.reason] || ["Held back", ""];
+      const safeHUrl = safeHttpUrl(h.url);
       const popup = `<div style="font-size:12px;line-height:1.4;">
           <strong>${esc(h.address)}</strong><br>
           <span>${esc(reasonLabel)}${h.p_calibrated != null ? ` (${pct(h.p_calibrated)})` : ""} · ${esc(h.council || "")}</span><br>
-          ${h.url ? `<a href="${esc(h.url)}" target="_blank" rel="noopener">OpenRent advert ↗</a>` : ""}
+          ${safeHUrl ? `<a href="${esc(safeHUrl)}" target="_blank" rel="noopener">OpenRent advert ↗</a>` : ""}
         </div>`;
       let marker = null;
       if (h.lat != null && h.lng != null) {
@@ -1062,7 +1201,7 @@
           <span><strong>${h.rent_pcm ? "£" + Math.round(h.rent_pcm) + "/mo" : "Rent N/A"}</strong></span>
           <span>${h.bedrooms ? h.bedrooms + " beds" : "Room let"}</span>
           <span>Landlord: <strong>${esc(h.agent_name || "")}</strong></span>
-          ${h.url ? `<a href="${esc(h.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">OpenRent ↗</a>` : ""}
+          ${safeHUrl ? `<a href="${esc(safeHUrl)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">OpenRent ↗</a>` : ""}
         </div>
         <div class="chips-row">${findingChips(h)}</div>
       `;
@@ -1071,7 +1210,7 @@
         card.classList.add("selected");
         showHeldBack(h, reasonLabel, reasonText);
         if (window.innerWidth <= 860) setMobileTab("dossier");
-        if (marker) {
+        if (marker && mapIsVisible()) {
           map.setView(marker.getLatLng(), Math.max(map.getZoom(), 16));
           marker.openPopup();
         }
@@ -1120,12 +1259,18 @@
     return `<a href="#" class="duplicate-link" data-listing="${esc(id)}">See the ${kind} for this home${other.address ? ` (${esc(other.address)})` : ""} →</a> `;
   }
 
+  function setActiveTier(tier) {
+    state.tier = tier;
+    document.querySelectorAll(".tier-pill").forEach((b) => {
+      const on = b.dataset.tier === tier;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
   function openListing(id) {
     if (((state.data && state.data.properties) || []).some((x) => x.listing_id === id)) {
-      if (state.tier === "flagged") {
-        state.tier = "ALL";
-        document.querySelectorAll(".tier-pill").forEach((b) => b.classList.toggle("active", b.dataset.tier === "ALL"));
-      }
+      if (state.tier === "flagged") setActiveTier("ALL");
       switchView("properties");
       selectProperty(id, true, true);
     } else {
@@ -1153,7 +1298,8 @@
       ["Council register copy", h.register_snapshot_date ? `${fmtDate(h.register_snapshot_date)} (${regDays}d old)${regStatus ? ` · ${regStatus}` : ""}` : "None loaded for this area"],
       sv && sv.verified_at ? ["Street View photo check", fmtDate(sv.verified_at)] : null,
     ].filter(Boolean);
-    const regLink = h.council_register_url;
+    const safeHeldUrl = safeHttpUrl(h.url);
+    const regLink = safeHttpUrl(h.council_register_url);
     panel.innerHTML = `
       <div class="dossier-header">
         <div>
@@ -1184,7 +1330,7 @@
       <div class="section-block">
         <span class="section-label">Check It Yourself</span>
         <div class="verify-grid">
-          ${h.url ? `<a class="verify-link" href="${esc(h.url)}" target="_blank" rel="noopener"><strong>OpenRent Advert ↗</strong><span>See original advert, photos &amp; rent</span></a>` : ""}
+          ${safeHeldUrl ? `<a class="verify-link" href="${esc(safeHeldUrl)}" target="_blank" rel="noopener"><strong>OpenRent Advert ↗</strong><span>See original advert, photos &amp; rent</span></a>` : ""}
           ${regLink ? `<a class="verify-link" href="${esc(regLink)}" target="_blank" rel="noopener"><strong>${esc(h.council || "Council")} Register ↗</strong><span>Check for a licence</span></a>` : ""}
         </div>
       </div>
@@ -1210,7 +1356,9 @@
     }));
   }
 
-  function renderPropertiesView() {
+  function renderPropertiesView({ preserveFocusId = null } = {}) {
+    const savedWrap = document.querySelector(".saved-toggle-saved");
+    if (savedWrap) savedWrap.classList.toggle("hidden", state.tier === "flagged");
     if (state.tier === "flagged") {
       renderSvToggleCounts();
       renderHeldBackView();
@@ -1263,30 +1411,36 @@
         }).addTo(haloLayer);
       }
 
-      const marker = L.circleMarker([p.lat, p.lng], {
-        radius: isSelected ? 8.5 : (tier === "likely_illegal" ? 7 : 6),
-        color: isSelected ? "#111827" : "#ffffff",
-        weight: isSelected ? 2.4 : 1.5,
-        fillColor: fillColor,
-        fillOpacity: 0.92,
-      }).addTo(markerLayer);
+      let marker = null;
+      if (p.lat != null && p.lng != null) {
+        marker = L.circleMarker([p.lat, p.lng], {
+          radius: isSelected ? 8.5 : (tier === "likely_illegal" ? 7 : 6),
+          color: isSelected ? "#111827" : "#ffffff",
+          weight: isSelected ? 2.4 : 1.5,
+          fillColor: fillColor,
+          fillOpacity: 0.92,
+        }).addTo(markerLayer);
+      }
 
       const dispAddr = p.determined_address || p.address;
       const ab = addressBasis(p);
       const svMatched = isSvMatched(p);
       const svCheckedNoMatch = svWasCompared(p) && !isSvConfirmed(p);
-      marker.bindPopup(
-        `<div style="font-size:12px;line-height:1.4;">
-          <strong>${esc(dispAddr)}</strong><br>
-          <span>${esc(tierLabel)} (${pct(p.p_calibrated)})${svOk ? " · ✓ Street View matched" : (svCheckedNoMatch ? " · Street View checked" : "")} · ${esc(p.council)}</span><br>
-          <a href="#" onclick="event.preventDefault();window.__selectProp(${jsArg(p.listing_id)},false);">Open details →</a>
-        </div>`
-      );
-      marker.on("click", () => selectProperty(p.listing_id, false, true));
-      markerById[p.listing_id] = marker;
+      if (marker) {
+        marker.bindPopup(
+          `<div style="font-size:12px;line-height:1.4;">
+            <strong>${esc(dispAddr)}</strong><br>
+            <span>${esc(tierLabel)} (${pct(p.p_calibrated)})${svOk ? " · ✓ Street View matched" : (svCheckedNoMatch ? " · Street View checked" : "")} · ${esc(p.council)}</span><br>
+            <a href="#" onclick="event.preventDefault();window.__selectProp(${jsArg(p.listing_id)},false);">Open details →</a>
+          </div>`
+        );
+        marker.on("click", () => selectProperty(p.listing_id, false, true));
+        markerById[p.listing_id] = marker;
+      }
 
       const card = document.createElement("div");
       card.className = `prop-card tier-${tier}${svOk ? " sv-confirmed" : ""}${isSelected ? " selected" : ""}`;
+      card.dataset.id = p.listing_id;
 
       const svBadgeHtml = svMatched
         ? `<span class="chip sv-confirmed" title="${confirmBasis(p) === "number"
@@ -1297,7 +1451,7 @@
           : "");
       const addrChipHtml = (svMatched || ab.key === "confirmed")
         ? ""
-        : `<span class="chip ${ab.cls}" title="${esc(ab.text)}">${esc(ab.label)}</span>`;
+        : `<span class="chip ${ab.cls}" title="${esc(ab.text || "")}">${esc(ab.label)}</span>`;
 
       const simBadgeHtml = p.simultaneous_room_cluster && p.simultaneous_room_cluster.simultaneous_room_count >= 3
         ? `<span class="chip purple" title="Co-occurring separate room ads by same operator at same pin">${p.simultaneous_room_cluster.simultaneous_room_count} Simultaneous Rooms</span>`
@@ -1348,13 +1502,17 @@
       card.addEventListener("keydown", (e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          selectProperty(p.listing_id, true, true);
+          selectProperty(p.listing_id, true, true, true);
         }
       });
       frag.appendChild(card);
     });
 
     listEl.appendChild(frag);
+    if (preserveFocusId) {
+      const target = listEl.querySelector(`.prop-card[data-id="${CSS.escape(preserveFocusId)}"]`);
+      if (target) target.focus({ preventScroll: true });
+    }
     drawSelectedPortfolioArcs();
     syncSvRay();
   }
@@ -1463,10 +1621,10 @@
         <p class="sv-compare-explainer sv-glow-note">The glow marks the regions of the advert photo and of Street View that the image model (DINOv2) finds alike, and each number marks the same feature in both photos (enlarge a photo to read the numbers). Sky and clouds are detected and left out, and only matches that fit one consistent change of viewpoint between the two photos are shown. This explains the image model's part of the similarity score; the score also weighs colour, window layout and other measures.${isRuledOut ? " Here the house was ruled out, so the glow shows only features that look alike, such as windows, not that it is the same house; it starts switched off." : ""}</p>`
       : "";
     const galleryHtml = imgs.length
-      ? `<p class="sv-compare-explainer">${contrastLine} Click a photo to enlarge it.</p>
+      ? `<p class="sv-compare-explainer">${contrastLine} Click or press Enter on a photo to enlarge it.</p>
         ${glowNote}
         <div class="sv-compare-grid">${imgs.map((im) => `
-          <div class="sv-img-card" onclick="window.__openLightbox(${jsArg(im.src)},${jsArg(im.cap + " — " + im.detail)}${im.glow ? `,${jsArg(im.glow)}` : ""})">
+          <div class="sv-img-card" tabindex="0" role="button" aria-label="${esc(im.cap)}" onclick="window.__openLightbox(${jsArg(im.src)},${jsArg(im.cap + " — " + im.detail)}${im.glow ? `,${jsArg(im.glow)}` : ""})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
             <div class="sv-img-frame">
               <img src="${esc(im.src)}" alt="${esc(im.cap)}" loading="lazy">
               ${im.glow ? `<img class="sv-glow" src="${esc(im.glow)}" alt="" aria-hidden="true" loading="lazy">` : ""}
@@ -1477,7 +1635,7 @@
       : "";
 
     const imgCard = (im) => `
-          <div class="sv-img-card" onclick="window.__openLightbox(${jsArg(im.src)},${jsArg(im.cap + " — " + im.detail)})">
+          <div class="sv-img-card" tabindex="0" role="button" aria-label="${esc(im.cap)}" onclick="window.__openLightbox(${jsArg(im.src)},${jsArg(im.cap + " — " + im.detail)})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
             <img src="${esc(im.src)}" alt="${esc(im.cap)}" loading="lazy">
             <div class="sv-img-cap"><span>${esc(im.cap)}</span><span>⤢</span></div>
           </div>`;
@@ -1582,7 +1740,7 @@
           ${runHtml}
           ${summaryNote}
           ${techLogHtml}
-          ${p.streetview_url ? `<div><a class="btn btn-sm" href="${esc(p.streetview_url)}" target="_blank" rel="noopener">Open Google Street View ↗</a></div>` : ""}
+          ${safeHttpUrl(p.streetview_url) ? `<div><a class="btn btn-sm" href="${esc(safeHttpUrl(p.streetview_url))}" target="_blank" rel="noopener">Open Google Street View ↗</a></div>` : ""}
         </div>
       </details>
     `;
@@ -1593,8 +1751,9 @@
   function whatWouldMakeItLegalHtml(p) {
     const catalog = (state.data && state.data.rule_catalog) || {};
     const council = esc(p.council || "the council");
-    const snap = p.register_snapshot_date ? fmtDate(p.register_snapshot_date) : "our register copy";
-    const licensed = (scheme) => `${/^[aeiou]/i.test(scheme) ? "An" : "A"} ${scheme} licence for this address from ${council}. None is in our copy of the register (dated ${snap}; see <em>Our copy of the register</em> below), so it would have to be one granted since, or one filed under an address we couldn't match.`;
+    const snap = p.register_snapshot_date ? fmtDateLong(p.register_snapshot_date) : "our register copy";
+    const regRef = p.register_extract ? "; see <em>Our copy of the register</em> above" : "";
+    const licensed = (scheme) => `${/^[aeiou]/i.test(scheme) ? "An" : "A"} ${scheme} licence for this address from ${council}. None is in our copy of the register (dated ${snap}${regRef}), so it would have to be one granted since, or one filed under an address we couldn't match.`;
     const dulyMade = `A licence application "duly made" to ${council} before the advert ran. That is a defence while it is decided (Housing Act 2004 ss.72(4)(b), 95(3)(b)).`;
     const ten = `A Temporary Exemption Notice from ${council} while the landlord takes steps to stop it needing a licence: up to 3 months, renewable once (ss.62, 86).`;
     const routes = {
@@ -1671,7 +1830,11 @@
   // Shared by the alert dossier and the held-back summary.
   function ruleCardsHtml(p) {
     const catalog = (state.data && state.data.rule_catalog) || {};
+    const addr = addressBasis(p);
+    const dispAddr = p.determined_address || p.address || "this property";
+    const council = p.council || "the council";
     const scoredFlags = (p.calibrated_flags || []).filter((f) => f.status !== "paused" && !f.advisory_only && f.category !== "advisory");
+
     return (p.calibrated_flags || []).map((f) => {
       const meta = catalog[f.kind] || {};
       const isPaused = f.status === "paused";
@@ -1682,40 +1845,180 @@
         ? "Paused (old/missing register)"
         : (isAdvisory
           ? "Note · does not affect score"
-          : `${f.category === "statutory" ? "Likely Law Breach" : (f.shadow_lead ? "Model Lead" : "Warning Sign")}${scoredFlags.length > 1 ? ` · ${pct(f.p_joint)}` : ""}`);
+          : (f.shadow_lead
+            ? `Model Lead · ${pct(f.p_joint)}`
+            : `${f.category === "statutory" ? "Estimated likelihood" : "Warning sign"} · ${pct(f.p_joint)}`));
       const ruleDesc = isPaused && f.refuted_reason
         ? f.refuted_reason
         : (f.shadow_lead
-          ? "The usual checks couldn't settle this property, so we scored the advert with a model trained on adverts we have already confirmed. It rates this one as a likely unlicensed HMO."
+          ? "Standard checks could not settle this listing, so our trained model scored its wording and price. It highlights this advert as a possible unlicensed shared house."
           : (meta.plain_desc || ""));
+
+      if (isPaused || isAdvisory || f.shadow_lead || f.p_breach == null) {
+        return `
+          <div class="rule-card ${cls}">
+            <div class="rule-card-head">
+              <span>${esc(f.label)}</span>
+              <span class="chip ${chipCls}">${esc(badgeTxt)}</span>
+            </div>
+            <div class="rule-desc">${esc(ruleDesc)}</div>
+            ${f.statute && f.kind !== "shadow_hmo_indicator" ? `<div class="rule-statute">Legal rule: ${esc(f.statute)}</div>` : ""}
+          </div>
+        `;
+      }
+
+      const regSnap = p.register_snapshot_date ? fmtDateLong(p.register_snapshot_date) : null;
+      const regEff = p.register_effective_date ? fmtDateLong(p.register_effective_date) : null;
+      const ci = Array.isArray(f.p_joint_ci95) && (f.p_joint_ci95[1] - f.p_joint_ci95[0]) > 0.005 ? f.p_joint_ci95 : null;
+      const startLong = p.advert_start_date ? fmtDateLong(p.advert_start_date) : null;
+      const seenLong = p.advert_last_seen ? fmtDateLong(p.advert_last_seen) : (p.detected_at ? fmtDateLong(p.detected_at) : null);
+
+      // 1. What we found
+      let headline = `${f.label}: ${pct(f.p_joint)} estimated likelihood.`;
+      let whatFound = `Our model estimates a ${pct(f.p_joint)} likelihood that ${dispAddr} breaches this requirement.`;
+      if (f.scope === "licence") {
+        headline = `We estimate a ${pct(f.p_joint)} likelihood this property lacks a required licence.`;
+        whatFound = regSnap
+          ? `No valid licence appears on ${council}'s register copy from ${regSnap}.`
+          : `Our available records show no valid licence for ${dispAddr}.`;
+      } else if (f.kind === "mees_breach") {
+        headline = `We estimate a ${pct(f.p_joint)} likelihood this home falls below the energy minimum.`;
+        whatFound = `Official energy records link ${dispAddr} to a Band ${p.epc_current_band || "F or G"} certificate without a listed exemption.`;
+      } else if (f.kind === "lapsed_licence") {
+        headline = `We estimate a ${pct(f.p_joint)} likelihood this property's licence has expired.`;
+        whatFound = `The council register records an expired licence here with no logged renewal.`;
+      } else if (f.kind === "over_occupancy") {
+        headline = `We estimate a ${pct(f.p_joint)} likelihood this advert exceeds licensed capacity.`;
+        whatFound = `The advert offers ${p.bedrooms || "more"} bedrooms, exceeding the licence's permitted cap.`;
+      }
+
+      // 3. Evidence bullets
+      const bullets = [];
+      const adFacts = [];
+      if (p.bedrooms) adFacts.push(`${p.bedrooms} bedrooms`);
+      if (p.rent_pcm) adFacts.push(`£${Math.round(p.rent_pcm)} per month`);
+      bullets.push([
+        "Advertised property",
+        `OpenRent listing at ${dispAddr}${adFacts.length ? ` (${adFacts.join(", ")})` : ""}${seenLong ? `, recorded on ${seenLong}` : ""}.`,
+      ]);
+      if (f.scope === "licence" || f.kind === "lapsed_licence" || f.kind === "over_occupancy") {
+        const regText = regSnap
+          ? `Checked ${council}'s register copy dated ${regSnap}${regEff && regEff !== regSnap ? ` (covering licences issued up to ${regEff})` : ""}.`
+          : `Checked available ${council} licensing records.`;
+        bullets.push(["Register copy", regText]);
+      }
+      if (f.scope !== "advert") {
+        bullets.push(["Address check", addr.text]);
+      }
+      if (f.scope === "licence" && p.absent_months > 0 && regEff) {
+        const todayIso = (state.data && state.data.generated_at && String(state.data.generated_at).slice(0, 10)) || new Date().toISOString().slice(0, 10);
+        const startInPast = p.advert_start_date && String(p.advert_start_date).slice(0, 10) <= todayIso;
+        const refDateText = p.advert_starts_later && startLong
+          ? `The tenancy ${startInPast ? "was due to start" : "starts"} on ${startLong}, ${Number(p.absent_months).toFixed(1)} months after the register copy covers.`
+          : `We recorded this advert ${Number(p.absent_months).toFixed(1)} months after the register copy covers.`;
+        bullets.push(["Register timing", `${refDateText} A licence granted or applied for since would not appear here.`]);
+      }
+      if (f.kind === "mees_breach" && p.epc_current_band) {
+        bullets.push(["Energy certificate", `Official record rated Band ${p.epc_current_band}${p.epc_lmk_key ? ` (${p.epc_lmk_key})` : ""}.`]);
+      }
+
+      // 4. Confidence, uncertainty & limitations
+      const rangeClause = ci
+        ? ` Its plausible range runs from ${pct(ci[0])} to ${pct(ci[1])}.`
+        : "";
+      const limitClause = f.scope === "licence"
+        ? ` This model estimate cannot detect new licences or pending applications submitted after ${regEff || regSnap || "our copy"}.`
+        : " Only live official records or an inspection can prove a breach.";
+      const confPara = `Combined overall estimate: ${pct(f.p_joint)}.${rangeClause}${limitClause}`;
+
+      // 5. Meaningful labels for methodology table
+      const idLabel = f.scope === "advert"
+        ? null
+        : isSvConfirmed(p)
+          ? "Likelihood of identifying the correct property"
+          : (p.street_alternative_status === "stronger_match"
+            ? "Estimated likelihood the advert names the right street"
+            : "Estimated likelihood this advert is an unlicensed property on the street");
+      const breachLabel = f.scope === "licence"
+        ? "Estimated likelihood that a licence is required"
+        : (f.kind === "mees_breach"
+          ? "Estimated likelihood the energy rating breaches legal rules"
+          : "Estimated likelihood that this rule applies");
+      const showFreshRow = f.scope === "licence" || f.kind === "lapsed_licence" || f.kind === "over_occupancy" || f.freshness_factor < 0.999;
+      const freshLabel = f.scope === "licence"
+        ? "Register-age discount (approximate)"
+        : "Register-record currency adjustment";
+
+      const tableRows = [
+        idLabel ? `<tr><td>${esc(idLabel)}</td><td>${pct(f.p_identity)}</td></tr>` : "",
+        `<tr><td>${esc(breachLabel)}</td><td>${pct(f.p_breach)}</td></tr>`,
+        showFreshRow ? `<tr><td>${esc(freshLabel)}</td><td>${pct(f.freshness_factor)}</td></tr>` : "",
+        `<tr><td><strong>Combined overall estimate</strong></td><td><strong>${pct(f.p_joint)}</strong></td></tr>`,
+        ci ? `<tr><td>Plausible range (95% interval)</td><td>${pct(ci[0])} to ${pct(ci[1])}</td></tr>` : "",
+      ].filter(Boolean).join("");
+
+      const reconcileNote = ci
+        ? "The combined estimate and plausible range account for dependencies between property identity, licensing rules, and register completeness."
+        : "The combined estimate weights identity, licensing rules, and register completeness together rather than averaging them.";
+
       return `
         <div class="rule-card ${cls}">
           <div class="rule-card-head">
             <span>${esc(f.label)}</span>
-            <span class="chip ${chipCls}">${badgeTxt}</span>
+            <span class="chip ${chipCls}">${esc(badgeTxt)}</span>
           </div>
-          <div class="rule-desc">${esc(ruleDesc)}</div>
-          ${f.identity_note && !isPaused ? `<div class="rule-desc rule-identity-note">${esc(f.identity_note)}</div>` : ""}
-          ${f.staleness_note && !isPaused ? `<div class="rule-desc rule-identity-note">${esc(f.staleness_note)}</div>` : ""}
-          ${!isPaused && !isAdvisory && !f.shadow_lead && f.p_breach != null ? `<div class="rule-breakdown">${f.scope === "advert" ? "" : `Right house <strong>${pct(f.p_identity)}</strong> · `}Rule breached <strong>${pct(f.p_breach)}</strong> · Register freshness <strong>${pct(f.freshness_factor)}</strong>${Array.isArray(f.p_joint_ci95) && f.p_joint_ci95[1] > f.p_joint + 0.005 ? ` · Joint 95% CI <strong>${pct(f.p_joint_ci95[0])}–${pct(f.p_joint_ci95[1])}</strong>` : ""}</div>` : ""}
-          ${f.statute && f.kind !== "shadow_hmo_indicator" ? `<div class="rule-statute">Rule: ${esc(f.statute)}</div>` : ""}
+          <div class="report-subhead">What we found</div>
+          <div class="report-headline">${esc(headline)}</div>
+          <p class="report-lead">${esc(whatFound)}</p>
+          <div class="report-subhead">Why it matters</div>
+          <p class="report-lead">${esc(ruleDesc)}</p>
+          <div class="report-subhead">Evidence supporting the finding</div>
+          <ul class="report-bullets">
+            ${bullets.map(([lead, det]) => `<li><strong>${esc(lead)}:</strong> ${esc(det)}</li>`).join("")}
+          </ul>
+          <div class="report-subhead">Confidence, uncertainty and limitations</div>
+          <p class="report-limitations">${esc(confPara)}</p>
+          <details class="method-breakdown">
+            <summary>Additional technical methodology and probability breakdown</summary>
+            <div class="method-breakdown-body">
+              <table class="method-table">
+                <thead><tr><th>Factor measured</th><th>Estimate</th></tr></thead>
+                <tbody>${tableRows}</tbody>
+              </table>
+              <p class="method-reconcile">${esc(reconcileNote)}</p>
+              ${f.identity_note ? `<div>${esc(f.identity_note)}</div>` : ""}
+              ${f.staleness_note ? `<div>${esc(f.staleness_note)}</div>` : ""}
+              ${f.statute && f.kind !== "shadow_hmo_indicator" ? `<div class="rule-statute">Statutory basis: ${esc(f.statute)}</div>` : ""}
+            </div>
+          </details>
         </div>
       `;
     }).join("");
-
   }
 
   function addressSectionHtml(p) {
     const addr = addressBasis(p);
+    const links = (addr.links || []).filter(([, u]) => safeHttpUrl(u));
     return `
       <div class="section-block">
         <span class="section-label">How We Know the Address</span>
         <div class="address-basis address-basis-${addr.key}">
           <div class="address-basis-head"><span class="chip ${addr.cls}">${esc(addr.label)}</span>${svWasCompared(p) && !isSvConfirmed(p) ? `<span class="chip sv-checked" title="OpenRent exterior photo compared against Google Street View; no single house matched above threshold.">Street View checked</span>` : ""}</div>
-          <p>${esc(addr.text)}</p>
+          <div class="report-headline">${esc(addr.headline || addr.label)}</div>
+          ${addr.summary ? `<p class="report-lead">${esc(addr.summary)}</p>` : ""}
+          ${addr.bullets && addr.bullets.length ? `
+            <ul class="report-bullets">${addr.bullets.map(([lead, det]) => `<li><strong>${esc(lead)}:</strong> ${esc(det)}</li>`).join("")}</ul>
+          ` : ""}
+          ${addr.limitations ? `<p class="report-limitations">${esc(addr.limitations)}</p>` : ""}
+          ${addr.technical ? `
+            <details class="method-breakdown">
+              <summary>Technical details for street-level matching</summary>
+              <div class="method-breakdown-body"><p class="method-reconcile">${esc(addr.technical)}</p></div>
+            </details>
+          ` : ""}
           ${svNoMatchNote(p) ? `<p class="sv-no-match-note">${esc(svNoMatchNote(p))}</p>` : ""}
-          ${p.sv_check_pending ? `<p class="sv-pending-note"><span class="chip sv-pending">Street View check pending</span> Comparing the advert's photos with Street View could pin down which house this is, but that check hasn't run yet. Until it does, treat the address as unconfirmed.</p>` : ""}
-          ${addr.links && addr.links.length ? `<div class="address-basis-links">${addr.links.map(([t, u]) => `<a class="btn btn-sm" href="${esc(u)}" target="_blank" rel="noopener">${esc(t)} ↗</a>`).join("")}</div>` : ""}
+          ${p.sv_check_pending ? `<p class="sv-pending-note"><span class="chip sv-pending">Street View check pending</span> Comparing the advert's photos with Street View could confirm which house this is, once that check runs.</p>` : ""}
+          ${links.length ? `<div class="address-basis-links">${links.map(([t, u]) => `<a class="btn btn-sm" href="${esc(safeHttpUrl(u))}" target="_blank" rel="noopener">${esc(t)} ↗</a>`).join("")}</div>` : ""}
         </div>
       </div>
     `;
@@ -1745,9 +2048,11 @@
         ${refCol ? `<td>${esc(l.licence_ref || "–")}</td>` : ""}
         ${holderCol ? `<td>${esc(l.holder || "–")}</td>` : ""}
       </tr>`).join("");
+    const safeSrcUrl = safeHttpUrl(reg.source_url);
+    const safeLiveUrl = safeHttpUrl(regLookup && regLookup.url);
     const sources = [
-      reg.source_url ? `<a href="${esc(reg.source_url)}" target="_blank" rel="noopener">Source: ${esc(registerSourceLabel(reg.source_url))} ↗</a>` : "",
-      regLookup ? `<a href="${esc(regLookup.url)}" target="_blank" rel="noopener">Live register ↗</a>` : "",
+      safeSrcUrl ? `<a href="${esc(safeSrcUrl)}" target="_blank" rel="noopener">Source: ${esc(registerSourceLabel(safeSrcUrl))} ↗</a>` : "",
+      safeLiveUrl ? `<a href="${esc(safeLiveUrl)}" target="_blank" rel="noopener">Live register ↗</a>` : "",
     ].filter(Boolean).join(" · ");
     return `
       <details class="expand-box register-copy">
@@ -1805,6 +2110,9 @@
     };
     const shadowSignalsLine = shadowSignals.length ? `<div style="margin-top:4px;">What the model picked up: ${esc(shadowSignals.join(" · "))}</div>` : "";
     let mlBoxHtml = "";
+    const shadowStrongEnough = p.shadow_model_prob != null
+      ? Number(p.shadow_model_prob) >= 0.50
+      : Number(p.evasion_score || 0) >= 50;
     if (p.shadow_hmo_role === "lead") {
       const reasons = (p.shadow_lead_reasons || []).map((r) => SHADOW_LEAD_REASON_TEXT[r]).filter(Boolean);
       const nAbove = shadowEval.n_labelled_above_threshold;
@@ -1822,14 +2130,14 @@
           <div style="margin-top:4px;">This is a lead for the council to check, not a finding about a particular house.</div>
         </div>
       `;
-    } else if (p.shadow_hmo_role === "not_counted") {
+    } else if (p.shadow_hmo_role === "not_counted" && shadowStrongEnough) {
       mlBoxHtml = `
         <div class="ml-shadow-box">
           <strong>Shadow HMO pattern: also present, not counted.</strong>
           The evidence above already decides this property, so the advert's Shadow HMO pattern${p.shadow_model_prob != null ? ` (model score ${pct(p.shadow_model_prob)})` : ""} is not added on top of it.
         </div>
       `;
-    } else if (p.shadow_model_prob != null && shadowSignals.length) {
+    } else if (p.shadow_model_prob != null && shadowStrongEnough && shadowSignals.length) {
       mlBoxHtml = `
         <div class="ml-shadow-box">
           <strong>Shadow HMO model score: ${pct(p.shadow_model_prob)}</strong>
@@ -1857,10 +2165,11 @@
     ` : "";
 
     const ftt = p.ftt_precedent;
+    const fttSafeUrl = ftt ? safeHttpUrl(ftt.url) : "";
     const fttHtml = ftt && ftt.case_ref ? `
       <div class="legal-defences-box">
         <strong>Historical FTT Tribunal Precedent on ${esc(ftt.match_level === "postcode" ? "This Postcode" : "This Street")} (${esc(ftt.case_ref)})</strong>
-        <div>GOV.UK published a Rent Repayment Order tribunal decision at <a href="${esc(ftt.url)}" target="_blank" rel="noopener">${esc(ftt.title || ftt.case_ref)} ↗</a> (${esc(ftt.public_timestamp || "recorded")}). Note: Historical tribunal precedent on this street/postcode — does not prove the same landlord owns this advert.</div>
+        <div>GOV.UK published a Rent Repayment Order tribunal decision${fttSafeUrl ? ` at <a href="${esc(fttSafeUrl)}" target="_blank" rel="noopener">${esc(ftt.title || ftt.case_ref)} ↗</a>` : ` (${esc(ftt.title || ftt.case_ref)})`} (${esc(ftt.public_timestamp || "recorded")}). Note: Historical tribunal precedent on this street/postcode — does not prove the same landlord owns this advert.</div>
       </div>
     ` : "";
 
@@ -1922,14 +2231,15 @@
       return { url: baseUrl, prefilled: false, kind: "public register" };
     };
     const regLookup = regUrl ? buildRegisterLookup(regUrl, regPostcode) : null;
-    const hasExactCert = Boolean(isExactDoor && p.epc_lmk_key && p.epc_url && String(p.epc_url).includes("/energy-certificate/"));
+    const epcUrlSafe = safeHttpUrl(p.epc_url);
+    const hasExactCert = Boolean(isExactDoor && p.epc_lmk_key && epcUrlSafe && epcUrlSafe.includes("/energy-certificate/"));
     const epcPostcodeUrl = fullPc
       ? `https://find-energy-certificate.service.gov.uk/find-a-certificate/search-by-postcode?postcode=${encodeURIComponent(fullPc)}`
       : "https://find-energy-certificate.service.gov.uk/find-a-certificate/type-of-property";
-    const prsUrl = p.prs_exemptions_url || "https://www.view-energy-efficiency-exemptions.service.gov.uk/";
+    const prsUrl = safeHttpUrl(p.prs_exemptions_url) || "https://www.view-energy-efficiency-exemptions.service.gov.uk/";
     const epcPrimaryHtml = hasExactCert
       ? `
-          <a class="verify-link" href="${esc(p.epc_url)}" target="_blank" rel="noopener">
+          <a class="verify-link" href="${esc(epcUrlSafe)}" target="_blank" rel="noopener">
             <strong>Exact EPC Certificate (${esc(p.epc_current_band ? "Band " + p.epc_current_band : p.epc_lmk_key)}) ↗</strong>
             <span>${esc(p.epc_address || fullPc || "Certificate")} · Cert #${esc(p.epc_lmk_key)}</span>
           </a>
@@ -1951,8 +2261,8 @@
 
     const monthly = Number(p.rent_pcm) || 0;
     const annualRro = monthly ? `£${Math.round(monthly * 24).toLocaleString("en-GB")}` : "up to 24 months' rent";
-    const calCiTxt = Array.isArray(p.p_calibrated_ci95) && p.p_calibrated_ci95[1] > (p.p_calibrated || 0) + 0.005
-      ? ` (${pct(p.p_calibrated_ci95[0])}–${pct(p.p_calibrated_ci95[1])})`
+    const calCiTxt = Array.isArray(p.p_calibrated_ci95) && (p.p_calibrated_ci95[1] - p.p_calibrated_ci95[0]) > 0.005
+      ? ` (plausible range ${pct(p.p_calibrated_ci95[0])} to ${pct(p.p_calibrated_ci95[1])})`
       : "";
 
     panel.innerHTML = `
@@ -1970,7 +2280,7 @@
       <div class="verdict-callout tier-${tier}">
         <div class="verdict-callout-top">
           <span>${esc(tierLabel)}</span>
-          <span>${pct(p.p_calibrated)} confident${calCiTxt}</span>
+          <span>Estimated likelihood: ${pct(p.p_calibrated)}${calCiTxt}</span>
         </div>
         <p>${esc(p.tier_detail || (state.data.tier_meta && state.data.tier_meta[tier] && state.data.tier_meta[tier].detail) || "")}</p>
       </div>
@@ -2011,8 +2321,8 @@
                   : `Check if licensed since ${fmtDate(p.register_snapshot_date || p.detected_at)}`)}</span>
             </a>
           ` : ""}
-          ${p.streetview_url ? `
-            <a class="verify-link" href="${esc(p.streetview_url)}" target="_blank" rel="noopener">
+          ${safeHttpUrl(p.streetview_url) ? `
+            <a class="verify-link" href="${esc(safeHttpUrl(p.streetview_url))}" target="_blank" rel="noopener">
               <strong>Google Street View ↗</strong>
               <span>Inspect the street &amp; building camera angle</span>
             </a>
@@ -2039,7 +2349,7 @@
           </div>
           ${p.evasion_signals && p.evasion_signals.length ? `<div><strong>Hidden-HMO clues (${p.evasion_score}/100${p.shadow_hmo_role === "not_counted" ? ", not counted" : ""}):</strong><ul class="ev-list">${p.evasion_signals.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
           ${evListHtml ? `<div><strong>Full check notes:</strong><ul class="ev-list">${evListHtml}</ul></div>` : ""}
-          <div style="font-size:0.68rem;color:var(--text-2);">ID: <code>${esc(p.listing_id)}</code> · Coords: ${p.lat}, ${p.lng} · Pin accuracy: ±${p.uncertainty_radius_m || "?"}m${p.evidence_sha256 ? ` · Evidence SHA-256: <code title="${esc(p.evidence_sha256)}">${esc(String(p.evidence_sha256).slice(0, 12))}</code>${p.evidence_archived_at ? ` (archived ${esc(fmtDate(p.evidence_archived_at))})` : ""}` : ""}</div>
+          <div style="font-size:0.68rem;color:var(--text-2);">ID: <code>${esc(p.listing_id)}</code> · Coords: ${p.lat}, ${p.lng} · Pin accuracy: ±${p.uncertainty_radius_m || "?"}m${p.evidence_sha256 ? ` · Evidence SHA-256: <code title="${esc(p.evidence_sha256)}">${esc(String(p.evidence_sha256).slice(0, 12))}</code> <button type="button" class="btn btn-xs btn-copy-inline" onclick="window.__copyText(${jsArg(p.evidence_sha256)}, 'Full SHA-256 hash copied.')">Copy hash</button>${p.evidence_archived_at ? ` (archived ${esc(fmtDate(p.evidence_archived_at))})` : ""}` : ""}</div>
         </div>
       </details>
 
@@ -2062,7 +2372,7 @@
     syncSvRay();
   }
 
-  function selectProperty(listingId, flyTo, switchMobile) {
+  function selectProperty(listingId, flyTo, switchMobile, preserveFocus = false) {
     const p = ((state.data && state.data.properties) || []).find((x) => x.listing_id === listingId);
     if (!p) return;
     state.selectedId = listingId;
@@ -2072,7 +2382,7 @@
     renderDossier(p);
     const dossierEl = document.getElementById("dossier-panel");
     if (dossierEl) dossierEl.scrollTop = 0;
-    renderPropertiesView();
+    renderPropertiesView({ preserveFocusId: preserveFocus ? listingId : null });
     if (switchMobile && window.innerWidth <= 860) {
       setMobileTab("dossier");
     }
@@ -2207,19 +2517,21 @@
       .then((s) => {
         const meta = document.getElementById("aud-meta");
         if (meta && s.generated) meta.textContent = `Latest run: ${fmtDate(s.generated.slice(0, 10))}, ${Number(s.n_adverts || 0).toLocaleString("en-GB")} adverts, ${s.failures ? `${s.failures} failing` : "all limits met"}.`;
-        const status = { pass: ["Pass", "fresh"], watch: ["Watch", "aging"], fail: ["Fail", "stale"] };
+        const status = { pass: ["Pass", "fresh"], watch: ["Watch", "aging"], fail: ["Fail", "stale-red"] };
         const tone = { accent: "var(--accent)", muted: "var(--muted-border)", illegal: "var(--illegal)", priority: "var(--priority)", ok: "var(--ok)" };
         const bars = (bs) => {
           if (!bs.length) return "";
           const max = Math.max(...bs.map((b) => b.value), 1e-9);
           return `<div class="aud-bars">${bs.map((b) => `
-            <div class="aud-bar"><span class="aud-bar-lab">${esc(b.label)}</span>
+            <div class="aud-bar"><span class="aud-bar-lab" title="${esc(b.label)}">${esc(b.label)}</span>
               <span class="aud-bar-track"><span class="aud-bar-fill" style="width:${b.value <= 0 ? 0 : Math.max(1.5, (b.value / max) * 100).toFixed(1)}%;background:${tone[b.tone] || tone.accent}"></span></span>
               <span class="aud-bar-val">${esc(b.display)}</span></div>`).join("")}</div>`;
         };
         const items = (is) => is.length ? `<ul class="aud-items">${is.map((i) => i.tested === false
           ? `<li class="untested"><span>–</span> ${esc(i.label)} <em>not tested</em></li>`
-          : `<li class="${i.ok ? "ok" : "bad"}"><span>${i.ok ? "✓" : "✗"}</span> ${esc(i.label)} <em>${i.hits} of ${Number(i.n).toLocaleString("en-GB")}</em></li>`).join("")}</ul>` : "";
+          : i.display_only
+            ? `<li class="${i.ok ? "ok" : "bad"}"><span>${i.ok ? "✓" : "✗"}</span> ${esc(i.label)}</li>`
+            : `<li class="${i.ok ? "ok" : "bad"}"><span>${i.ok ? "✓" : "✗"}</span> ${esc(i.label)} <em>${i.hits} of ${Number(i.n).toLocaleString("en-GB")}</em></li>`).join("")}</ul>` : "";
         const groups = [];
         (s.cards || []).forEach((c) => {
           let g = groups.find((x) => x.name === c.group);
@@ -2239,7 +2551,10 @@
             </div>`;
           }).join("")}</div>`).join("");
       })
-      .catch(() => { host.innerHTML = `<div class="loading-state">Couldn't load the test results.</div>`; });
+      .catch(() => {
+        auditsLoaded = false;
+        host.innerHTML = `<div class="loading-state">Couldn't load the test results.</div>`;
+      });
   }
 
   // About tab: screening funnel from scanned adverts to published alerts.
@@ -2268,10 +2583,14 @@
     }
     const el = document.getElementById("sg-funnel");
     if (!el) return;
-    const published = Number(st.flagged_properties || 0);
+    const published = ((state.data && state.data.properties) || []).length || Number(st.flagged_properties || 0);
+    const heldList = state.data && state.data.held_back;
+    const flaggedTotal = heldList
+      ? published + heldList.length
+      : published + Number(st.excluded_low_or_refuted || 0);
     const steps = [
       ["Adverts scanned", Number(st.total_listings_audited || 0), "checked in latest run", "accent"],
-      ["Flagged by a check", published + Number(st.excluded_low_or_refuted || 0), "before confidence & register filters", "priority"],
+      ["Flagged by a check", flaggedTotal, "before confidence & register filters", "priority"],
       ["Published", published, "High Priority or Likely Illegal", "illegal"],
       ["Likely Illegal", Number(st.likely_illegal || 0), "50%+ on a legal finding, house or street settled", "illegal"],
     ];
@@ -2368,7 +2687,7 @@
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
             <span class="chip ${stale ? "stale" : "fresh"}">${stale ? "Paused (>180d)" : "Active"}</span>
-            ${r.register_url ? `<a class="btn btn-xs" href="${esc(r.register_url)}" target="_blank" rel="noopener">Register ↗</a>` : ""}
+            ${safeHttpUrl(r.register_url) ? `<a class="btn btn-xs" href="${esc(safeHttpUrl(r.register_url))}" target="_blank" rel="noopener">Register ↗</a>` : ""}
             ${r.table_path ? `<button type="button" class="btn btn-xs" onclick="window.__openRegister(${jsArg(r.council)}, '')">Our copy</button>` : ""}
             <button type="button" class="btn btn-xs" onclick="window.__filterCouncil(${jsArg(r.council)})">Filter</button>
           </div>
@@ -2659,7 +2978,12 @@
     if (viewName === "safeguards") viewName = "about";
     if (viewName === "landlords" && !isRepeatLandlordsEnabled()) viewName = "properties";
     state.view = viewName;
-    document.querySelectorAll(".nav-tab").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === viewName));
+    document.querySelectorAll(".nav-tab").forEach((btn) => {
+      const on = btn.dataset.view === viewName;
+      btn.classList.toggle("active", on);
+      if (on) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
+    });
     document.getElementById("view-properties").classList.toggle("hidden", viewName !== "properties");
     document.getElementById("view-landlords").classList.toggle("hidden", viewName !== "landlords");
     document.getElementById("view-councils").classList.toggle("hidden", viewName !== "councils");
@@ -2687,6 +3011,7 @@
   }
 
   window.__selectProp = (id, fly) => selectProperty(id, fly, true);
+  window.__copyText = (txt, okMsg) => copyText(txt, okMsg || "Copied to clipboard.");
   window.__toggleSave = (id) => {
     if (state.savedSet.has(id)) state.savedSet.delete(id);
     else state.savedSet.add(id);
@@ -2699,19 +3024,16 @@
     const p = (state.data.properties || []).find((x) => x.listing_id === id);
     if (!p) return;
     updateUrlParams(p.listing_id, p.agent_name);
-    if (navigator.clipboard) navigator.clipboard.writeText(window.location.href).catch(() => {});
-    showToast("Share link copied to clipboard");
+    copyText(window.location.href, "Share link copied to clipboard");
   };
   window.__openPrsExemptions = (_e, _url, fullPc) => {
     if (fullPc) {
-      if (navigator.clipboard) navigator.clipboard.writeText(fullPc).catch(() => {});
-      showToast(`Copied postcode "${fullPc}" — paste into GOV.UK PRS Exemptions search`);
+      copyText(fullPc, `Copied postcode "${fullPc}" — paste into GOV.UK PRS Exemptions search`);
     }
   };
   window.__openRegisterLookup = (_e, _url, pc, council) => {
     if (pc) {
-      if (navigator.clipboard) navigator.clipboard.writeText(pc).catch(() => {});
-      showToast(`Copied ${pc} — paste it into ${council || "the council"} HMO Register.`);
+      copyText(pc, `Copied ${pc} — paste it into ${council || "the council"} HMO Register.`);
     }
   };
   window.__openLandlord = (name) => {
@@ -2724,9 +3046,8 @@
   };
   window.__filterLandlord = (name) => {
     state.search = name;
-    state.tier = "ALL";
+    setActiveTier("ALL");
     document.getElementById("input-search").value = name;
-    document.querySelectorAll(".tier-pill").forEach((b) => b.classList.toggle("active", b.dataset.tier === "ALL"));
     switchView("properties");
     renderPropertiesView();
   };
@@ -2744,7 +3065,7 @@
     if (glowOn) glowEl.src = glow;
     else glowEl.removeAttribute("src");
     document.getElementById("lightbox-caption").textContent = caption;
-    document.getElementById("modal-lightbox").classList.add("open");
+    openModal("modal-lightbox");
   };
   window.__openReportModal = (id) => {
     const p = (state.data.properties || []).find((x) => x.listing_id === id);
@@ -2753,7 +3074,8 @@
     const svLine = svWasCompared(p) && sv.status !== "refuted_wrong_uprn"
       ? `- Street View Frontage Check: ${sv.status} (Target: ${sv.sv_reverse_address || "street"}, Margin: ${sv.contrast_margin != null ? (sv.contrast_margin * 100).toFixed(1) + "%" : "N/A"})`
       : null;
-    const rules = (p.calibrated_flags || []).map((f) => `- ${f.label}${f.statute && f.kind !== "shadow_hmo_indicator" ? ` (${f.statute})` : ""} [${pct(f.p_joint)} confident]`).join("\n");
+    const activeFlags = (p.calibrated_flags || []).filter((f) => f.status !== "paused" && (f.p_joint || 0) > 0);
+    const rules = activeFlags.map((f) => `- ${f.label}${f.statute && f.kind !== "shadow_hmo_indicator" ? ` (${f.statute})` : ""} [estimated likelihood: ${pct(f.p_joint)}]`).join("\n");
     const txt = [
       `Subject: Suspected Unlicensed / Non-Compliant Rental Property — ${p.determined_address || p.address} (${p.council})`,
       "",
@@ -2764,26 +3086,35 @@
       `- Advertised Location: ${p.determined_address || p.address} (${p.determined_postcode || p.postcode_outward || ""})`,
       `- Landlord (anonymised): ${p.agent_name}`,
       `- Advertised Size & Rent: ${p.bedrooms || "?"} bedrooms, £${p.rent_pcm || "?"}/month`,
-      `- Date Classified / Flagged: ${fmtDate(p.detected_at)} (${daysBetween(p.detected_at)} days ago)`,
-      `- Council Register Snapshot Checked: ${fmtDate(p.register_snapshot_date)}`,
+      `- Date Classified / Flagged: ${fmtDateLong(p.detected_at)} (${daysBetween(p.detected_at)} days ago)`,
+      `- Council Register Snapshot Checked: ${fmtDateLong(p.register_snapshot_date)}`,
       p.evidence_sha256 ? `- Evidence Archive SHA-256: ${p.evidence_sha256}` : null,
       svLine,
       "",
-      "How This Was Worked Out:",
+      "Summary of Findings:",
       rules || "- See attached verification notes.",
       "",
       "Note: Time has elapsed since the check date; please confirm against your live register whether a licence or exemption has since been granted.",
     ].filter((line) => line !== null).join("\n");
+    document.getElementById("report-title").textContent = "Draft Council Housing Report";
+    const noteEl = document.getElementById("report-modal-note");
+    if (noteEl) noteEl.textContent = "Includes the OpenRent advert URL, exact date classified, council register snapshot date, rules flagged, and Street View check details.";
+    const copyBtn = document.getElementById("btn-copy-report");
+    copyBtn.textContent = "Copy Report Text";
+    copyBtn.dataset.mode = "report";
+    const emailBtn = document.getElementById("btn-email-report");
+    emailBtn.textContent = "Open in Email App ↗";
+    emailBtn.removeAttribute("target");
+    emailBtn.removeAttribute("rel");
+    emailBtn.href = `mailto:?subject=${encodeURIComponent("Suspected Unlicensed Rental: " + (p.determined_address || p.address))}&body=${encodeURIComponent(txt)}`;
     document.getElementById("report-textarea").value = txt;
-    document.getElementById("btn-email-report").href = `mailto:?subject=${encodeURIComponent("Suspected Unlicensed Rental: " + (p.determined_address || p.address))}&body=${encodeURIComponent(txt)}`;
-    document.getElementById("modal-report").classList.add("open");
+    openModal("modal-report");
   };
   window.__openCorrectionModal = (id) => {
     const p = (state.data.properties || []).find((x) => x.listing_id === id);
     if (!p) return;
-    const txt = [
-      `Subject: Licence Update / Right-of-Reply Correction — ${p.listing_id} (${p.council})`,
-      "",
+    const issueTitle = `Right of Reply / Licence Update — ${p.listing_id} (${p.council})`;
+    const body = [
       "Hello Landlord Radar maintainers,",
       "",
       "I am the landlord, managing agent, or council officer for this listing and wish to provide a licence reference or correction:",
@@ -2795,9 +3126,19 @@
       "Details / Licence Reference / Reason for Correction:",
       "[Please include council licence reference number, issue date, exemption reference, or clarify why an HMO licence is not required (e.g. single family / resident landlord + <=2 lodgers / pending duly made application ref).]",
     ].filter((line) => line !== null).join("\n");
-    document.getElementById("report-textarea").value = txt;
-    document.getElementById("btn-email-report").href = `mailto:?subject=${encodeURIComponent("Right of Reply / Licence Update: " + p.listing_id)}&body=${encodeURIComponent(txt)}`;
-    document.getElementById("modal-report").classList.add("open");
+    document.getElementById("report-title").textContent = "Report a Licence or Correction";
+    const noteEl = document.getElementById("report-modal-note");
+    if (noteEl) noteEl.textContent = "Send us a valid council licence number, exemption reference, or correction so we can verify and update this record.";
+    const copyBtn = document.getElementById("btn-copy-report");
+    copyBtn.textContent = "Copy Correction Text";
+    copyBtn.dataset.mode = "correction";
+    const emailBtn = document.getElementById("btn-email-report");
+    emailBtn.textContent = "Submit via GitHub Issue ↗";
+    emailBtn.setAttribute("target", "_blank");
+    emailBtn.setAttribute("rel", "noopener");
+    emailBtn.href = `https://github.com/Spiruel/landlord-radar/issues/new?title=${encodeURIComponent(issueTitle)}&body=${encodeURIComponent(body)}`;
+    document.getElementById("report-textarea").value = body;
+    openModal("modal-report");
   };
 
   // ---- Probability scatter: Right house (p_identity) against Rule breached (p_breach) ----
@@ -2939,15 +3280,14 @@
     ].map(([k, l]) => `<span><i style="background:${SCATTER_COLOURS[k]}"></i>${l} (${counts[k].toLocaleString("en-GB")})</span>`).join("");
     scatter.hover = null;
     document.getElementById("scatter-tip").classList.add("hidden");
-    document.getElementById("modal-scatter").classList.add("open");
+    openModal("modal-scatter");
     drawScatter();
   }
 
   function openHeldBack(id) {
     const h = ((state.data && state.data.held_back) || []).find((x) => x.listing_id === id);
     if (!h) return;
-    state.tier = "flagged";
-    document.querySelectorAll(".tier-pill").forEach((b) => b.classList.toggle("active", b.dataset.tier === "flagged"));
+    setActiveTier("flagged");
     switchView("properties");
     renderPropertiesView();
     const [reasonLabel, reasonText] = HELD_BACK_REASONS[h.reason] || ["Held back", ""];
@@ -2982,11 +3322,10 @@
     canvas.addEventListener("click", (e) => {
       const { pt } = nearestScatterPoint(e);
       if (!pt) return;
-      document.getElementById("modal-scatter").classList.remove("open");
+      closeModal("modal-scatter");
       if (pt.held) { openHeldBack(pt.id); return; }
       if (state.tier === "flagged") {
-        state.tier = "ALL";
-        document.querySelectorAll(".tier-pill").forEach((b) => b.classList.toggle("active", b.dataset.tier === "ALL"));
+        setActiveTier("ALL");
       }
       switchView("properties");
       selectProperty(pt.id, true, true);
@@ -3053,9 +3392,11 @@
     if (!reg || !reg.table_path) return;
     const modal = document.getElementById("modal-register");
     document.getElementById("register-title").textContent = `Our copy of the ${council} register`;
+    const safeRegSrc = safeHttpUrl(reg.source_url);
+    const safeRegUrl = safeHttpUrl(reg.register_url);
     const links = [
-      reg.source_url ? `<a href="${esc(reg.source_url)}" target="_blank" rel="noopener">Source: ${esc(registerSourceLabel(reg.source_url))} ↗</a>` : "",
-      reg.register_url ? `<a href="${esc(reg.register_url)}" target="_blank" rel="noopener">Live register ↗</a>` : "",
+      safeRegSrc ? `<a href="${esc(safeRegSrc)}" target="_blank" rel="noopener">Source: ${esc(registerSourceLabel(safeRegSrc))} ↗</a>` : "",
+      safeRegUrl ? `<a href="${esc(safeRegUrl)}" target="_blank" rel="noopener">Live register ↗</a>` : "",
     ].filter(Boolean).join(" · ");
     document.getElementById("register-note").innerHTML =
       `Copy dated ${esc(fmtDate(reg.snapshot_date))}, shown one postcode district at a time. Licence holders are shown under pseudonyms. A licence granted since then won't be here: check the live register.${links ? ` ${links}` : ""}`;
@@ -3064,7 +3405,7 @@
     document.getElementById("register-body").innerHTML = `<tr><td>Loading…</td></tr>`;
     document.getElementById("register-head").innerHTML = "";
     document.getElementById("register-count").textContent = "";
-    modal.classList.add("open");
+    openModal("modal-register");
     registerView.reg = reg;
     window.LRApi.registerIndex(reg)
       .then((idx) => {
@@ -3083,10 +3424,11 @@
 
   function loadRegisterDistrict(district) {
     const reg = registerView.reg, idx = registerView.index;
+    const seq = (registerView.reqSeq = (registerView.reqSeq || 0) + 1);
     document.getElementById("register-body").innerHTML = `<tr><td>Loading…</td></tr>`;
     window.LRApi.registerDistrict(reg, district)
       .then((shard) => {
-        if (registerView.reg !== reg) return;
+        if (registerView.reg !== reg || registerView.reqSeq !== seq) return;
         const t = { columns: idx.columns, rows: shard.rows || [] };
         registerView.table = t;
         registerView.district = district;
@@ -3123,10 +3465,7 @@
   // Close buttons and backdrop clicks for the two modals above.
   ["modal-scatter", "modal-register"].forEach((id) => {
     const el = document.getElementById(id);
-    el.addEventListener("click", (e) => { if (e.target === el || e.target.closest("[data-close-modal]")) el.classList.remove("open"); });
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") ["modal-scatter", "modal-register"].forEach((id) => document.getElementById(id).classList.remove("open"));
+    el.addEventListener("click", (e) => { if (e.target === el || e.target.closest("[data-close-modal]")) closeModal(id); });
   });
 
   document.querySelectorAll(".nav-tab").forEach((btn) => {
@@ -3137,8 +3476,7 @@
   });
   document.querySelectorAll(".tier-pill").forEach((pill) => {
     pill.addEventListener("click", () => {
-      state.tier = pill.dataset.tier;
-      document.querySelectorAll(".tier-pill").forEach((x) => x.classList.toggle("active", x === pill));
+      setActiveTier(pill.dataset.tier);
       renderPropertiesView();
     });
   });
@@ -3152,7 +3490,7 @@
   document.getElementById("chk-saved-only").addEventListener("change", (e) => { state.savedOnly = e.target.checked; renderPropertiesView(); });
 
   document.getElementById("btn-reset-filters").addEventListener("click", () => {
-    state.tier = "ALL";
+    setActiveTier("ALL");
     state.search = "";
     state.council = "ALL";
     state.rule = "ALL";
@@ -3167,29 +3505,29 @@
     document.getElementById("chk-sv-only").checked = false;
     document.getElementById("chk-sv-checked").checked = false;
     document.getElementById("chk-saved-only").checked = false;
-    document.querySelectorAll(".tier-pill").forEach((b) => b.classList.toggle("active", b.dataset.tier === "ALL"));
     renderPropertiesView();
   });
 
   document.getElementById("input-landlord-search").addEventListener("input", renderLandlordsView);
   document.getElementById("chk-multi-council").addEventListener("change", renderLandlordsView);
 
-  document.getElementById("btn-open-method").addEventListener("click", () => document.getElementById("modal-method").classList.add("open"));
-  document.getElementById("btn-close-method").addEventListener("click", () => document.getElementById("modal-method").classList.remove("open"));
-  document.getElementById("btn-close-report").addEventListener("click", () => document.getElementById("modal-report").classList.remove("open"));
+  document.getElementById("btn-open-method").addEventListener("click", () => openModal("modal-method"));
+  document.getElementById("btn-close-method").addEventListener("click", () => closeModal("modal-method"));
+  document.getElementById("btn-close-report").addEventListener("click", () => closeModal("modal-report"));
   document.getElementById("modal-report").addEventListener("click", (e) => {
-    if (e.target === e.currentTarget) document.getElementById("modal-report").classList.remove("open");
+    if (e.target === e.currentTarget) closeModal("modal-report");
   });
-  document.getElementById("btn-close-lightbox").addEventListener("click", () => document.getElementById("modal-lightbox").classList.remove("open"));
+  document.getElementById("btn-close-lightbox").addEventListener("click", () => closeModal("modal-lightbox"));
   document.getElementById("modal-lightbox").addEventListener("click", (e) => {
-    if (e.target === e.currentTarget) document.getElementById("modal-lightbox").classList.remove("open");
+    if (e.target === e.currentTarget) closeModal("modal-lightbox");
   });
   document.getElementById("modal-method").addEventListener("click", (e) => {
-    if (e.target === e.currentTarget) document.getElementById("modal-method").classList.remove("open");
+    if (e.target === e.currentTarget) closeModal("modal-method");
   });
   document.getElementById("btn-copy-report").addEventListener("click", () => {
+    const copyBtn = document.getElementById("btn-copy-report");
     const txt = document.getElementById("report-textarea").value;
-    if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => showToast("Report copied to clipboard.")).catch(() => {});
+    copyText(txt, copyBtn.dataset.mode === "correction" ? "Correction text copied to clipboard." : "Report copied to clipboard.");
   });
   document.getElementById("btn-dismiss-banner").addEventListener("click", () => document.getElementById("deep-link-banner").classList.add("hidden"));
 

@@ -328,7 +328,7 @@ def required_licences(
             min_occ = d.min_occupants or 3
             min_hh = d.min_households or 2
             if occupants >= min_occ and (households or 0) >= min_hh:
-                geo_confidence = 0.95 if d.boundary is not None else (0.9 if (d.postcode_outward or d.wards) else 0.75)
+                geo_confidence = 0.95 if d.boundary else (0.9 if (d.postcode_outward or d.wards) else 0.75)
                 out.append(
                     Requirement(
                         scheme=SchemeType.ADDITIONAL,

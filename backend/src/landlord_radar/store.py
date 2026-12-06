@@ -116,6 +116,7 @@ CREATE TABLE IF NOT EXISTS listings (
     landlord_id TEXT,
     lat DOUBLE,
     lng DOUBLE,
+    raw_html_sha256 TEXT,
     loaded_at TIMESTAMP DEFAULT current_timestamp,
     PRIMARY KEY (listing_id, seen)
 );
@@ -445,6 +446,7 @@ _MIGRATIONS = [
     "ALTER TABLE listings ADD COLUMN IF NOT EXISTS lng DOUBLE",
     "ALTER TABLE listings ADD COLUMN IF NOT EXISTS street_pin_m DOUBLE",
     "ALTER TABLE listings ADD COLUMN IF NOT EXISTS street_repaired_from TEXT",
+    "ALTER TABLE listings ADD COLUMN IF NOT EXISTS raw_html_sha256 TEXT",
     "ALTER TABLE licences ADD COLUMN IF NOT EXISTS uprn TEXT",
     # Which Street View image matched ('pin_target' or 'street_sweep'), and what the
     # council register and EPC records say about the matched door.
@@ -518,6 +520,7 @@ def _listing_row(listing: Listing) -> dict:
         "lng": listing.lng,
         "street_pin_m": listing.street_pin_m,
         "street_repaired_from": listing.street_repaired_from,
+        "raw_html_sha256": listing.raw_html_sha256,
     }
 
 
@@ -580,7 +583,7 @@ _LISTING_UPDATE_COLS = [
     "postcode_outward", "postcode_inward", "building_name", "address_raw",
     "bedrooms", "max_tenants", "tenure", "rent_pcm", "deposit",
     "property_type", "epc_band", "description", "agent", "agent_phone", "url",
-    "landlord_id", "lat", "lng", "street_pin_m", "street_repaired_from",
+    "landlord_id", "lat", "lng", "street_pin_m", "street_repaired_from", "raw_html_sha256",
 ]
 
 

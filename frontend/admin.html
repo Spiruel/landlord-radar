@@ -316,8 +316,22 @@
         .catch(() => { document.getElementById("bm-note").textContent = "(couldn't build the bookmarklet here; use the extension)"; });
 
       const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      const safeHttpUrl = (u) => {
+        const s = String(u ?? "").trim();
+        return /^https?:\/\//i.test(s) ? s : "";
+      };
       const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-      const fmt = (d) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+      const fmt = (d) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+      const utcDayMs = (iso) => {
+        const clean = String(iso ?? "").slice(0, 10);
+        const parts = clean.split("-").map(Number);
+        if (parts.length !== 3 || parts.some(Number.isNaN)) return NaN;
+        return Date.UTC(parts[0], parts[1] - 1, parts[2]);
+      };
+      const todayUtcMs = () => {
+        const now = new Date();
+        return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+      };
       const AUTO_SET = new Set(AUTO.map((a) => a.council));
       const emailFor = (council) => `Subject: Request for a copy of the HMO licensing register (Housing Act 2004 s.232)
 
@@ -345,11 +359,12 @@ Kind regards,
       function freshness(council) {
         const r = regs[council];
         if (!r) return { cls: "missing", label: "Not loaded yet", rank: 1, urgent: false };
-        const snap = new Date(r.snapshot_date);
-        const left = Math.floor((snap.getTime() + 180 * 86400000 - Date.now()) / 86400000);
+        const snapMs = utcDayMs(r.snapshot_date);
+        if (Number.isNaN(snapMs)) return { cls: "missing", label: "Date unknown", rank: 1, urgent: false };
+        const left = Math.round((snapMs + 180 * 86400000 - todayUtcMs()) / 86400000);
         if (left < 0) return { cls: "stale", label: `Paused ${-left}d ago`, rank: 0, urgent: true, left };
         if (left <= 45) return { cls: "aging", label: `Pauses in ${left}d`, rank: 0.5, urgent: true, left };
-        return { cls: "fresh", label: `OK until ${fmt(new Date(snap.getTime() + 180 * 86400000))}`, rank: 2, urgent: false, left };
+        return { cls: "fresh", label: `OK until ${fmt(new Date(snapMs + 180 * 86400000))}`, rank: 2, urgent: false, left };
       }
 
       function render() {
@@ -364,8 +379,8 @@ Kind regards,
               <div class="chips"><span class="chip ${m.f.cls}">${esc(m.f.label)}</span><span class="chip">${m.method === "download" ? "Download" : (m.method === "collect" ? "Collect in browser" : "Request")} · ${esc(m.format)}</span></div></div>
             <div class="why">${esc(m.why)}</div>
             <ol>${m.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
-            ${m.links.length ? `<div class="label">${m.method === "download" ? "Download from" : (m.method === "collect" ? "Open the register" : "Register")}</div><div class="links">${m.links.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\//, ""))} ↗</a>`).join("")}</div>` : ""}
-            ${m.last ? `<div class="label">Current copy came from</div><div class="links"><a href="${esc(m.last)}" target="_blank" rel="noopener">WhatDoTheyKnow reply ↗</a></div>` : ""}
+            ${m.links.length ? `<div class="label">${m.method === "download" ? "Download from" : (m.method === "collect" ? "Open the register" : "Register")}</div><div class="links">${m.links.map((u) => safeHttpUrl(u)).filter(Boolean).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\//, ""))} ↗</a>`).join("")}</div>` : ""}
+            ${safeHttpUrl(m.last) ? `<div class="label">Current copy came from</div><div class="links"><a href="${esc(safeHttpUrl(m.last))}" target="_blank" rel="noopener">WhatDoTheyKnow reply ↗</a></div>` : ""}
             <div class="label">Save files to</div>
             <div class="cmd"><code>${esc(m.folder)}</code><button class="btn btn-sm" data-copy-text="${esc(m.folder)}">Copy</button></div>
             <div class="actions">
@@ -394,12 +409,14 @@ Kind regards,
       window.LRApi.index().then((data) => {
         regs = Object.fromEntries((data.registers || []).map((r) => [r.council, r]));
         render();
-        const today = new Date();
+        const nowUtc = todayUtcMs();
         const rows = (data.registers || []).map((r) => {
-          const snap = new Date(r.snapshot_date);
-          const age = Math.floor((today - snap) / 86400000);
-          const pause = new Date(snap.getTime() + 180 * 86400000);
-          const left = Math.floor((pause - today) / 86400000);
+          const snapMs = utcDayMs(r.snapshot_date);
+          const snap = new Date(snapMs);
+          const age = Math.max(0, Math.round((nowUtc - snapMs) / 86400000));
+          const pauseMs = snapMs + 180 * 86400000;
+          const pause = new Date(pauseMs);
+          const left = Math.round((pauseMs - nowUtc) / 86400000);
           const cls = left < 0 ? "stale" : (left <= 45 ? "aging" : "fresh");
           const label = left < 0 ? `Paused ${-left}d ago` : `${fmt(pause)} (${left}d)`;
           return { council: r.council, snap, age, cls, label, left };

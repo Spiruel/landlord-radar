@@ -8,7 +8,7 @@ $$P(\text{joint}) = P(\text{identity}) \times P(\text{breach}) \times F_{\text{f
 
 * **$P(\text{identity})$:** Probability that the advertised property maps to a specific non-compliant address (or that all compatible homes on an unambiguously matched street fail the same criterion).
 * **$P(\text{breach})$:** Probability that the rule is breached conditional on the address being identified (accounting for room/sharer heuristics, selective vs. Part 2 HMO scheme rules, register completeness against MHCLG LAHS returns, temporal continuity, and address-matching miss rates).
-* **$F_{\text{freshness}}$:** Continuous temporal survival probability (`still_unlicensed`) pricing expected licence grants between the register snapshot date and advert observation date; hard-pauses to `0.0` at 180 days.
+* **$F_{\text{freshness}}$:** Continuous temporal survival probability (`still_unlicensed`) pricing expected licence grants between the register effective issue date and advert observation or future tenancy start date; hard-pauses to `0.0` once snapshot age exceeds 180 days or effective date age exceeds 365 days.
 
 A finding on identity never alters $P(\text{breach})$, and advert-text severity never inflates $P(\text{identity})$.
 
@@ -23,7 +23,7 @@ A finding on identity never alters $P(\text{breach})$, and advert-text severity 
    * The `confirmed_zero_licence` subset is tracked as an orthogonal diagnostic verifying confirmed-door register negatives.
 4. **Frontage Verification (`streetview.py` + `vision_calibration/`):**
    * Exterior advert photos are compared against candidate house Street View imagery using CLIP + DINOv2 + homography-filtered local patches and optional door-number OCR.
-   * Multi-house terrace runs (`view_set`) propagate photo probability mass across adjacent buildings and weight licensed candidates by fitted `r` before updating `p_identity`. Refuted wrong-door matches (`refuted_wrong_uprn`) block candidate resurrection and zero out door-scoped findings.
+   * Multi-house terrace runs (`view_set` and `candidate_cluster`) weight licensed neighbours by fitted `r` and update via the exact Law of Total Probability (`_view_set_posterior`) bounded by street confidence. Refuted wrong-door matches (`refuted_wrong_uprn`) block candidate resurrection and zero out door-scoped findings.
 
 ## 3. Tiering & Credible Intervals
 

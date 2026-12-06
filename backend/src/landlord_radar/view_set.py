@@ -314,7 +314,7 @@ def view_set(
         if nb["door"] is None and role != "next":
             # Name an unnumbered building only when the gap to the next numbered one leaves no doubt.
             k = next((i for i, b in enumerate(run) if b["door"] is not None), None)
-            if k is not None:
+            if k is not None and ((role == "lower" and run[k]["door"] < door) or (role == "higher" and run[k]["door"] > door)):
                 gap = abs(run[k]["door"] - door) // step - 1
                 if gap == k and all(b["door"] is None for b in run[:k]):
                     nb["door"] = door - step if role == "lower" else door + step
@@ -461,5 +461,9 @@ def refresh_candidate_licences(
     cl = info.get("cluster") or {}
     run = {d for d in cl.get("doors") or []}
     if cl:
-        cl["any_licensed"] = any(c["licensed"] for c in cands if c.get("door") in run)
+        cl_sk = cl.get("street_key")
+        cl["any_licensed"] = any(
+            c["licensed"] for c in cands
+            if c.get("door") in run and (not cl_sk or c.get("street_key") == cl_sk)
+        )
     sv["candidate_cluster"] = json.dumps(info)

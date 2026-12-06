@@ -96,14 +96,15 @@ def test_licence_finding_keeps_full_confidence_when_no_house_in_frame_is_license
     from landlord_radar.calibration import view_set_identity
 
     p, note = view_set_identity(_frame(), p_conf=0.95, kind="no_licence_selective", scope="licence")
-    assert p == 0.95 and "Neither holds a council licence" in note
+    assert p == 0.95 and "Neither neighbour holds a council licence" in note
 
 
 def test_licensed_neighbour_takes_its_share_off():
     from landlord_radar.calibration import view_set_identity, view_set_shares
+    from landlord_radar.street_identity import fitted_r
 
     sv = _frame(licensed=(False, False, True))
-    share85 = view_set_shares(sv)[2][1]
+    share85 = view_set_shares(sv, licensed_prior_weight=fitted_r())[2][1]
     p, note = view_set_identity(sv, p_conf=0.95, kind="no_licence_selective", scope="licence")
     assert abs(p - 0.95 * (1 - share85)) < 1e-3 and "85 Empress Road holds a council licence" in note
 

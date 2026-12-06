@@ -302,12 +302,16 @@ class Desk:
     def publish(self) -> Job | None:
         script = (
             "set -e; "
-            "python3 scripts/check_public_hygiene.py; "
+            "branch=$(git rev-parse --abbrev-ref HEAD); "
+            "if [ \"$branch\" != \"master\" ]; then echo \"On branch '$branch'; switch to master before publishing.\" >&2; exit 1; fi; "
+            "uv run python scripts/run_placebos.py --strict; "
+            "uv run python scripts/run_audits.py --strict; "
+            "uv run python scripts/check_public_hygiene.py; "
             "cd ..; "
             "git add frontend/api frontend/sv_assets frontend/audits.json backend/data/registers_manifest.yaml; "
             "if git diff --cached --quiet; then echo 'Nothing new to publish.'; exit 0; fi; "
             "git commit -q -m 'chore(data): rebuild with refreshed council registers'; "
-            "git push origin HEAD:master; git log --oneline -1"
+            "git push origin master; git log --oneline -1"
         )
         return self._start("Publish", ["bash", "-c", script], self.backend)
 

@@ -101,5 +101,6 @@ def still_unlicensed(council: str | None, snapshot: dt.date | None, seen: dt.dat
     if seen is None or snapshot is None:
         return 1.0, 0.0, c
     eff = dt.date.fromisoformat(c["effective_date"]) if c.get("effective_date") else snapshot
+    eff = min(eff, snapshot)
     months = max(0.0, (seen - eff).days / DAYS_PER_MONTH)
     return round(math.exp(-float(h) * months), 4), round(months, 2), c

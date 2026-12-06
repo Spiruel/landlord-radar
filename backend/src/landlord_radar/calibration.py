@@ -20,7 +20,9 @@ from typing import Any
 
 from uidgen.data import adjectives as _UIDGEN_ADJECTIVES, nouns as _UIDGEN_NOUNS
 
-from landlord_radar.constants import NATIONAL_UNLICENSED_SHARE, REGISTER_MAX_AGE_DAYS, p_unlicensed_given_not_found
+from landlord_radar.constants import (
+    NATIONAL_UNLICENSED_SHARE, REGISTER_MAX_AGE_DAYS, REGISTER_MAX_EFFECTIVE_AGE_DAYS, p_unlicensed_given_not_found,
+)
 from landlord_radar.normalise import display_address, display_street, normalise_address
 from landlord_radar.identity_fit import identity_bounds, identity_cap
 from landlord_radar.register_staleness import still_unlicensed
@@ -70,44 +72,44 @@ RULE_CATALOG: dict[str, dict[str, str]] = {
         "category": "statutory",
         "family": "licence",
         "scope": "licence",
-        "label": "Unlicensed Large HMO (5+ Sharers)",
+        "label": "Unlicensed Large Shared House (HMO, 5+ People)",
         "statute": "Housing Act 2004, Part 2 s.72",
         "plain_desc": (
-            "Shared homes for 5+ people from 2+ households require a Mandatory HMO Licence. "
-            "No valid licence was found on the council register."
+            "Any shared home for five or more people from two or more households requires a mandatory council licence. "
+            "We found no valid licence for this property on the council's register."
         ),
     },
     "no_licence_additional": {
         "category": "statutory",
         "family": "licence",
         "scope": "licence",
-        "label": "Unlicensed HMO (3–4 Sharers)",
+        "label": "Unlicensed Shared House (HMO, 3–4 People)",
         "statute": "Housing Act 2004, Part 2 s.72",
         "plain_desc": (
-            "This council operates an Additional Licensing scheme covering 3–4 person shared homes. "
-            "No valid licence was found."
+            "This council requires an additional licence for smaller shared homes of three or four people. "
+            "We found no valid licence for this property on the council's register."
         ),
     },
     "no_licence_selective": {
         "category": "statutory",
         "family": "licence",
         "scope": "licence",
-        "label": "Unlicensed Rental (Selective Zone)",
+        "label": "Unlicensed Private Rental (Selective Area)",
         "statute": "Housing Act 2004, Part 3 s.95",
         "plain_desc": (
-            "This property lies in a Selective Licensing designation where private rentals require "
-            "a council licence. No matching licence was found."
+            "All private rentals in this designated zone must hold a council selective licence. "
+            "We found no valid licence for this property on the council's register."
         ),
     },
     "mees_breach": {
         "category": "statutory",
         "family": "mees",
         "scope": "door",
-        "label": "Cold Home (EPC Band F/G)",
+        "label": "Cold Home (Energy Rating Band F or G)",
         "statute": "Energy Efficiency (Private Rented Property) Regs 2015, reg.23",
         "plain_desc": (
-            "Private rentals must reach at least EPC Band E unless a valid exemption is registered "
-            "on the GOV.UK PRS Exemptions Register."
+            "Landlords cannot legally let homes rated Band F or G unless they register a valid exemption. "
+            "Official government records show an F or G energy certificate and no matching exemption."
         ),
     },
     "discriminatory_terms": {
@@ -117,9 +119,8 @@ RULE_CATALOG: dict[str, dict[str, str]] = {
         "label": "Blanket Ban on Tenants on Benefits or with Children",
         "statute": "Renters' Rights Act 2025 ss.33-34 (from 1 May 2026); Equality Act 2010, s.19 before",
         "plain_desc": (
-            "Advert text refuses tenants on benefits ('No DSS') or with children. From 1 May 2026 the "
-            "Renters' Rights Act bans both (civil penalty up to £7,000); before then courts had ruled "
-            "blanket benefit bans unlawful indirect discrimination."
+            "The advert refuses tenants claiming benefits or families with children. "
+            "The Renters' Rights Act bans these blanket refusals from 1 May 2026."
         ),
     },
     "rental_bidding": {
@@ -129,9 +130,8 @@ RULE_CATALOG: dict[str, dict[str, str]] = {
         "label": "Invites Offers Above the Rent",
         "statute": "Renters' Rights Act 2025 s.56(3)(a) (from 1 May 2026)",
         "plain_desc": (
-            "The advert invites offers above its stated rent ('offers over', 'best offer'). From 1 May "
-            "2026 landlords and agents must state one rent and not invite or accept more (civil penalty "
-            "up to £7,000, s.57)."
+            "The advert asks tenants to bid above the stated monthly rent. "
+            "From 1 May 2026, landlords and agents must advertise one fixed rent."
         ),
     },
     "rent_in_advance": {
@@ -141,61 +141,63 @@ RULE_CATALOG: dict[str, dict[str, str]] = {
         "label": "Asks for Months of Rent Up Front",
         "statute": "Renters' Rights Act 2025 ss.8-9 (from 1 May 2026)",
         "plain_desc": (
-            "The advert asks for several months' rent before the tenancy. From 1 May 2026 rent paid "
-            "before the tenancy is a prohibited payment under the Tenant Fees Act 2019, and terms making "
-            "rent due in advance have no effect."
+            "The advert asks the tenant to pay several months of rent before moving in. "
+            "From 1 May 2026, demanding advance rent before a tenancy starts is prohibited."
         ),
     },
     "lapsed_licence": {
         "category": "statutory",
         "family": "licence_condition",
         "scope": "door",
-        "label": "Expired HMO Licence",
+        "label": "Expired Shared House (HMO) Licence",
         "statute": "Housing Act 2004, Part 2 s.72",
         "plain_desc": (
-            "The council register shows an expired HMO licence for this address without a recorded renewal."
+            "The council register shows an expired shared house licence for this address. "
+            "No renewal appears in our copy of the register."
         ),
     },
     "over_occupancy": {
         "category": "statutory",
         "family": "licence_condition",
         "scope": "door",
-        "label": "Over Licensed Occupancy Cap",
+        "label": "More Bedrooms Advertised Than Licence Allows",
         "statute": "Housing Act 2004, s.72(2)",
         "plain_desc": (
-            "Advertised bedrooms/occupants exceed the permitted maximum recorded on the property's HMO licence."
+            "The advert offers more bedrooms than the property's council licence permits. "
+            "Letting a house to more people than its licence allows is a breach."
         ),
     },
     "room_count_inflation": {
         "category": "indicative",
         "family": "indicative_room",
         "scope": "door",
-        "label": "Bedrooms Exceed EPC / <6.51 m² Risk",
+        "label": "More Bedrooms Than Energy Certificate Shows",
         "statute": "Licensing of HMOs (Mandatory Conditions) Regs 2018",
         "plain_desc": (
-            "Advert lists more bedrooms than the official EPC records as habitable rooms, "
-            "or floor area per bedroom suggests rooms below the 6.51 m² minimum for licensed HMOs."
+            "The advert lists more bedrooms than the official energy certificate records as habitable rooms. "
+            "It can also flag tight floor space below the 6.51 m² legal minimum per adult."
         ),
     },
     "undersized_room_indicator": {
         "category": "indicative",
         "family": "indicative_room",
         "scope": "advert",
-        "label": "Sub-Market Room Price (<6.51 m² Risk)",
+        "label": "Unusually Cheap Room Rent (Small Room Risk)",
         "statute": "Licensing of HMOs (Mandatory Conditions) Regs 2018",
         "plain_desc": (
-            "Rent is below 55% of the local postcode room median, an empirical marker for a partitioned box room."
+            "The room rent is below 55% of the local postcode median. "
+            "Low rent is a warning sign of a partitioned box room, though not a measurement."
         ),
     },
     "shadow_hmo_indicator": {
         "category": "indicative",
         "family": "indicative_evasion",
         "scope": "advert",
-        "label": "Shadow HMO Evasion Signature",
+        "label": "Hidden Shared House Pattern",
         "statute": "Housing Act 2004, Parts 2–3 (Evasion Risk)",
         "plain_desc": (
-            "Multi-factor risk signal combining single-room price distortion, compressed floor area "
-            "(<11 m²/bed), hidden exterior, and communal amenities."
+            "The advert matches pricing and layout patterns often seen in unlicensed shared homes. "
+            "We treat this as an investigative lead rather than proof of a breach."
         ),
     },
 }
@@ -259,6 +261,13 @@ TIER_META: dict[str, dict[str, str]] = {
 
 _SWEEP_CHECKED_RE = re.compile(r"Checked all (\d+) building", re.IGNORECASE)
 _SWEEP_COMPLIANT_RE = re.compile(r"(\d+) address\(es\) on this street (?:satisfy|could clear)", re.IGNORECASE)
+
+
+def _n_live_kinds(flags: list[dict[str, Any]]) -> int:
+    """Distinct finding kinds that actually score: not paused, not advisory, above zero."""
+    return len({f.get("kind") for f in flags
+                if f.get("status") != "paused" and not f.get("advisory_only")
+                and f.get("category") != "advisory" and (f.get("p_joint") or 0) > 0})
 
 
 def _clamp(val: float, lo: float, hi: float) -> float:
@@ -391,18 +400,16 @@ def _door_range_label(cluster: dict[str, Any]) -> str:
     return f"{span} {street}".strip()
 
 
-def view_set_shares(sv: dict[str, Any]) -> list[tuple[dict[str, Any], float]] | None:
+def view_set_shares(
+    sv: dict[str, Any], *, licensed_prior_weight: float = 1.0,
+) -> list[tuple[dict[str, Any], float]] | None:
     """Probability that the let is each house in the confirmed match's view set.
 
     The shares come from the Street View sweep's photo-match posterior (fitted on the
-    blind test), renormalised over the houses in view. A neighbour the sweep didn't view
-    can't be told apart from the matched house by the photo, so it gets the matched
-    house's weight.
-
-    A house number read in the advert puts the matched house in the frame, but not
-    which of the houses in the frame is let: a photo of two front doors can show the
-    number of either. With nothing yet to measure how often the number is on the let's
-    own door, it doesn't shift the shares within the frame.
+    blind test), renormalised over the houses in view, optionally weighted by
+    `licensed_prior_weight` (fitted `r`) on licensed houses. A neighbour the sweep
+    didn't view can't be told apart from the matched house by the photo, so it gets
+    the matched house's weight.
     """
     vs = sv.get("view_set") or {}
     houses = vs.get("houses") or []
@@ -414,6 +421,10 @@ def view_set_shares(sv: dict[str, Any]) -> list[tuple[dict[str, Any], float]] | 
         w = [1.0 for _ in houses]
     else:
         w = [float(h["vision_share"]) if h.get("vision_share") is not None else float(w_match) for h in houses]
+    if licensed_prior_weight > 1.0:
+        for i, h in enumerate(houses):
+            if h.get("licensed") is True:
+                w[i] *= float(licensed_prior_weight)
     z = sum(w) or 1.0
     return [(h, x / z) for h, x in zip(houses, w)]
 
@@ -439,9 +450,9 @@ def matched_licence_over_occupancy(p: dict[str, Any]) -> dict[str, Any] | None:
         return None
     house = sv.get("sv_reverse_address") or "the matched house"
     return {"p_breach": t[4], "note": (
-        f"Street View matched the advert to {house}, which is licensed for {t[2]} {t[3]}; "
-        f"the advert offers {t[1]} bedrooms. A bedroom count is a weak proxy for people, "
-        "so this is a lead for the council to check, not a measured breach.")}
+        f"Street View matched the advert to {house}. That house is licensed for {t[2]} {t[3]}, "
+        f"while the advert offers {t[1]} bedrooms. Bedroom count is only an indirect guide to occupancy, "
+        "so this is a lead for the council to check rather than a confirmed breach.")}
 
 
 def _confirmed_house_licensed(sv: dict[str, Any]) -> bool:
@@ -477,7 +488,7 @@ def view_set_identity(sv: dict[str, Any], *, p_conf: float, kind: str, scope: st
     p_conf, the chance that the let is one of the houses in view, stays the ceiling, so
     the maximum is reached only when every house in view fails the test.
     """
-    pairs = view_set_shares(sv)
+    pairs = view_set_shares(sv, licensed_prior_weight=fitted_r() if scope == "licence" else 1.0)
     if not pairs or len(pairs) < 2:
         return None
 
@@ -505,25 +516,28 @@ def view_set_identity(sv: dict[str, Any], *, p_conf: float, kind: str, scope: st
     against = [(h, x) for h, x in pairs if not holds(h)]
     if not against:
         if scope == "licence":
-            test = "Neither holds a council licence" if len(nbrs) == 2 else "It doesn't hold a council licence either"
+            test = "Neither neighbour holds a council licence." if len(nbrs) == 2 else "That neighbour does not hold a council licence either."
         else:
-            test = "Both have an EPC of band F or G too" if len(nbrs) == 2 else "It has an EPC of band F or G too"
+            test = "Both neighbours also have a Band F or G energy certificate." if len(nbrs) == 2 else "That neighbour also has a Band F or G energy certificate."
         houses = "houses next door" if len(nbrs) == 2 else "house next door"
-        note = (f"The advert photo may also show the {houses} ({names}). {test}, "
-                "so the finding holds whichever of them it is.")
+        note = (f"The advert photo may also include the {houses} ({names}). "
+                f"{test} The finding holds whichever house is let.")
     else:
         bits = []
         for h, x in against:
             st = holds(h)
             why = ("holds a council licence" if scope == "licence" and h.get("licensed")
-                   else "has no address on record to check against the licence register"
+                   else "has no address on record to check against the register"
                    if scope == "licence" and h.get("licensed") is None
-                   else "has an EPC of band E or better" if st is False
-                   else "has no EPC record to check" if kind == "mees_breach"
-                   else "hasn't had its own records checked")
-            bits.append(f"{_disp(h)} {why} ({x:.0%} chance the let is that house)")
-        note = ("The advert photo may also show the house next door. " + "; ".join(bits)
-                + ", so the finding is less certain than the match alone suggests.")
+                   else "has an energy rating of Band E or better" if st is False
+                   else "has no energy certificate on record" if kind == "mees_breach"
+                   else "has not had its own records checked")
+            bits.append(f"{_disp(h)} {why}, with an estimated {x:.0%} chance of being the advertised home")
+        note_body = ". ".join(bits)
+        if note_body:
+            note_body = note_body[0].upper() + note_body[1:]
+        note = ("The advert photo may also include the house next door. " + note_body
+                + ". This uncertainty reduces confidence in the finding.")
     return round(p, 4), note
 
 
@@ -564,12 +578,13 @@ def vision_cluster_identity(
         return None
     m = _clamp(float(p_in_set), 0.0, 1.0) * mass
     p_new = min(CLUSTER_P_MAX, m + (1.0 - m) * _clamp(float(p_old), 0.0, 1.0))
-    what = "holds a council licence" if requirement == "unlicensed" else "has an EPC of band E or better"
+    what = "holds a council licence" if requirement == "unlicensed" else "has an energy rating of Band E or better"
     houses = "this house" if len(doors) == 1 else f"these {len(doors)} houses"
     note = (
-        f"Street View narrows the advert photo to {_door_range_label(c)} "
-        f"({mass:.0%} of the photo-match probability across {n} houses checked). None of {houses} {what}, "
-        "so the finding holds whichever of them it is. Only a single-house match would raise this further."
+        f"Street View narrowed the advert photo to {_door_range_label(c)}. "
+        f"Those houses carry {mass:.0%} of the model's match weight across {n} houses checked. "
+        f"None of {houses} {what}, so the finding applies across them. "
+        "Only a single-house match could raise this estimate further."
     )
     return round(p_new, 4), note
 
@@ -579,27 +594,27 @@ def _view_set_posterior(sv: dict[str, Any], *, p_old: float, p_known: float,
     """vision_posterior_identity with m, the chance the home is among the houses viewed,
     measured rather than assumed: p_known (the street, or the house, is right) times the
     share of adverts whose house their own photos show to be in the viewed set
-    (street_identity.fitted_view_set). p is linear in m, so the lower of the two results
-    at the interval's ends is the one that favours the landlord."""
+    (street_identity.fitted_view_set). p is linear in v_in_set, so the lower of the two
+    results at the interval's ends is the one that favours the landlord."""
     lo, _, hi = fitted_view_set()
-    outs = [vision_posterior_identity(sv, p_old=p_old, p_in_set=p_known * m,
-                                      requirement=requirement, licensed_prior_weight=licensed_prior_weight)
-            for m in (lo, hi)]
+    outs = [vision_posterior_identity(sv, p_old=p_old, p_in_set=p_known * v,
+                                      requirement=requirement, licensed_prior_weight=licensed_prior_weight,
+                                      v_in_set=v)
+            for v in (lo, hi)]
     outs = [o for o in outs if o is not None]
     return min(outs, key=lambda o: o[0]) if outs else None
 
 
 def vision_posterior_identity(
     sv: dict[str, Any], *, p_old: float, p_in_set: float, requirement: str,
-    licensed_prior_weight: float = 1.0,
+    licensed_prior_weight: float = 1.0, v_in_set: float | None = None,
 ) -> tuple[float, str] | None:
     """Identity from Street View's photo-match probabilities over every house it viewed.
 
     Street View often can't pick one house out of a terrace, but it does give each
     viewed house a probability of being the one in the advert photo (the vision
-    posterior, fitted on the blind test). For unlicensed checks, licensed candidates are
-    weighted by `licensed_prior_weight` (fitted `r`) so common unlicensed houses on mixed
-    streets do not receive an uninformative uniform-prior boost.
+    posterior, fitted on the blind test). When `v_in_set` is given, updates via the
+    exact Law of Total Probability so P(unlicensed) cannot exceed P(right street).
     """
     raw = sv.get("candidate_cluster")
     if not raw:
@@ -626,15 +641,17 @@ def vision_posterior_identity(
     total = sum(prior_w(c) for c in cands) or 1.0
     q = sum(prior_w(c) for c in cands if holds(c)) / total
     m = _clamp(float(p_in_set), 0.0, 1.0)
-    p_new = min(CLUSTER_P_MAX, m * q + (1.0 - m) * _clamp(float(p_old), 0.0, 1.0))
+    rem = 1.0 - (_clamp(float(v_in_set), 0.0, 1.0) if v_in_set is not None else m)
+    p_new = min(CLUSTER_P_MAX, m * q + rem * _clamp(float(p_old), 0.0, 1.0))
     run = vision_cluster_identity(sv, p_old=p_old, p_in_set=p_in_set, requirement=requirement)
     if run is not None and p_new >= p_old:
         note = run[1]  # "Street View narrows the advert photo to ..." (the published door run)
     else:
-        what = "no council licence" if requirement == "unlicensed" else "an EPC of band F or G"
-        other = "hold a council licence" if requirement == "unlicensed" else "have an EPC of band E or better"
-        note = (f"Street View compared the advert photo with {len(cands)} houses on the street: {q:.0%} of the "
-                f"photo-match probability falls on houses with {what}, and {1 - q:.0%} on houses that {other}.")
+        what = "no council licence" if requirement == "unlicensed" else "a Band F or G energy rating"
+        other = "hold a council licence" if requirement == "unlicensed" else "hold a Band E or better energy rating"
+        note = (f"Street View compared the advert photo against {len(cands)} houses on the street. "
+                f"Houses with {what} account for {q:.0%} of the visual match weight, while {1 - q:.0%} "
+                f"falls on houses that {other}.")
     return round(p_new, 4), note
 
 
@@ -809,6 +826,15 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
         p["street_alternative_status"] = "neutral"
         p["street_alternative_label"] = "No Street Buildings Indexed"
 
+    has_advert_door = bool(re.match(r"^\s*\d+[a-z]?\b", str(p.get("address") or "")))
+    street_unreliable = (
+        not has_advert_door
+        and street_alt == "neutral"
+        and p.get("street_alternative_label") in (
+            "Map Pin Disagrees With The Street", "Street Not Found In This District", "No Street Buildings Indexed"
+        )
+    )
+
     freshness_factor, register_status = register_freshness_survival(
         council,
         p.get("register_snapshot_date"),
@@ -821,29 +847,71 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
     # use is still paused (register_status), whatever the advert's date.
     absent_survival, absent_months, absent_fit = 1.0, 0.0, {}
     horizon_d, starts_later = None, False
+    audit_d: dt.date | None = None
+    try:
+        audit_d = dt.date.fromisoformat(str(audit_date)[:10]) if audit_date else None
+    except ValueError:
+        audit_d = None
     try:
         snap_d = dt.date.fromisoformat(str(p.get("register_snapshot_date"))[:10]) if p.get("register_snapshot_date") else None
         seen_raw = p.get("advert_first_seen") or p.get("advert_last_seen")
         seen_d = dt.date.fromisoformat(str(seen_raw)[:10]) if seen_raw else None
+        last_seen_raw = p.get("advert_last_seen") or p.get("advert_first_seen")
+        last_seen_d = dt.date.fromisoformat(str(last_seen_raw)[:10]) if last_seen_raw else seen_d
         # A let advertised months ahead (a July student let seen in November) breaches
-        # only if the house is still unlicensed when it starts: price the gap to then.
+        # only if the house is still unlicensed when it starts: compare against last_seen
+        # because "Available From: Today" is stamped as last_seen on scrape.
         start_d = dt.date.fromisoformat(str(p["advert_available_from"])[:10]) if p.get("advert_available_from") else None
-        if start_d and seen_d and start_d > seen_d:
+        if start_d and last_seen_d and start_d > last_seen_d:
             horizon_d, starts_later = start_d, True
         absent_survival, absent_months, absent_fit = still_unlicensed(council, snap_d, horizon_d or seen_d)
     except ValueError:
         pass
-    absence_freshness = 0.0 if register_status in ("missing", "stale") else absent_survival
-    absence_note = (
-        f"Our copy of the {council} register reflects licences issued up to about "
-        f"{absent_fit.get('effective_date') or str(p.get('register_snapshot_date'))[:10]}; "
-        + (f"the let starts on {horizon_d.isoformat()}, " if starts_later else "the advert was first seen ")
-        + f"{absent_months:.1f} months later. At the rate this council grants licences, the chance a home "
-        f"unlicensed then is still unlicensed "
-        + ("when the let starts " if starts_later else "")
-        + f"is {absent_survival:.0%}."
-        if absent_months > 0 else None
+    effective_stale = False
+    if register_status not in ("missing", "stale") and absent_fit.get("effective_date"):
+        try:
+            eff_age = (dt.date.fromisoformat(str(audit_date)[:10])
+                       - dt.date.fromisoformat(str(absent_fit["effective_date"])[:10])).days
+        except ValueError:
+            eff_age = 0
+        if eff_age > REGISTER_MAX_EFFECTIVE_AGE_DAYS:
+            register_status, effective_stale = "stale", True
+    eff_raw = absent_fit.get("effective_date") or str(p.get("register_snapshot_date") or "")[:10]
+    eff_label = _fmt_day(eff_raw) or eff_raw
+    snap_label = _fmt_day(p.get("register_snapshot_date")) or str(p.get("register_snapshot_date") or "")[:10]
+    stale_msg = (
+        f"Paused: our copy of {council}'s register reflects licences issued up to {eff_label}, "
+        f"which is over {REGISTER_MAX_EFFECTIVE_AGE_DAYS} days before this check."
+        if effective_stale else
+        f"Paused: our copy of {council}'s register from {snap_label} is {p.get('register_age_days')} days old, "
+        "which exceeds our 180-day limit."
     )
+    absence_freshness = 0.0 if register_status in ("missing", "stale") else absent_survival
+    if absent_months > 0 and eff_label:
+        if starts_later and horizon_d is not None:
+            start_label = _fmt_day(horizon_d.isoformat()) or horizon_d.isoformat()
+            start_verb = "was due to start on" if (audit_d is not None and horizon_d <= audit_d) else "starts on"
+            absence_note = (
+                f"Our copy of {council}'s register covers licences issued up to {eff_label}. "
+                f"This tenancy {start_verb} {start_label}, {absent_months:.1f} months later. "
+                f"We apply a rough {absent_survival:.0%} register-age discount based on past grant rates "
+                "rather than claiming the property is guaranteed to be still unlicensed, and pending applications do not show here."
+            )
+        else:
+            absence_note = (
+                f"Our copy of {council}'s register covers licences issued up to {eff_label}. "
+                f"We first recorded this advert {absent_months:.1f} months later. "
+                f"We apply a rough {absent_survival:.0%} register-age discount based on past grant rates "
+                "rather than claiming the property is still unlicensed with certainty, and pending applications do not show here."
+            )
+    else:
+        absence_note = None
+    p["register_effective_date"] = eff_raw or None
+    p["absent_months"] = round(float(absent_months), 1)
+    p["absent_survival"] = round(float(absent_survival), 4)
+    p["advert_starts_later"] = bool(starts_later)
+    if starts_later and horizon_d is not None:
+        p["advert_start_date"] = horizon_d.isoformat()
 
     best_by_kind: dict[str, dict[str, Any]] = {}
     for entry in p.get("reasons_parsed") or []:
@@ -916,20 +984,22 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
         flag_freshness = 1.0
         refuted_by_matched_door = False
         identity_note: str | None = None
+        f_c_used: float | None = None
+        comp_measured: bool | None = None
         matched_door = sv.get("sv_reverse_address") or "the matched house"
-        if sv_status == "confirmed_match" and scope == "licence" and (sv.get("door_licensed") or _confirmed_house_licensed(sv)):
-            # Street View pinned the advert to a door that is on the council register
-            # (by address, or by UPRN for registers that carry one).
-            refuted_reason = f"Street View matched the advert to {matched_door}, which holds a council licence."
-            refuted_by_matched_door = True
-        elif sv_status == "confirmed_match" and scope == "licence" and sv.get("door_any_licence"):
-            # The council has licensed this house, under a selective licence. A let that
+        if sv_status == "confirmed_match" and scope == "licence" and sv.get("door_any_licence") and not sv.get("door_licensed"):
+            # The council has licensed this house under a selective licence. A let that
             # looks like an HMO may need an HMO licence instead, but that is a question for
             # the council about a licensed home, not a home with no licence.
             refuted_reason = (
                 f"Street View matched the advert to {matched_door}, which holds a selective licence; "
                 f"whether it needs an HMO licence instead is for the council."
             )
+            refuted_by_matched_door = True
+        elif sv_status == "confirmed_match" and scope == "licence" and (sv.get("door_licensed") or _confirmed_house_licensed(sv)):
+            # Street View pinned the advert to a door that is on the council register
+            # (by address, or by UPRN for registers that carry one).
+            refuted_reason = f"Street View matched the advert to {matched_door}, which holds a council licence."
             refuted_by_matched_door = True
         elif (sv_status == "confirmed_match" and scope == "door" and kind not in from_matched_house
               and sv.get("match_source") in ("street_sweep", "door_number")):
@@ -1024,10 +1094,18 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             if solid_sweep:
                 p_id_eff = p_sweep
             elif sv_status == "confirmed_match":
-                # Knowing the house raises the licence finding only once that house has
-                # actually been looked up on the register and isn't there.
-                # Capped below at the measured rate for confirmed houses (identity_fit).
-                p_id_eff = 1.0 if sv.get("door_licensed") is False else own_id
+                # On a mixed street (other homes hold HMO licences), a confirmed unlicensed
+                # door rests on the confirmed-door measurement rather than the street-level
+                # measurement; only when zero homes on the street could clear it does the
+                # higher of the two ceilings apply.
+                zero_lic_street = (
+                    street_alt == "stronger_match"
+                    or (street_alt == "exempt_sv_confirmed" and (p.get("register_extract") or {}).get("n_licences") == 0)
+                )
+                base_cap = identity_cap("licence", confirmed=False)
+                conf_cap = identity_cap("licence", confirmed=True)
+                start_cap = max(base_cap, conf_cap) if zero_lic_street else conf_cap
+                p_id_eff = start_cap if sv.get("door_licensed") is False else own_id
                 vsi = view_set_identity(sv, p_conf=p_id_eff, kind=kind, scope=scope)
                 if vsi is not None:
                     p_id_eff, identity_note = vsi
@@ -1043,8 +1121,14 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             else:
                 p_id_eff = p_sweep
 
+            if (is_prov_flag and p_id_eff == own_id and register_status != "stale"
+                    and "PROVISIONAL:" in " ".join(str(x) for x in (p.get("evidence") or []))):
+                # second_pass_stale_flags already multiplied absence.p_unlicensed by a discount.
+                flag_freshness = 1.0
+
             allow_vision_posterior = (
-                sv_status != "confirmed_match"
+                not street_unreliable
+                and sv_status != "confirmed_match"
                 and (sv_status != "refuted_wrong_uprn" or sv_epc_refutation)
                 and not sv.get("door_any_licence")
             )
@@ -1059,23 +1143,34 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                     p_id_eff, identity_note = cl[0], cl[1]
                     if street_alt == "weaker_match":
                         p_id_eff = min(p_id_eff, NATIONAL_UNLICENSED_SHARE)
+                    if street_alt in ("stronger_match", "weaker_match"):
+                        # The finding can't be likelier than the street being right.
+                        p_id_eff = min(p_id_eff, p_street)
+
+            if (street_unreliable and sv_status != "confirmed_match"
+                    and not (p.get("street_sweep") or {}).get("scope") == "door"):
+                # The street the advert names can't be relied on (not a street here, a
+                # pin far from it, nothing indexed): no street-wide claim is made.
+                p_id_eff = 0.0
 
             # A provisional finding (advert seen after the copy) is no longer discounted by a
             # flat factor here: absence_freshness prices exactly that, from the council's
             # own grant rate and how long after the copy the advert appeared.
 
             sol = p.get("street_over_licence")
+            comp_used = None
+            comp_measured = None
+            f_c_used = None
             if sol and street_alt == "stronger_match" and kind.startswith("no_licence_"):
                 # Every building on the street is either unlicensed or licensed for fewer
                 # people than the advert offers. Either way the let is unlawful, but which
                 # offence depends on the house, so the weaker of the two breaches is used.
                 p_breach = round(min(p_breach, float(sol["p_breach"])), 4)
-                statute = f"{meta['statute']}; or s.72(2) if it is one of the smaller licensed houses"
+                statute = f"{meta['statute']} (or s.72(2) if over its licence limit)"
                 identity_note = ((identity_note + " ") if identity_note else "") + (
-                    f"{sol['n']} house(s) on this street hold a licence, but each for fewer people than "
-                    f"this advert offers (largest: {sol['largest']} {sol['basis']}). If the advert is one of "
-                    "them it is over its licence rather than unlicensed, so the weaker of the two "
-                    "findings' confidence is used.")
+                    f"{sol['n']} houses on this street hold a licence, each for fewer than the advert needs "
+                    f"(largest allows {sol['largest']} {sol['basis']}). If this advert is one of those homes, "
+                    "letting over its licence limit is still an offence, so we apply the lower breach estimate.")
             if registers is not None and kind in _SCHEMES_NEEDED:
                 paused_reason = _register_gap(kind, council, registers)
             if kind.startswith("no_licence_"):
@@ -1086,36 +1181,36 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 # licence is in our copy and matched, so a complete copy is not certainty.
                 miss = address_miss_rate(council)
                 if comp is not None:
+                    comp_measured = True
                     comp = comp * (1.0 - miss)
                 if comp is not None and comp < 1.0:
                     f_c = p_unlicensed_given_not_found(comp)
+                    comp_used, f_c_used = round(comp, 4), round(f_c, 4)
                     p_breach = round(p_breach * f_c, 4)
                     identity_note = ((identity_note + " ") if identity_note else "") + (
-                        f"Our copy of {council}'s register holds about {comp:.0%} of the licences it should and "
-                        f"can be matched to an advert's address, going by the council's own count, by gaps in "
-                        f"the licences' issue dates, and by how often a licensed home's address fails to find "
-                        f"its licence ({miss:.1%}). With about "
-                        f"{NATIONAL_UNLICENSED_SHARE:.0%} of licensable HMOs in England unlicensed, a home missing "
-                        f"from a copy that complete is unlicensed about {f_c:.0%} of the time, so this finding "
-                        "is scaled by that.")
+                        f"Our copy of {council}'s register accounts for an estimated {comp:.0%} of its licences "
+                        f"after allowing for address-matching misses of {miss:.1%}. Assuming roughly "
+                        f"{NATIONAL_UNLICENSED_SHARE:.0%} of licensable HMOs in England are unlicensed, "
+                        f"we scale this estimate down to {f_c:.0%} of its initial value.")
                 elif comp is None and registers is not None and council in registers:
                     comp = default_completeness(registers)
                     comp = comp * (1.0 - miss) if comp is not None else None
                     if comp is not None and comp < 1.0:
+                        comp_measured = False
                         f_c = p_unlicensed_given_not_found(comp)
+                        comp_used, f_c_used = round(comp, 4), round(f_c, 4)
                         p_breach = round(p_breach * f_c, 4)
                         identity_note = ((identity_note + " ") if identity_note else "") + (
-                            f"We can't measure how complete our copy of {council}'s register is, so it is assumed "
-                            f"to hold {comp:.0%} of the council's licences (the median where we can measure it). "
-                            f"A home missing from a copy that complete is unlicensed about {f_c:.0%} of the time, "
-                            "so this finding is scaled by that.")
+                            f"We cannot directly measure how complete our copy of {council}'s register is, "
+                            f"so we assume it holds {comp:.0%} of licences using the median across measured councils. "
+                            f"We scale the licence-required estimate down to {f_c:.0%} to reflect this uncertainty.")
             if paused_reason is not None:
                 pass
             elif register_status == "missing":
                 paused_reason = "Paused: council unresolved or no HMO register snapshot indexed yet."
             elif register_status == "stale":
                 paused_reason = (
-                    f"Paused: {council} register snapshot is {p.get('register_age_days')} days old (>180-day limit)."
+                    stale_msg
                 )
         elif kind in from_matched_house:
             # Street View named the house and the register gives its licence's size.
@@ -1130,7 +1225,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                 paused_reason = "Paused: no licence register snapshot indexed for this council."
             elif register_status == "stale":
                 paused_reason = (
-                    f"Paused: {council} register snapshot is {p.get('register_age_days')} days old (>180-day limit)."
+                    stale_msg
                 )
         else:  # scope == "door"
             cl = None
@@ -1168,6 +1263,13 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                         own_id, eff_n, eff_k, scope="door", is_provisional=False,
                     )
 
+            if kind in ("lapsed_licence", "over_occupancy"):
+                flag_freshness = freshness_factor
+                if register_status == "missing":
+                    paused_reason = "Paused: no licence register snapshot indexed for this council."
+                elif register_status == "stale":
+                    paused_reason = stale_msg
+
         if kind == "mees_breach":
             # This finding's own evidence (stored per flag by the export), not the top
             # flag's; matched case-insensitively, as triage writes "not checked".
@@ -1194,28 +1296,36 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             confirmed_house = sv_status == "confirmed_match" and (scope != "licence" or kind in from_matched_house)
             if scope == "licence" and kind not in from_matched_house:
                 base_cap = identity_cap("licence", confirmed=False)
-                cap = max(base_cap, identity_cap("licence", confirmed=True)) if licence_door else base_cap
+                conf_cap = identity_cap("licence", confirmed=True)
+                zero_lic_street = (
+                    street_alt == "stronger_match"
+                    or (street_alt == "exempt_sv_confirmed" and (p.get("register_extract") or {}).get("n_licences") == 0)
+                )
+                cap = (max(base_cap, conf_cap) if zero_lic_street else conf_cap) if licence_door else base_cap
                 p_capped = min(p_id_eff, cap)
                 id_bounds = identity_bounds("licence", confirmed=False)
                 if licence_door:
                     conf_b = identity_bounds("licence", confirmed=True)
-                    if conf_b and (id_bounds is None or conf_b[0] > id_bounds[0]):
+                    if not zero_lic_street:
+                        id_bounds = conf_b
+                    elif conf_b and (id_bounds is None or conf_b[0] > id_bounds[0]):
                         id_bounds = conf_b
             else:
                 cap = identity_cap("house", confirmed=confirmed_house)
                 p_capped = min(p_id_eff, cap)
                 id_bounds = identity_bounds("house", confirmed=confirmed_house)
             if p_capped < p_id_eff - 1e-9:
-                what = ("a house Street View confirmed" if confirmed_house
-                        else "a \"no licence\" finding" if scope == "licence" else "a match to one home's records")
+                what = ("a Street View house match" if confirmed_house
+                        else "a missing-licence street check" if scope == "licence" else "a single-house record match")
                 identity_note = ((identity_note + " ") if identity_note else "") + (
-                    f"Capped at {p_capped:.0%}: how often {what} has turned out to be about the advert's home "
-                    "when checked, at the cautious end of the measurement.")
+                    f"We cap this house-match estimate at {p_capped:.0%} based on how often {what} "
+                    "identifies the correct home in validation tests.")
             p_id_eff = p_capped
         p_id_eff = round(_clamp(p_id_eff, 0.0, 1.0), 4)
+        # The upper end scales the same estimate by how far the fitted rate could rise.
         p_id_hi = (
-            max(p_id_eff, round(_clamp(min(p_before_cap, id_bounds[1]), 0.0, 1.0), 4))
-            if (id_bounds is not None and p_before_cap > 0.0)
+            max(p_id_eff, round(_clamp(p_id_eff * id_bounds[1] / id_bounds[0], 0.0, 0.98), 4))
+            if (id_bounds is not None and id_bounds[0] > 0.0 and p_id_eff > 0.0)
             else p_id_eff
         )
         is_advisory = category == "advisory" or kind == "discriminatory_terms"
@@ -1245,6 +1355,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             "p_breach": p_breach,
             "freshness_factor": round(flag_freshness, 4),
             **({"staleness_note": absence_note} if scope == "licence" and absence_note else {}),
+            **({"completeness_factor": f_c_used, "completeness_measured": comp_measured} if scope == "licence" and f_c_used is not None else {}),
             "p_joint": p_joint_cal,
             **({"p_joint_ci95": p_joint_ci95} if p_joint_ci95 is not None else {}),
             "raw_score": round(raw_score, 4),
@@ -1391,7 +1502,7 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
     p["raw_max_p_joint"] = max_p_joint
     p["raw_severity"] = prop.get("severity")
     p["flag_kinds"] = [f["kind"] for f in active_flags]
-    p["n_distinct_flag_kinds"] = len(active_flags)
+    p["n_distinct_flag_kinds"] = _n_live_kinds(active_flags)
     p["calibrated_flags"] = active_flags
     p["refuted_flags"] = invalidated_flags
     p["p_statutory"] = p_statutory
@@ -1400,14 +1511,19 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
     p["max_p_joint"] = p_calibrated
     if top_active and top_active.get("p_joint_ci95"):
         p["p_calibrated_ci95"] = top_active["p_joint_ci95"]
+    else:
+        p.pop("p_calibrated_ci95", None)
     p["top_p_identity"] = round(p_id_top_active, 4)
     p["top_p_breach"] = round(p_br_top_active, 4)
     p["verdict_tier"] = verdict_tier
     p["verdict_label"] = TIER_META[verdict_tier]["label"]
+    p["register_effective_date"] = absent_fit.get("effective_date")
     p["tier_detail"] = tier_detail(
         verdict_tier, p_statutory=p_statutory, active_flags=active_flags, sv_status=sv_status,
         street_alt=street_alt, street_note=p.get("street_alternative_note"),
-        register_snapshot_date=p.get("register_snapshot_date"), seen_date=audit_date,
+        register_snapshot_date=p.get("register_snapshot_date"),
+        register_effective_date=p.get("register_effective_date"),
+        seen_date=audit_date,
     )
     p["severity"] = "strong" if verdict_tier in ("likely_illegal", "high_priority") else "review"
     p["detected_at"] = audit_date
@@ -1527,12 +1643,10 @@ def tier_detail(
     street_alt: str | None,
     street_note: str | None,
     register_snapshot_date: Any = None,
+    register_effective_date: Any = None,
     seen_date: Any = None,
 ) -> str:
-    """Why this property is in its tier, in words: which finding, how strong, and, for
-    Likely Illegal, which of the two ways of pinning the house down applied (a Street View
-    match, or no home on the street that could make the let legal). Falls back to the
-    tier's general description."""
+    """Plain-English summary of why a property sits in its tier, leading with the conclusion."""
     generic = TIER_META.get(tier, {}).get("detail", "")
     statutory = [f for f in active_flags
                  if f.get("category") == "statutory" and f.get("status") == "active" and float(f.get("p_joint") or 0) > 0]
@@ -1540,41 +1654,65 @@ def tier_detail(
     if tier not in ("likely_illegal", "high_priority") or top is None or p_statutory <= HIGH_PRIORITY_MIN_P_STATUTORY:
         return generic
     pct = f"{round(p_statutory * 100)}%"
-    label = str(top.get("label") or top.get("kind") or "a legal finding")
+    label = str(top.get("label") or top.get("kind") or "a legal requirement")
+    sentences: list[str] = []
+    if tier == "likely_illegal":
+        sentences.append(f"We estimate a {pct} likelihood that this property breaches housing rules ({label}).")
+    else:
+        sentences.append(
+            f"We estimate a {pct} likelihood that this property breaches housing rules ({label}), "
+            f"above the {round(NATIONAL_UNLICENSED_SHARE * 100)}% national baseline for shared homes."
+        )
     if top.get("scope") == "licence":
         reg = _fmt_day(register_snapshot_date)
+        eff = _fmt_day(register_effective_date)
+        eff_gap = False
+        if register_effective_date and register_snapshot_date:
+            try:
+                gap_d = (dt.date.fromisoformat(str(register_snapshot_date)[:10])
+                         - dt.date.fromisoformat(str(register_effective_date)[:10])).days
+                eff_gap = gap_d > 30 and bool(eff)
+            except (TypeError, ValueError):
+                pass
         age = None
         try:
             age = (dt.date.fromisoformat(str(seen_date)[:10]) - dt.date.fromisoformat(str(register_snapshot_date)[:10])).days
         except (TypeError, ValueError):
             pass
-        finding = f"{label}: not on the council's register" + (
-            f" (our copy is from {reg}{f', {age} days before the check' if age is not None and age >= 0 else ''})"
-            if reg else "")
+        if reg:
+            when_str = f" ({age} days before this check)" if age is not None and age >= 0 else ""
+            sentences.append(f"The council's licence register from {reg}{when_str} lists no valid licence for it.")
+            if eff_gap and eff:
+                sentences.append(f"That register reflects licences issued up to {eff}.")
+        else:
+            sentences.append("Our copy of the council's register lists no valid licence for it.")
     else:
-        finding = f"{label}, from the house's own records"
+        sentences.append("This finding comes from official records matched to this specific property.")
+
     m = _SWEEP_CHECKED_RE.search(street_note or "")
     n_checked = int(m.group(1)) if m else None
     street = re.search(r"building\(s\) on (.+?)\.\s", street_note or "")
-    street_name = street.group(1) if street else "the street"
+    street_name = street.group(1) if street else "this street"
     if sv_status == "confirmed_match":
-        route = "Street View matched the advert's photo to the house."
+        sentences.append("Google Street View matched the advert photo to this building.")
     elif street_alt == "stronger_match":
-        route = (f"No home on {street_name} could make the let legal"
-                 + (f": all {n_checked} buildings were checked." if n_checked else "."))
-    else:
-        route = None
-    if tier == "likely_illegal":
-        return f"{pct} likely to break the law (50%+ needed). {finding}. {route or ''}".strip()
-    why_not = (
-        "below the 50% needed for Likely Illegal" if p_statutory < PUBLISH_MIN_P_STATUTORY
-        else "not Likely Illegal because Street View hasn't confirmed the house and some home on the street "
-             "could make the let legal" if route is None
-        else "not Likely Illegal because the finding behind it isn't strong enough on its own"
-    )
-    return (f"{pct} likely to break the law: above the {round(NATIONAL_UNLICENSED_SHARE * 100)}% of licensable HMOs "
-            f"in England that are unlicensed, "
-            f"{why_not}. {finding}." + (f" {route}" if route else ""))
+        if n_checked:
+            sentences.append(
+                f"We checked all {n_checked} {'building' if n_checked == 1 else 'buildings'} on {street_name}, "
+                "and none holds a matching licence."
+            )
+        else:
+            sentences.append(f"No building on {street_name} holds a licence that covers this let.")
+    if tier == "high_priority":
+        if p_statutory < PUBLISH_MIN_P_STATUTORY:
+            sentences.append("Confidence sits below the 50% threshold required for Likely Illegal.")
+        elif sv_status != "confirmed_match" and street_alt != "stronger_match":
+            sentences.append(
+                "Some houses on the street hold licences, and Street View has not yet confirmed the exact house."
+            )
+        elif p_statutory >= PUBLISH_MIN_P_STATUTORY and top.get("scope") == "advert":
+            sentences.append("Findings based only on advert wording stop at High Priority.")
+    return " ".join(sentences)
 
 
 def _verdict_tier_for_property(
@@ -1666,6 +1804,10 @@ def apply_landlord_correlation_prior(
         if not ekey:
             continue
         entity_listings.setdefault(ekey, []).append(p)
+        entity_streets.setdefault(ekey, {})
+        if (any(f.get("status") == "paused" for f in p.get("calibrated_flags") or [])
+                or p.get("refuted_flags") or p.get("duplicate_of")):
+            continue  # not checked, ruled out or a repeat: not a clean audited home
         skey = _street_prop_key(p)
         p_stat = float(p.get("p_statutory") or 0.0)
         prev = entity_streets.setdefault(ekey, {}).get(skey, 0.0)
@@ -1713,8 +1855,8 @@ def apply_landlord_correlation_prior(
 
             # Evaluate held-out LOO Brier proxy on multi-property landlords with known strong/clean split
             is_other_strong = len(other_strong_vals) >= 1
+            y_proxy = 1.0 if float(p.get("p_statutory") or 0.0) >= 0.50 else 0.0  # fixed before the prior moves it
             if other_streets:
-                y_proxy = 1.0 if float(p.get("p_statutory") or 0.0) >= 0.50 else 0.0
                 brier_before_sq.append((p_cal_before - y_proxy) ** 2)
 
             if abs(lr - 1.0) > 1e-3:
@@ -1764,7 +1906,7 @@ def apply_landlord_correlation_prior(
                     active_flags = [f for f in active_flags if f.get("category") != "advisory"]
                     p["calibrated_flags"] = active_flags
                     p["flag_kinds"] = [f["kind"] for f in active_flags]
-                    p["n_distinct_flag_kinds"] = len(active_flags)
+                    p["n_distinct_flag_kinds"] = _n_live_kinds(active_flags)
 
                 p["p_statutory"] = p_statutory
                 p["p_indicative"] = p_indicative
@@ -1775,6 +1917,8 @@ def apply_landlord_correlation_prior(
                     p["top_p_breach"] = round(float(top_active["p_breach"]), 4)
                     if top_active.get("p_joint_ci95"):
                         p["p_calibrated_ci95"] = top_active["p_joint_ci95"]
+                    else:
+                        p.pop("p_calibrated_ci95", None)
                     if top_active.get("scope") == "licence" and top_active.get("freshness_factor") is not None:
                         p["freshness_factor"] = round(float(top_active["freshness_factor"]), 4)
                 p["verdict_tier"] = new_tier
@@ -1783,7 +1927,9 @@ def apply_landlord_correlation_prior(
                     new_tier, p_statutory=p_statutory, active_flags=scored_active,
                     sv_status=(p.get("sv_verification") or {}).get("status"),
                     street_alt=p.get("street_alternative_status"), street_note=p.get("street_alternative_note"),
-                    register_snapshot_date=p.get("register_snapshot_date"), seen_date=p.get("detected_at"),
+                    register_snapshot_date=p.get("register_snapshot_date"),
+                    register_effective_date=p.get("register_effective_date"),
+                    seen_date=p.get("detected_at"),
                 )
                 p["severity"] = "strong" if new_tier in ("likely_illegal", "high_priority") else "review"
 
@@ -1794,7 +1940,6 @@ def apply_landlord_correlation_prior(
 
             p_cal_after = float(p.get("p_calibrated") or 0.0)
             if other_streets:
-                y_proxy = 1.0 if float(p.get("p_statutory") or 0.0) >= 0.50 else 0.0
                 brier_after_sq.append((p_cal_after - y_proxy) ** 2)
             bfs.append(lr)
             p["landlord_prior"] = {
@@ -1850,6 +1995,7 @@ def recalibrate_payload(
             "payload is already calibrated; calibrate the raw export (webapp.build_site_payload) exactly once"
         )
     data = copy.deepcopy(raw_data)
+    embedded_corpus = data.pop("_corpus_counts_by_agent", None)
     audit_date = str(data.get("generated_at") or dt.date.today().isoformat())[:10]
 
     registers = {str(r.get("council")): r for r in data.get("registers") or [] if r.get("council")}
@@ -1857,7 +2003,7 @@ def recalibrate_payload(
                           for p in data.get("properties") or []]
     prior_summary = apply_landlord_correlation_prior(
         recalibrated_props,
-        corpus_counts_by_agent=corpus_counts_by_agent,
+        corpus_counts_by_agent=corpus_counts_by_agent if corpus_counts_by_agent is not None else embedded_corpus,
     )
     recalibrated_props.sort(
         key=lambda x: (
@@ -2188,7 +2334,8 @@ def held_back_summary(
             return None
 
     flag_keys = ("kind", "label", "category", "status", "scope", "statute", "p_identity", "p_breach", "p_joint",
-                 "freshness_factor", "identity_note", "staleness_note", "refuted_reason", "shadow_lead", "advisory_only")
+                 "p_joint_ci95", "freshness_factor", "identity_note", "staleness_note", "completeness_factor",
+                 "completeness_measured", "refuted_reason", "shadow_lead", "advisory_only")
     flags = [{k: (round(v, 3) if isinstance(v, float) else _unname_doors(v) if k in ("identity_note", "refuted_reason") else v)
               for k in flag_keys if (v := f.get(k)) is not None}
              for f in (p.get("calibrated_flags") or [])]
@@ -2201,7 +2348,7 @@ def held_back_summary(
         for f in (p.get("refuted_flags") or []) if isinstance(f, dict)
     ]
     sv = p.get("sv_verification") or {}
-    sv_keys = ("status", "has_exterior_photo", "target_similarity", "contrast_similarity", "contrast_margin",
+    sv_keys = ("status", "has_exterior_photo", "door_licensed", "target_similarity", "contrast_similarity", "contrast_margin",
                "door_number_read", "match_source", "verified_at", "ray_lateral_offset_m", "p_identity_before",
                "p_identity_after", "sweep_summary")
     sv_lite = {k: sv.get(k) for k in sv_keys if sv.get(k) is not None}
@@ -2227,7 +2374,12 @@ def held_back_summary(
         "sv_check_pending": p.get("sv_check_pending"),
         "landlord_prior": {k: lp.get(k) for k in ("boosted", "other_strong_properties")} if lp.get("boosted") else None,
         "register_snapshot_date": p.get("register_snapshot_date"),
+        "register_effective_date": p.get("register_effective_date"),
         "register_status": p.get("register_status"),
+        "absent_months": p.get("absent_months"),
+        "absent_survival": p.get("absent_survival"),
+        "advert_starts_later": p.get("advert_starts_later"),
+        "advert_start_date": p.get("advert_start_date"),
         "council_register_url": p.get("council_register_url"),
         "detected_at": p.get("detected_at"),
         "advert_last_seen": p.get("advert_last_seen"),
@@ -2283,6 +2435,7 @@ def sanitise_public_payload(
     """
     data = copy.deepcopy(raw_data)
     data.pop("foi_requests", None)
+    data.pop("_corpus_counts_by_agent", None)
 
     audit_date = str(
         (data.get("stats") or {}).get("calibration_summary", {}).get("audit_date")
@@ -2406,14 +2559,18 @@ def sanitise_public_payload(
                 sweep_summary["second_similarity"] = round(float(cands_sorted[1]["similarity"]), 4)
             sv["sweep_summary"] = sweep_summary
         run_note = next((f.get("identity_note") for f in active_flags
-                         if str(f.get("identity_note") or "").startswith("Street View narrows")), None)
+                         if str(f.get("identity_note") or "").startswith("Street View narrow")), None)
         run = public_door_run(sv, run_note) if run_note and sv.get("candidate_cluster") else None
         if run:
             sv["door_run"] = run
         sv.pop("candidate_cluster", None)
         sv.pop("run_img_rels", None)
         sv.pop("rejected_epc_address", None)  # internal: the door Street View ruled out
-        pairs = view_set_shares(sv) if sv.get("view_set") else None
+        has_lic_active = any(f.get("scope") == "licence" and f.get("status") == "active" for f in active_flags)
+        pairs = (
+            view_set_shares(sv, licensed_prior_weight=fitted_r() if has_lic_active else 1.0)
+            if sv.get("view_set") else None
+        )
         if pairs:
             m_addr = next((h.get("address") for h, _ in pairs if h.get("role") == "match"), None)
             sv["view_set"] = {"houses": [

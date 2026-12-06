@@ -276,3 +276,197 @@ def test_evidence_archive_append_only_history_and_hygiene_gate(tmp_path):
     errs = mod.check_repo_hygiene(repo, deploy_check=True)
     assert any("raw_agent_name" in e for e in errs)
     assert any("full_postcode" in e for e in errs)
+
+
+def test_audits_re_audit_fixes():
+    import math
+    import duckdb
+    import pandas as pd
+    from landlord_radar.audits import (
+        identity_label,
+        load_listing_frame,
+        register_lag_confounder,
+        wilson,
+    )
+    from landlord_radar.store import connect
+
+    lo, hi = wilson(0, 10)
+    assert lo == 0.0 and math.copysign(1.0, lo) == 1.0 and 0.0 < hi < 0.5
+
+    refuted_lic = {
+        "sv_verification": {"status": "refuted_wrong_uprn", "has_exterior_photo": True, "p_identity_before": 0.9, "door_licensed": False},
+        "flag_kinds": ["no_licence_mandatory"],
+        "calibrated_flags": [{"kind": "no_licence_mandatory", "scope": "licence", "p_joint": 0.5}],
+    }
+    assert identity_label(refuted_lic) is None
+
+    # Within-council demeaning removes a pure cross-council baseline shift in register_lag_confounder.
+    conn = connect(":memory:")
+    conn.execute("INSERT INTO registers VALUES ('A', '2026-06-01', 'a.csv', 10, current_timestamp)")
+    conn.execute("INSERT INTO registers VALUES ('B', '2026-11-01', 'b.csv', 10, current_timestamp)")
+    # Council A has high lag AND high no-licence baseline; Council B has low lag AND low baseline; zero within-council trend.
+    rows = []
+    for i in range(40):
+        rows.append({"council": "A", "seen": dt.date(2026, 11, 2) + dt.timedelta(days=i % 4), "bedrooms": 5, "max_tenants": 5,
+                     "street_dwellings": 10, "street_licences": 0 if i < 36 else 1})
+    for i in range(40):
+        rows.append({"council": "B", "seen": dt.date(2026, 11, 2) + dt.timedelta(days=i % 4), "bedrooms": 5, "max_tenants": 5,
+                     "street_dwellings": 10, "street_licences": 0 if i < 4 else 1})
+    res_lag = register_lag_confounder(conn, pd.DataFrame(rows), n_perm=100, seed=0)
+    assert abs(res_lag["trend"]["corr_lag_with_strong"]) < 0.1
+
+    # load_listing_frame includes -secondpass flags.
+    conn.execute(
+        "INSERT INTO listings (listing_id, seen, street_key, postcode_outward, bedrooms) "
+        "VALUES ('openrent-sp1', '2026-12-01', 'oak rd', 'L6', 5)"
+    )
+    conn.execute(
+        "INSERT INTO flags (run_id, listing_id, kind, p_identity, p_breach, p_joint, severity) "
+        "VALUES ('run-1-secondpass', 'openrent-sp1', 'no_licence_mandatory', 0.9, 0.9, 0.7, 'strong')"
+    )
+    conn.execute(
+        "INSERT INTO flags (run_id, listing_id, kind, p_identity, p_breach, p_joint, severity) "
+        "VALUES ('run-1', 'openrent-sp1', 'mees_breach', 0.9, 0.8, 0.4, 'review')"
+    )
+    df = load_listing_frame(conn, run_id="run-1")
+    row = df[df["listing_id"] == "openrent-sp1"].iloc[0]
+    assert bool(row["mandatory_strong"]) is True and bool(row["mandatory_any"]) is True
+    conn.close()
+
+    # public_summary: real failed placebo count, n_linked, and clean scheme_expiry card.
+    summ = public_summary(
+        {
+            "expected_rates": {},
+            "licence_uprn_validity": [{"council": "Liverpool", "n_linked": 100, "in_own_district": 0.99, "ok": True}],
+            "register_parse_quality": [{"council": "Liverpool", "reachable": 0.95, "measurable": True, "ok": True}],
+            "scheme_expiry": {"expired": [{"council": "X", "scheme": "selective", "end": "2026-01-01"}], "expiring_soon": [], "ok": False},
+        },
+        placebo_report={
+            "ok": False,
+            "classes": {"small_let": {"role": "placebo", "n": 25, "published": 1, "published_ci95": [0.0, 0.2]}},
+            "separation_auc": {},
+        },
+    )
+    cards = {c["id"]: c for c in summ["cards"]}
+    assert "1 accusations published" in cards["end_to_end_placebos"]["result"]
+    assert "99%" in cards["register_integrity"]["result"]
+    assert cards["scheme_expiry"]["gate"] is True and "`" not in cards["scheme_expiry"]["rule"]
+    assert cards["scheme_expiry"]["items"][0]["display_only"] is True
+
+
+def test_evidence_archive_rejects_traversal_and_persists_raw_html_sha256(tmp_path):
+    import pytest
+    from landlord_radar.evidence_archive import archive_public_evidence
+
+    with pytest.raises(ValueError, match="Invalid listing_id"):
+        archive_public_evidence([{"listing_id": "../bad", "calibrated_flags": []}], out_dir=tmp_path)
+
+    raw_sha = "f" * 64
+    prop = {"listing_id": "openrent-99", "verdict_tier": "likely_illegal", "calibrated_flags": []}
+    archive_public_evidence([prop], raw_by_id={"openrent-99": {"raw_html_sha256": raw_sha}}, out_dir=tmp_path)
+    saved = json.loads((tmp_path / "openrent-99.json").read_text())
+    assert saved["payload"]["raw_html_sha256"] == raw_sha
+
+
+def test_plain_english_calibration_prose_has_explicit_dates_and_no_semicolons(monkeypatch):
+    import re
+    import landlord_radar.register_staleness as rs
+    from landlord_radar.calibration import tier_detail
+
+    monkeypatch.setattr(rs, "load_fit", lambda path=None: {"councils": {"Leeds": {"effective_date": "2026-06-01", "hazard_per_month": 0.05}}})
+    out = recalibrate_property(
+        _prop(
+            council="Leeds",
+            register_snapshot_date="2026-07-01",
+            advert_first_seen="2026-11-20",
+            advert_available_from="2027-07-01",
+            street_alternative_status="stronger_match",
+            street_sweep={"p_street": 0.9, "n_buildings": 10, "n_compliant": 0, "scope": "licence"},
+        ),
+        "2026-11-21",
+    )
+    f = next(x for x in out["calibrated_flags"] if x["kind"] == "no_licence_mandatory")
+    assert "1 June 2026" in f["staleness_note"] and "1 July 2027" in f["staleness_note"]
+    assert not re.search(r"\d{4}-\d{2}-\d{2}", f["staleness_note"])
+    assert ";" not in f["staleness_note"]
+
+    td = tier_detail(
+        "likely_illegal",
+        p_statutory=0.65,
+        active_flags=[{"kind": "no_licence_mandatory", "label": "Unlicensed Large Shared House", "category": "statutory", "scope": "licence", "status": "active", "p_joint": 0.65}],
+        sv_status="confirmed_match",
+        street_alt="exempt_sv_confirmed",
+        street_note=None,
+        register_snapshot_date="2026-08-05",
+        seen_date="2026-12-06",
+    )
+    assert "5 August 2026" in td and ";" not in td and not re.search(r"\d{4}-\d{2}-\d{2}", td)
+
+
+def test_available_from_matching_last_seen_does_not_trigger_starts_later(monkeypatch):
+    import landlord_radar.register_staleness as rs
+
+    monkeypatch.setattr(rs, "load_fit", lambda path=None: {"councils": {"Manchester": {"effective_date": "2026-08-11", "hazard_per_month": 0.03}}})
+    same_as_last_seen = recalibrate_property(
+        _prop(
+            council="Manchester",
+            register_snapshot_date="2026-08-11",
+            advert_first_seen="2026-09-09",
+            advert_last_seen="2026-09-29",
+            advert_available_from="2026-09-29",
+            street_alternative_status="stronger_match",
+            street_sweep={"p_street": 0.9, "n_buildings": 10, "n_compliant": 0, "scope": "licence"},
+        ),
+        "2026-12-06",
+    )
+    assert same_as_last_seen["advert_starts_later"] is False
+    assert "advert_start_date" not in same_as_last_seen
+    f_now = next(x for x in same_as_last_seen["calibrated_flags"] if x["kind"] == "no_licence_mandatory")
+    assert "recorded this advert" in f_now["staleness_note"]
+    assert "starts on" not in f_now["staleness_note"]
+    assert "register-age discount" in f_now["staleness_note"]
+
+    future_start = recalibrate_property(
+        _prop(
+            council="Manchester",
+            register_snapshot_date="2026-08-11",
+            advert_first_seen="2026-09-09",
+            advert_last_seen="2026-09-29",
+            advert_available_from="2027-07-01",
+            street_alternative_status="stronger_match",
+            street_sweep={"p_street": 0.9, "n_buildings": 10, "n_compliant": 0, "scope": "licence"},
+        ),
+        "2026-12-06",
+    )
+    assert future_start["advert_starts_later"] is True
+    assert future_start["advert_start_date"] == "2027-07-01"
+    f_fut = next(x for x in future_start["calibrated_flags"] if x["kind"] == "no_licence_mandatory")
+    assert "starts on 1 July 2027" in f_fut["staleness_note"]
+
+
+def test_register_staleness_backtest_runs_and_summarises():
+    from landlord_radar.audits import public_summary, register_staleness_backtest
+    from landlord_radar.store import connect
+
+    conn = connect(":memory:")
+    conn.execute(
+        "INSERT INTO licences (council, licence_id, street_key, postcode_outward, issued, snapshot_date) "
+        "VALUES ('TestCouncil', 'L1', 'old st', 'T1', '2026-01-10', '2026-10-01'), "
+        "('TestCouncil', 'L2', 'new st', 'T1', '2026-09-15', '2026-10-01')"
+    )
+    conn.execute(
+        "INSERT INTO listings (listing_id, seen, street_key, postcode_outward, bedrooms) VALUES "
+        "('a1', '2026-10-01', 'new st', 'T1', 5), "
+        "('a2', '2026-10-01', 'quiet st', 'T1', 5)"
+    )
+    fit = {"councils": {"TestCouncil": {"effective_date": "2026-10-01", "hazard_per_month": 0.05}}}
+    res = register_staleness_backtest(conn, fit=fit, horizons_months=(2,))
+    conn.close()
+    assert res["ok"] is True
+    assert len(res["horizons"]) == 1
+    h2 = res["horizons"][0]
+    assert h2["n_adverts"] == 2 and h2["got_street_licence"] == 1
+    assert h2["observed_still_unlicensed"] == 0.5
+    summ = public_summary({"register_staleness_backtest": res})
+    card = next(c for c in summ["cards"] if c["id"] == "register_staleness_backtest")
+    assert "register-age" in card["title"].lower() and len(card["bars"]) == 2

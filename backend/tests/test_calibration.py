@@ -778,8 +778,8 @@ def test_a_let_starting_months_ahead_is_priced_to_its_start(monkeypatch):
     months = (dt.date(2027, 7, 1) - dt.date(2026, 6, 1)).days / 30.44
     assert abs(july["freshness_factor"] - math.exp(-0.05 * months)) < 2e-3
     assert july["p_joint"] < now["p_joint"]
-    assert "the let starts on 2027-07-01" in july["staleness_note"]
-    assert "let starts" not in now["staleness_note"]
+    assert "starts on 1 July 2027" in july["staleness_note"]
+    assert "starts on" not in now["staleness_note"]
 
 
 def test_register_staleness_fit_finds_the_export_lag():
@@ -928,7 +928,7 @@ def test_a_complete_register_still_allows_for_address_matching_misses(tmp_path, 
     regs = {"Liverpool": {"snapshot_date": "2026-11-17", "completeness": {"mandatory": 1.0, "other": 1.0},
                           "schemes": ["mandatory"], "scheme_counts": {"mandatory": 10}}}
     f = _flag_of(recalibrate_property(_base_prop(), "2026-11-17", registers=regs), "no_licence_mandatory")
-    assert f["p_breach"] < 0.92 and "fails to find its licence" in (f["identity_note"] or "")
+    assert f["p_breach"] < 0.92 and "address-matching misses" in (f["identity_note"] or "")
 
 
 def test_street_view_weighs_only_the_measured_chance_the_home_was_among_those_viewed(monkeypatch):
@@ -941,11 +941,11 @@ def test_street_view_weighs_only_the_measured_chance_the_home_was_among_those_vi
     sv = {"candidate_cluster": {"candidates": [
         {"door": d, "posterior": 0.2, "licensed": False, "epc_band": "D"} for d in (1, 3, 5, 7, 9)]}}
     p, _ = cal._view_set_posterior(sv, p_old=0.32, p_known=0.95, requirement="unlicensed")
-    assert abs(p - (0.95 * 0.6 * 1.0 + (1 - 0.95 * 0.6) * 0.32)) < 1e-3  # the lower end: all viewed unlicensed
+    assert abs(p - (0.95 * 0.6 * 1.0 + (1 - 0.6) * 0.32)) < 1e-3  # exact Law of Total Probability: lower end
     lic = {"candidate_cluster": {"candidates": [
         {"door": d, "posterior": 0.2, "licensed": True, "epc_band": "D"} for d in (1, 3, 5, 7, 9)]}}
     p2, _ = cal._view_set_posterior(lic, p_old=0.32, p_known=0.95, requirement="unlicensed")
-    assert abs(p2 - (1 - 0.95 * 0.9) * 0.32) < 1e-3  # the upper end: viewed houses all licensed
+    assert abs(p2 - (1 - 0.9) * 0.32) < 1e-3  # upper end: viewed houses all licensed
 
 
 def _lic_flag(p=0.6):
@@ -960,9 +960,9 @@ def test_likely_illegal_detail_names_the_street_route():
     t = tier_detail("likely_illegal", p_statutory=0.5048, active_flags=[_lic_flag(0.5048)], sv_status="refuted_wrong_uprn",
                     street_alt="stronger_match", street_note=note,
                     register_snapshot_date="2026-08-05", seen_date="2026-12-06")
-    assert t.startswith("50% likely to break the law (50%+ needed).")
-    assert "our copy is from 5 August 2026, 123 days before the check" in t
-    assert "No home on Capworth St could make the let legal: all 158 buildings were checked." in t
+    assert t.startswith("We estimate a 50% likelihood")
+    assert "5 August 2026 (123 days before this check)" in t
+    assert "checked all 158 buildings on Capworth St, and none holds a matching licence" in t
     assert "Street View" not in t and "75%" not in t
 
 
@@ -973,8 +973,8 @@ def test_likely_illegal_detail_names_the_street_view_route():
             "status": "active", "p_joint": 0.8}
     t = tier_detail("likely_illegal", p_statutory=0.8, active_flags=[door], sv_status="confirmed_match",
                     street_alt="exempt_sv_confirmed", street_note=None)
-    assert "Street View matched the advert's photo to the house." in t
-    assert "from the house's own records" in t and "No home on" not in t
+    assert "Google Street View matched the advert photo to this building." in t
+    assert "from official records matched to this specific property" in t and "No building on" not in t
 
 
 def test_high_priority_detail_says_why_it_is_not_likely_illegal():
@@ -982,10 +982,10 @@ def test_high_priority_detail_says_why_it_is_not_likely_illegal():
 
     low = tier_detail("high_priority", p_statutory=0.35, active_flags=[_lic_flag(0.35)], sv_status=None,
                       street_alt="stronger_match", street_note="Checked all 12 building(s) on Elm Rd. 0 ...")
-    assert "above the 28%" in low and "below the 50% needed for Likely Illegal" in low
+    assert "above the 28% national baseline" in low and "below the 50% threshold required for Likely Illegal" in low
     open_street = tier_detail("high_priority", p_statutory=0.6, active_flags=[_lic_flag(0.6)], sv_status=None,
                               street_alt="weaker_match", street_note=None)
-    assert "Street View hasn't confirmed the house and some home on the street could make the let legal" in open_street
+    assert "Some houses on the street hold licences, and Street View has not yet confirmed the exact house." in open_street
 
 
 def test_tier_detail_falls_back_without_a_statutory_finding():

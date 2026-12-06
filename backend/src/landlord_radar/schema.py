@@ -111,6 +111,7 @@ class Listing(BaseModel):
     # misspelling repaired to a real street near the pin.
     street_pin_m: float | None = None
     street_repaired_from: str | None = None
+    raw_html_sha256: str | None = None
 
     @property
     def implied_occupants(self) -> int | None:

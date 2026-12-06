@@ -1995,3 +1995,112 @@ html[data-theme="dark"] .btn.primary {
 .aud-items em { color: var(--text-2); font-style: normal; }
 .aud-how summary { cursor: pointer; font-size: 0.74rem; color: var(--accent); }
 .aud-how p { margin: 4px 0 0; }
+
+/* Plain-English Investigation Report Sections */
+.report-headline {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-0);
+  margin: 0 0 6px;
+  line-height: 1.35;
+}
+.report-lead {
+  font-size: 0.76rem;
+  color: var(--text-1);
+  line-height: 1.5;
+  margin: 0 0 8px;
+}
+.report-subhead {
+  font-size: 0.70rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-2);
+  margin: 8px 0 4px;
+}
+.report-bullets {
+  margin: 0 0 8px 16px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.75rem;
+  line-height: 1.48;
+  color: var(--text-1);
+}
+.report-limitations {
+  font-size: 0.74rem;
+  color: var(--text-1);
+  background: var(--bg-2);
+  border-radius: 5px;
+  padding: 7px 9px;
+  line-height: 1.48;
+  margin: 6px 0 0;
+}
+.method-breakdown {
+  margin-top: 8px;
+  border-top: 1px dashed var(--border);
+  padding-top: 6px;
+}
+.method-breakdown summary {
+  cursor: pointer;
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+.method-breakdown-body {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.73rem;
+  color: var(--text-1);
+  line-height: 1.48;
+}
+.method-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.72rem;
+}
+.method-table th,
+.method-table td {
+  text-align: left;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+}
+.method-table td:last-child {
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.method-reconcile {
+  font-size: 0.72rem;
+  color: var(--text-2);
+  margin: 0;
+}
+.btn-copy-inline {
+  margin-left: 4px;
+  vertical-align: baseline;
+}
+
+@media (max-width: 640px) {
+  .register-controls {
+    flex-wrap: wrap;
+  }
+  .register-controls #register-search {
+    flex: 1 1 100%;
+    order: -1;
+  }
+  .register-controls #register-district,
+  .register-controls #register-scheme {
+    flex: 1 1 calc(50% - 4px);
+    min-width: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .tier-bar {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}

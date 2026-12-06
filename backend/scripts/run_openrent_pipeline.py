@@ -253,6 +253,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--cluster-landlords", action="store_true",
                     help="Run Splink 4 probabilistic landlord entity resolution across licence holders "
                          "and OpenRent agents/phones (store.landlord_clusters).")
+    p.add_argument("--reuse-registers", action="store_true",
+                    help="Reuse council registers already loaded in --store instead of re-parsing "
+                         "every file in --manifest (speeds up routine runs when registers are unchanged).")
+    p.add_argument("--force-epc-reload", action="store_true",
+                    help="Force re-scanning --epc-csv for all listing postcodes even if already cached "
+                         "in --store's epc_records table.")
     return p.parse_args()
 
 
@@ -279,30 +285,43 @@ def main() -> None:
 
     # --- 1. Registers -----------------------------------------------------
     console.print("\n[bold]Registers[/bold]")
-    # Paths inside the manifest are resolved relative to the manifest's own
-    # directory, not the default DATA_DIR - so --manifest pointing anywhere
-    # else (a test fixture directory, another project layout) works
-    # correctly rather than silently resolving register paths against the
-    # real project's data/ folder regardless of --manifest.
-    entries = load_registers_from_manifest(args.manifest, data_dir=args.manifest.parent)
     reg_table = Table(box=box.SIMPLE_HEAVY)
     for col in ("Council", "Snapshot date", "Licences", "Source"):
         reg_table.add_column(col)
-    for entry in entries:
-        upsert_register(conn, entry.load, council=entry.council, source_path=entry.source_path)
-        reg_table.add_row(
-            entry.council, entry.load.snapshot_date.isoformat(),
-            str(len(entry.load.licences)), entry.source_path.name,
-        )
-    console.print(reg_table)
+    cached_reg_rows = (
+        conn.execute("SELECT council, snapshot_date, n_licences, source_path FROM registers ORDER BY council").fetchall()
+        if args.reuse_registers
+        else []
+    )
+    if args.reuse_registers and cached_reg_rows and not args.sync_wdtk:
+        for r_c, r_snap, r_n, r_src in cached_reg_rows:
+            reg_table.add_row(str(r_c), str(r_snap)[:10], str(r_n), pathlib.Path(str(r_src)).name)
+        real_councils = {str(r[0]) for r in cached_reg_rows}
+        console.print(reg_table)
+        console.print("[dim]Reused cached registers from the store (--reuse-registers).[/dim]")
+    else:
+        # Paths inside the manifest are resolved relative to the manifest's own
+        # directory, not the default DATA_DIR - so --manifest pointing anywhere
+        # else (a test fixture directory, another project layout) works
+        # correctly rather than silently resolving register paths against the
+        # real project's data/ folder regardless of --manifest.
+        entries = load_registers_from_manifest(args.manifest, data_dir=args.manifest.parent)
+        for entry in entries:
+            upsert_register(conn, entry.load, council=entry.council, source_path=entry.source_path)
+            reg_table.add_row(
+                entry.council, entry.load.snapshot_date.isoformat(),
+                str(len(entry.load.licences)), entry.source_path.name,
+            )
+        real_councils = {e.council for e in entries}
+        console.print(reg_table)
 
-    if args.link_licence_uprns and not args.sync_wdtk:
-        from landlord_radar.ukam_linkage import link_licences_to_uprn
+        if args.link_licence_uprns and not args.sync_wdtk:
+            from landlord_radar.ukam_linkage import link_licences_to_uprn
 
-        matched_uprns = link_licences_to_uprn(conn)
-        console.print(
-            f"Linked [green]{len(matched_uprns)}[/green] licence(s) to EPC UPRNs via uk_address_matcher"
-        )
+            matched_uprns = link_licences_to_uprn(conn)
+            console.print(
+                f"Linked [green]{len(matched_uprns)}[/green] licence(s) to EPC UPRNs via uk_address_matcher"
+            )
 
     from landlord_radar.ukam_linkage import clear_cross_district_uprns
 
@@ -312,7 +331,6 @@ def main() -> None:
 
     # --- 2. Designation coverage check -------------------------------------
     designations = load_designations(args.schemes)
-    real_councils = {e.council for e in entries}
     covered = {d.council for d in designations} & real_councils
     if not covered:
         console.print(Panel(
@@ -377,21 +395,35 @@ def main() -> None:
     console.print("\n[bold]EPC data[/bold]")
     listing_postcodes = {l.address.postcode_outward for l in listings if l.address.postcode_outward}
     if args.epc_csv:
-        console.print(f"Ingesting {args.epc_csv.name}...")
-        # The real download splits into one certificates-YYYY.csv per year
-        # rather than one combined file - load_epc_directory handles that
-        # and prefers the newest year on a tie; a single file still works
-        # via load_epc_csv directly.
-        if args.epc_csv.is_dir():
-            epc_load = load_epc_directory(args.epc_csv, postcode_outward=listing_postcodes, show_progress=True)
-        else:
-            epc_load = load_epc_csv(args.epc_csv, postcode_outward=listing_postcodes, show_progress=True)
-        n_cached = upsert_epc_records(conn, epc_load.records)
-        console.print(
-            f"Parsed {len(epc_load.records)} EPC record(s) "
-            f"(pre-filtered to {len(listing_postcodes)} postcode area(s) actually present in these listings); "
-            f"cached {n_cached} into the store for future runs"
+        cached_pcs = (
+            set()
+            if args.force_epc_reload
+            else {
+                r[0]
+                for r in conn.execute("SELECT DISTINCT postcode_outward FROM epc_records").fetchall()
+                if r[0]
+            }
         )
+        missing_pcs = listing_postcodes - cached_pcs
+        if missing_pcs:
+            console.print(
+                f"Ingesting {args.epc_csv.name} for {len(missing_pcs)} uncached postcode area(s) "
+                f"({len(listing_postcodes) - len(missing_pcs)} already cached)..."
+            )
+            if args.epc_csv.is_dir():
+                epc_load = load_epc_directory(args.epc_csv, postcode_outward=missing_pcs, show_progress=True)
+            else:
+                epc_load = load_epc_csv(args.epc_csv, postcode_outward=missing_pcs, show_progress=True)
+            n_cached = upsert_epc_records(conn, epc_load.records)
+            console.print(
+                f"Parsed {len(epc_load.records)} EPC record(s) "
+                f"(pre-filtered to {len(missing_pcs)} missing postcode area(s)); "
+                f"cached {n_cached} into the store for future runs"
+            )
+        else:
+            console.print(
+                f"[dim]All {len(listing_postcodes)} postcode area(s) already cached in store — skipping {args.epc_csv.name} scan.[/dim]"
+            )
     epc_index, epc_by_key = load_epc_index(conn, postcode_outward=listing_postcodes)
     if len(epc_index):
         console.print(

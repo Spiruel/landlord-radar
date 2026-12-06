@@ -293,6 +293,7 @@ def load_openrent_listings(db_path: str | Path, seen_date: dt.date | None = None
                 lat=item.get("lat"),
                 lng=item.get("lng"),
                 epc_band=item.get("epc_rating"),
+                raw_html_sha256=item.get("raw_html_sha256"),
             )
         )
 

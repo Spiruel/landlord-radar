@@ -1561,6 +1561,17 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
         if r.get("has_exterior_photo") and r.get("status") in ("confirmed_match", "refuted_wrong_uprn", "ambiguous_terrace")
     )
 
+    corpus_counts_by_agent: dict[str, int] = {}
+    try:
+        for ag, cnt in conn.execute(
+            "SELECT agent, count(DISTINCT coalesce(street_key, '') || '|' || coalesce(postcode_outward, '')) "
+            "FROM listings WHERE agent IS NOT NULL GROUP BY 1"
+        ).fetchall():
+            if ag:
+                corpus_counts_by_agent[str(ag)] = int(cnt)
+    except Exception:
+        corpus_counts_by_agent = {}
+
     raw_payload = {
         "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "run_id": base_run,
@@ -1591,6 +1602,7 @@ def build_frontend_payload(conn: duckdb.DuckDBPyConnection, *, calibrate: bool =
         "registers": registers_list,
         "foi_requests": foi_list,
         "glossary": GLOSSARY_ITEMS,
+        "_corpus_counts_by_agent": corpus_counts_by_agent,
     }
     return recalibrate_payload(raw_payload) if calibrate else raw_payload
 
@@ -6195,7 +6207,62 @@ def publish_site_from_store(
         if docs.resolve().parent == backend_root.resolve()
         else public.parent / "_evidence_archive"
     )
-    raw_by_id = {str(p.get("listing_id")): p for p in (raw.get("properties") or []) if p.get("listing_id")}
+    raw_by_id: dict[str, dict[str, Any]] = {}
+    import duckdb as _duckdb
+    try:
+        _sc = _duckdb.connect(str(store_path), read_only=True)
+        try:
+            _has_raw_sha = any(r[0] == "raw_html_sha256" for r in _sc.execute("DESCRIBE listings").fetchall())
+            _sha_sel = "raw_html_sha256" if _has_raw_sha else "NULL AS raw_html_sha256"
+            for r_lid, r_addr, r_desc, r_url, r_seen, r_sha in _sc.execute(
+                f"""
+                SELECT listing_id, address_raw, description, url, seen, {_sha_sel}
+                FROM listings
+                QUALIFY row_number() OVER (PARTITION BY listing_id ORDER BY seen DESC) = 1
+                """
+            ).fetchall():
+                raw_by_id[str(r_lid)] = {
+                    "title": r_addr or "",
+                    "description": r_desc or "",
+                    "features": "",
+                    "last_seen": str(r_seen or ""),
+                    "url": r_url,
+                    **({"raw_html_sha256": r_sha} if r_sha else {}),
+                }
+        finally:
+            _sc.close()
+    except Exception:
+        pass
+    _scraper_path = Path(scraper_db) if scraper_db else (backend_root / "openrent_hmo_scraper" / "hmo_properties.db")
+    if _scraper_path.exists():
+        try:
+            from landlord_radar.openrent import extract_listing_id
+            _scr = _duckdb.connect(str(_scraper_path), read_only=True)
+            try:
+                _scr_cols = {r[0] for r in _scr.execute("DESCRIBE properties").fetchall()}
+                _scr_sha = "raw_html_sha256" if "raw_html_sha256" in _scr_cols else "NULL AS raw_html_sha256"
+                for s_url, s_title, s_desc, s_feats, s_seen, s_sha in _scr.execute(
+                    f"SELECT url, title, description, features, last_seen, {_scr_sha} FROM properties"
+                ).fetchall():
+                    s_lid = extract_listing_id(s_url)
+                    prev = raw_by_id.get(s_lid) or {}
+                    raw_by_id[s_lid] = {
+                        **prev,
+                        "title": s_title or prev.get("title") or "",
+                        "description": s_desc or prev.get("description") or "",
+                        "features": s_feats or prev.get("features") or "",
+                        "last_seen": str(s_seen or prev.get("last_seen") or ""),
+                        "url": s_url or prev.get("url"),
+                        **({"raw_html_sha256": s_sha} if s_sha else {}),
+                    }
+            finally:
+                _scr.close()
+        except Exception:
+            pass
+    for _p in raw.get("properties") or []:
+        _lid = str(_p.get("listing_id") or "")
+        if _lid and _lid not in raw_by_id:
+            raw_by_id[_lid] = _p
     archive_public_evidence(
         pub.get("properties") or [],
         raw_by_id=raw_by_id,

@@ -64,9 +64,8 @@ STATUTORY_KINDS = (
 # ---------------------------------------------------------------------------
 
 def latest_run_id(conn) -> str | None:
-    """The latest pipeline run's base id. Its street-count, room-count and cheap-room
-    passes are stored under "<id>-<pass>" and are read with it; the "-secondpass" flags
-    (which assume a stale register is still right) are left out."""
+    """The latest pipeline run's base id. Its street-count, room-count, cheap-room and
+    secondpass passes are stored under "<id>-<pass>" and read with it."""
     row = conn.execute(
         "SELECT run_id FROM flags WHERE run_id NOT LIKE 'run-%-%' ORDER BY run_at DESC LIMIT 1").fetchone()
     return row[0] if row else None
@@ -92,7 +91,7 @@ def load_listing_frame(conn, run_id: str | None = None) -> pd.DataFrame:
                    bool_or(matched_licence_id IS NOT NULL AND kind != 'lapsed_licence') AS matched_licence,
                    bool_or(severity = 'strong' AND kind LIKE 'no_licence_%' AND NOT coalesce(geo_matched, false))
                        AS licence_strong_text
-            FROM flags WHERE (run_id = ? OR run_id IN (? || '-streetcount', ? || '-roomcount', ? || '-cheaproom'))
+            FROM flags WHERE (run_id = ? OR run_id IN (? || '-streetcount', ? || '-roomcount', ? || '-cheaproom', ? || '-secondpass'))
             GROUP BY listing_id
         ),
         street AS (
@@ -143,7 +142,7 @@ def load_listing_frame(conn, run_id: str | None = None) -> pd.DataFrame:
         LEFT JOIN street s ON s.street_key = l.street_key AND s.postcode_outward = l.postcode_outward
         LEFT JOIN lic c ON c.street_key = l.street_key AND c.postcode_outward = l.postcode_outward
         """,
-        [run_id] * 4,
+        [run_id] * 5,
     ).fetchdf()
     df["kinds"] = df["kinds"].apply(lambda x: [k for k in (list(x) if x is not None else []) if k in STATUTORY_KINDS])
     df["flagged"] = df["max_p"] >= 0.5
@@ -225,17 +224,35 @@ def dedupe_properties(df: pd.DataFrame, landlord: pd.Series) -> pd.DataFrame:
 # Placebo: landlord clustering under a stratified shuffle
 # ---------------------------------------------------------------------------
 
-def _permute_within(strata: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """A permutation of row indices that only swaps rows within the same stratum.
+def _prepare_strata_perm(strata: np.ndarray) -> tuple[np.ndarray, list[tuple[int, int]]]:
+    """Precompute sorted order and multi-element slice bounds once for repeated within-stratum shuffles."""
+    n = len(strata)
+    if n == 0:
+        return np.empty(0, dtype=np.int64), []
+    order = np.argsort(strata, kind="stable")
+    s_sorted = strata[order]
+    breaks = np.flatnonzero(s_sorted[1:] != s_sorted[:-1]) + 1
+    starts = np.r_[0, breaks]
+    ends = np.r_[breaks, n]
+    multi = [(int(s), int(e)) for s, e in zip(starts, ends) if e - s >= 2]
+    return order, multi
 
-    Rows sorted by stratum, and rows sorted by stratum then a random key, list the same
-    blocks in the same order; pairing them up shuffles each block in one vectorised step.
-    """
-    base = np.argsort(strata, kind="stable")
-    shuffled = np.lexsort((rng.random(len(strata)), strata))
-    out = np.empty(len(strata), dtype=np.int64)
-    out[base] = shuffled
+
+def _permute_within_prepared(order: np.ndarray, multi_slices: list[tuple[int, int]],
+                             rng: np.random.Generator) -> np.ndarray:
+    """Shuffle row indices inside each precomputed multi-element stratum slice."""
+    vals = order.copy()
+    for s, e in multi_slices:
+        rng.shuffle(vals[s:e])
+    out = np.empty(len(order), dtype=np.int64)
+    out[order] = vals
     return out
+
+
+def _permute_within(strata: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """A permutation of row indices that only swaps rows within the same stratum."""
+    order, multi = _prepare_strata_perm(strata)
+    return _permute_within_prepared(order, multi, rng)
 
 
 def _landlord_stats(y: np.ndarray, kinds_multi: np.ndarray, g: np.ndarray, n_g: np.ndarray) -> dict[str, float]:
@@ -272,8 +289,9 @@ def landlord_placebo(props: pd.DataFrame, strata_cols: list[str], *, outcome: st
     obs = _landlord_stats(y, km, codes, n_g)
     rng = np.random.default_rng(seed)
     null: dict[str, list[float]] = defaultdict(list)
+    order, multi_slices = _prepare_strata_perm(strata)
     for _ in range(n_perm):
-        perm = _permute_within(strata, rng)
+        perm = _permute_within_prepared(order, multi_slices, rng)
         for k2, v in _landlord_stats(y[perm], km[perm], codes, n_g).items():
             null[k2].append(v)
     out: dict[str, Any] = {"strata": strata_cols or ["none"], "n_homes": int(len(p)),
@@ -544,7 +562,7 @@ def wilson(k: int, n: int, z: float = 1.96) -> list[float] | None:
     d = 1 + z * z / n
     c = (p + z * z / (2 * n)) / d
     h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
-    return [round(c - h, 4), round(c + h, 4)]
+    return [round(max(0.0, c - h), 4), round(min(1.0, c + h), 4)]
 
 
 def rate_table(df: pd.DataFrame, by: str, hit: str) -> list[dict[str, Any]]:
@@ -886,22 +904,24 @@ def same_home_consistency(df: pd.DataFrame, *, n_perm: int = 1000, seed: int = 0
     out: dict[str, Any] = {"n_homes_with_2plus_adverts": int(groups["prop_key"].nunique()),
                            "n_adverts": int(len(groups)), "outcomes": {}}
     rng = np.random.default_rng(seed)
+    strata_sh = d[["council", "bed_band"]].astype(str).agg("|".join, axis=1).to_numpy()
+    order_sh, multi_sh = _prepare_strata_perm(strata_sh)
+    codes_sh = pd.factorize(d["prop_key"])[0]
+    in_multi = d["prop_key"].isin(groups["prop_key"]).to_numpy()
+    codes_multi = codes_sh[in_multi]
+    c_multi = np.bincount(codes_multi)
+    sel_multi = c_multi > 0
     for col in ("flagged", "licence_strong", "mandatory_any"):
         g = groups.groupby("prop_key")[col]
         mixed = int((g.nunique() > 1).sum())
         any_pos = int(g.max().sum())
         # Chance: the same number of adverts per home, drawn at random within council x size.
-        strata = d[["council", "bed_band"]].astype(str).agg("|".join, axis=1).to_numpy()
         y = d[col].astype(int).to_numpy()
-        codes = pd.factorize(d["prop_key"])[0]
-        in_multi = d["prop_key"].isin(groups["prop_key"]).to_numpy()
         null_mixed = []
         for _ in range(n_perm):
-            yp = y[_permute_within(strata, rng)]
-            s = np.bincount(codes[in_multi], weights=yp[in_multi])
-            c = np.bincount(codes[in_multi])
-            sel = c > 0
-            null_mixed.append(int(((s[sel] > 0) & (s[sel] < c[sel])).sum()))
+            yp = y[_permute_within_prepared(order_sh, multi_sh, rng)]
+            s = np.bincount(codes_multi, weights=yp[in_multi], minlength=len(c_multi))
+            null_mixed.append(int(((s[sel_multi] > 0) & (s[sel_multi] < c_multi[sel_multi])).sum()))
         nm = float(np.mean(null_mixed))
         out["outcomes"][col] = {
             "homes_with_any_positive": any_pos, "homes_with_mixed_verdicts": mixed,
@@ -937,14 +957,20 @@ def fairness_by_rent(df: pd.DataFrame, *, n_perm: int = 1000, seed: int = 0) -> 
             "street_has_licences": round(float((g["street_licences"] > 0).mean()), 4)})
     rng = np.random.default_rng(seed)
     strata = pd.factorize(d["stratum"])[0]
+    order_fr, multi_fr = _prepare_strata_perm(strata)
     q = d["rent_q"].to_numpy().astype(float)
+    q_c = q - q.mean()
+    q_norm = math.sqrt(float((q_c * q_c).sum()))
     for col in ("flagged", "licence_strong", "street_in_epc"):
         y = d[col].astype(float).to_numpy()
-        obs = float(np.corrcoef(q, y)[0, 1]) if y.std() > 0 else 0.0
+        y_c = y - y.mean()
+        y_norm = math.sqrt(float((y_c * y_c).sum()))
+        denom = q_norm * y_norm
+        obs = float((q_c * y_c).sum() / denom) if denom > 0 else 0.0
         null = []
         for _ in range(n_perm):
-            yp = y[_permute_within(strata, rng)]
-            null.append(float(np.corrcoef(q, yp)[0, 1]) if yp.std() > 0 else 0.0)
+            yp = y[_permute_within_prepared(order_fr, multi_fr, rng)]
+            null.append(float((q_c * (yp - y.mean())).sum() / denom) if denom > 0 else 0.0)
         null = np.asarray(null)
         out[f"trend_{col}"] = {"corr_with_rent_quintile": round(obs, 4),
                                "p_two_sided": round((1 + int((np.abs(null) >= abs(obs)).sum())) / (1 + n_perm), 4)}
@@ -1064,11 +1090,23 @@ def register_lag_confounder(conn, df: pd.DataFrame, *, n_perm: int = 1000, seed:
     if len(d) > 30 and d["lag"].std() > 0:
         rng = np.random.default_rng(seed)
         strata = pd.factorize(d["council"])[0]
+        order_lag, multi_lag = _prepare_strata_perm(strata)
         x = d["lag"].to_numpy(float)
         y = d["no_licence_on_street"].astype(float).to_numpy()
-        obs = float(np.corrcoef(x, y)[0, 1]) if y.std() > 0 else 0.0
-        null = np.array([np.corrcoef(x, y[_permute_within(strata, rng)])[0, 1] if y.std() > 0 else 0.0
-                         for _ in range(n_perm)])
+        # Demean within council so cross-council baseline differences don't create a spurious trend.
+        x_dm = x - d.groupby("council")["lag"].transform("mean").to_numpy(float)
+        y_mean_c = d.groupby("council")["no_licence_on_street"].transform("mean").to_numpy(float)
+        y_dm = y - y_mean_c
+        x_sd, y_sd = float(x_dm.std()), float(y_dm.std())
+        denom = float(len(d)) * x_sd * y_sd
+        obs = float((x_dm * y_dm).sum() / denom) if denom > 0 else 0.0
+        if denom > 0:
+            null = np.empty(n_perm, dtype=float)
+            for idx_p in range(n_perm):
+                yp_dm = y[_permute_within_prepared(order_lag, multi_lag, rng)] - y_mean_c
+                null[idx_p] = float((x_dm * yp_dm).sum() / denom)
+        else:
+            null = np.zeros(n_perm, dtype=float)
         p = (1 + int((null >= obs).sum())) / (1 + n_perm)
         out["trend"] = {"corr_lag_with_strong": round(obs, 4), "p_upper": round(p, 4)}
         out["ok"] = not (obs > 0 and p < 0.01)
@@ -1102,6 +1140,163 @@ def completeness_confounder(df: pd.DataFrame, registers: list[dict[str, Any]],
     else:
         out["ok"] = True
     return out
+
+
+def register_staleness_backtest(
+    conn,
+    fit: dict[str, Any] | None = None,
+    *,
+    horizons_months: tuple[int, ...] = (2, 4, 6),
+) -> dict[str, Any]:
+    """Temporal backtest of register_staleness.still_unlicensed() across councils with issue dates.
+
+    Holds out the last 2, 4, and 6 months before each council's effective copy date T1 (cutoff T0)
+    and measures how often 5+ bed adverts on streets unlicensed at T0 received a licence in (T0, T1],
+    comparing observed survival (1 - newly_licensed_rate) against exp(-h * months).
+    Also tracks how many grants in (T0, T1] fell on already-licensed streets (renewals vs new streets).
+    """
+    import landlord_radar.register_staleness as rs
+
+    fit = rs.load_fit() if fit is None else fit
+    councils = {
+        c: info
+        for c, info in sorted((fit.get("councils") or {}).items())
+        if isinstance(info, dict) and info.get("effective_date") and info.get("hazard_per_month") is not None
+    }
+    if not councils:
+        return {"horizons": [], "ok": True, "note": "No fitted council hazard rates available."}
+
+    # Map each postcode_outward cleanly to its primary council by licence count.
+    outward_rows = conn.execute(
+        """
+        SELECT postcode_outward, council
+        FROM (
+            SELECT postcode_outward, council, count(*) AS n,
+                   row_number() OVER (PARTITION BY postcode_outward ORDER BY count(*) DESC, council) AS rn
+            FROM licences
+            WHERE postcode_outward IS NOT NULL AND trim(postcode_outward) != ''
+            GROUP BY 1, 2
+        )
+        WHERE rn = 1
+        """
+    ).fetchall()
+    outwards_by_council: dict[str, list[str]] = defaultdict(list)
+    for ow, c in outward_rows:
+        outwards_by_council[str(c)].append(str(ow))
+
+    horizons: list[dict[str, Any]] = []
+    any_worst_optimistic = False
+    ok_overall = True
+    for delta_m in horizons_months:
+        tot_n = 0
+        tot_got = 0
+        pred_sum = 0.0
+        tot_grants = 0
+        tot_new_st_grants = 0
+        by_council = []
+        for council, info in councils.items():
+            ows = outwards_by_council.get(council)
+            if not ows:
+                continue
+            try:
+                eff = dt.date.fromisoformat(str(info["effective_date"])[:10])
+                h = float(info["hazard_per_month"])
+            except (TypeError, ValueError):
+                continue
+            t0 = eff - dt.timedelta(days=int(round(delta_m * rs.DAYS_PER_MONTH)))
+            grant_row = conn.execute(
+                """
+                WITH before_st AS (
+                    SELECT DISTINCT street_key FROM licences WHERE council = ? AND (issued IS NULL OR issued <= ?)
+                )
+                SELECT count(*), coalesce(sum(CASE WHEN b.street_key IS NULL THEN 1 ELSE 0 END), 0)
+                FROM licences l
+                LEFT JOIN before_st b ON b.street_key = l.street_key
+                WHERE l.council = ? AND l.issued > ? AND l.issued <= ?
+                """,
+                [council, t0, council, t0, eff],
+            ).fetchone()
+            grants_win = int(grant_row[0] or 0)
+            new_st_win = int(grant_row[1] or 0)
+            tot_grants += grants_win
+            tot_new_st_grants += new_st_win
+
+            ph = ",".join("?" for _ in ows)
+            row = conn.execute(
+                f"""
+                WITH lic_t0 AS (
+                    SELECT DISTINCT street_key FROM licences WHERE council = ? AND (issued IS NULL OR issued <= ?)
+                ),
+                lic_after AS (
+                    SELECT DISTINCT street_key FROM licences WHERE council = ? AND issued > ? AND issued <= ?
+                )
+                SELECT count(*), count(la.street_key)
+                FROM listings l
+                LEFT JOIN lic_t0 lb ON lb.street_key = l.street_key
+                LEFT JOIN lic_after la ON la.street_key = l.street_key
+                WHERE l.bedrooms >= 5
+                  AND l.street_key IS NOT NULL
+                  AND l.postcode_outward IN ({ph})
+                  AND lb.street_key IS NULL
+                """,
+                [council, t0, council, t0, eff, *ows],
+            ).fetchone()
+            n = int(row[0] or 0)
+            got = int(row[1] or 0)
+            if n == 0:
+                continue
+            obs = 1.0 - got / n
+            pred = math.exp(-h * delta_m)
+            diff = obs - pred
+            tot_n += n
+            tot_got += got
+            pred_sum += pred * n
+            if n >= 20 and diff < -0.05:
+                any_worst_optimistic = True
+            by_council.append({
+                "council": council,
+                "n": n,
+                "got_street_licence": got,
+                "observed_still_unlicensed": round(obs, 4),
+                "predicted_still_unlicensed": round(pred, 4),
+                "diff_obs_minus_pred": round(diff, 4),
+                "grants_in_window": grants_win,
+                "grants_on_new_streets": new_st_win,
+            })
+        if tot_n:
+            obs_all = 1.0 - tot_got / tot_n
+            pred_all = pred_sum / tot_n
+            diff_all = obs_all - pred_all
+            if delta_m == horizons_months[0] and tot_n >= 100 and diff_all < -0.10:
+                ok_overall = False
+            worst = min(
+                (r for r in by_council if r["n"] >= 20),
+                key=lambda r: r["diff_obs_minus_pred"],
+                default=None,
+            )
+            horizons.append({
+                "months": delta_m,
+                "n_adverts": tot_n,
+                "got_street_licence": tot_got,
+                "observed_still_unlicensed": round(obs_all, 4),
+                "predicted_still_unlicensed": round(pred_all, 4),
+                "diff_obs_minus_pred": round(diff_all, 4),
+                "total_grants_in_window": tot_grants,
+                "grants_on_new_streets": tot_new_st_grants,
+                "share_grants_on_new_streets": round(tot_new_st_grants / tot_grants, 4) if tot_grants else None,
+                "worst_optimistic": worst if (worst and worst["diff_obs_minus_pred"] < 0) else None,
+            })
+    return {
+        "horizons": horizons,
+        "any_optimistic_council": any_worst_optimistic,
+        "ok": ok_overall,
+        "note": (
+            "Temporal backtest comparing exp(-h * months) against held-out licence issue dates. "
+            "Because grants_per_month includes renewals on already-licensed homes, the formula is "
+            "conservative on average, though individual student-turnover councils can run lower, "
+            "and pending applications never show in register exports."
+        ),
+    }
 
 
 
@@ -1153,6 +1348,8 @@ def identity_label(p: dict[str, Any]) -> tuple[float, bool, str] | None:
          or max(every, key=lambda x: x.get("p_joint") or 0, default=None) or {})
     kinds = p.get("flag_kinds") or p.get("all_flag_kinds") or ([f["kind"]] if f.get("kind") else [])
     if f.get("scope") == "licence" or any(str(k).startswith("no_licence_") for k in kinds[:1]):
+        if st != "confirmed_match":
+            return None
         dl = sv.get("door_licensed")
         if dl is None:
             return None
@@ -1193,6 +1390,11 @@ def reliability(payload: dict[str, Any], outcomes: list[dict[str, Any]] | None =
     solid = [b for b in id_bins if b["n"] >= 5]  # bands too thin to read are left out
     if len(solid) >= 2:
         rising = solid[-1]["observed"] - solid[0]["observed"]
+    rise_by_scope: dict[str, float] = {}
+    for s_name, s_bins in bins_by_scope.items():
+        s_solid = [b for b in s_bins if b["n"] >= 5]
+        if len(s_solid) >= 2:
+            rise_by_scope[s_name] = round(s_solid[-1]["observed"] - s_solid[0]["observed"], 3)
 
     breach_values: dict[float, int] = {}
     by_id: dict[str, dict[str, Any]] = {}
@@ -1214,6 +1416,7 @@ def reliability(payload: dict[str, Any], outcomes: list[dict[str, Any]] | None =
         "identity": {"source": "street_view_photo_check", "n": len(id_pairs), "by_scope": by_scope,
                      "n_matched": sum(1 for _p, y in id_pairs if y), "bins": id_bins,
                      "bins_by_scope": bins_by_scope,
+                     "rise_by_scope": rise_by_scope,
                      "rise_low_to_high_band": None if rising is None else round(rising, 3)},
         "breach": {"n_findings": n_findings, "n_distinct_values": len(breach_values),
                    "top_values": [{"p_breach": v, "n": n} for v, n in top],
@@ -1348,19 +1551,46 @@ def public_summary(
         idr, br = rel.get("identity") or {}, rel.get("breach") or {}
         bins = idr.get("bins") or []
         solid = [b for b in bins if b["n"] >= 5]
+        rise_by_scope = idr.get("rise_by_scope") or {}
+        bins_by_scope = idr.get("bins_by_scope") or {}
         rise = idr.get("rise_low_to_high_band")
-        flat = rise is not None and rise < 0.1
+        scope_notes = []
+        for s_name, s_label in (("licence", "licence checks"), ("house", "single-house checks")):
+            s_solid = [b for b in bins_by_scope.get(s_name, []) if b["n"] >= 5]
+            if len(s_solid) >= 2:
+                scope_notes.append(
+                    f"for {s_label}, agreement moves from {_pct(s_solid[0]['observed'], 0)} "
+                    f"to {_pct(s_solid[-1]['observed'], 0)}"
+                )
+        if scope_notes:
+            flat = bool(rise_by_scope) and all(v < 0.1 for v in rise_by_scope.values())
+            prefix = (
+                "The agreement rate barely rises with how sure we said we were: "
+                if flat else
+                "The agreement rate rises with how sure we said we were: "
+            )
+            trend_txt = (
+                prefix
+                + f"within each finding type, {'; '.join(scope_notes)}. "
+                + ("Either the right-house scores don't yet separate right houses from wrong ones, or the photo "
+                   "check misses too many right houses to tell; this check can't yet say which. "
+                   if flat else "")
+            )
+        else:
+            flat = rise is not None and rise < 0.1
+            trend_txt = (
+                "Too few in each band to read a trend yet. " if rise is None else
+                "The agreement rate barely rises with how sure we said we were "
+                f"({_pct(solid[0]['observed'], 0)} at the low end, {_pct(solid[-1]['observed'], 0)} at the high end). "
+                "Either the right-house scores don't yet separate right houses from wrong ones, or the photo "
+                "check misses too many right houses to tell; this check can't yet say which. "
+                if flat else
+                f"The agreement rate rises with how sure we said we were ({_pct(solid[0]['observed'], 0)} at the low "
+                f"end, {_pct(solid[-1]['observed'], 0)} at the high end). "
+            )
         id_txt = (f"Of {idr['n']:,} adverts whose outside photo Street View could compare and settle, Street View "
-                  f"agreed with the finding for {idr['n_matched']:,} (for a missing licence: the house it found isn't "
-                  "licensed; for a finding from one house's records: it is that house). " + (
-                      "Too few in each band to read a trend yet. " if rise is None else
-                      "The agreement rate barely rises with how sure we said we were "
-                      f"({_pct(solid[0]['observed'], 0)} at the low end, {_pct(solid[-1]['observed'], 0)} at the high end). "
-                      "Either the right-house scores don't yet separate right houses from wrong ones, or the photo "
-                      "check misses too many right houses to tell; this check can't yet say which. "
-                      if flat else
-                      f"The agreement rate rises with how sure we said we were ({_pct(solid[0]['observed'], 0)} at the low "
-                      f"end, {_pct(solid[-1]['observed'], 0)} at the high end). ")
+                  f"agreed with the finding for {idr['n_matched']:,} (for a missing licence: the confirmed house isn't "
+                  "licensed; for a finding from one house's records: it is that house). " + trend_txt
                   if idr.get("n") else "No Street View photo checks yet. ")
         tops = ", ".join(f"{_pct(t['p_breach'], 0)} ({t['n']:,})" for t in (br.get("top_values") or [])[:3])
         br_txt = (f"The rule-breached scores take only {br.get('n_distinct_values', 0)} distinct values across "
@@ -1498,6 +1728,39 @@ def public_summary(
              bars=[_bar(f"{r['lag_band'][:1].upper()}{r['lag_band'][1:]} (n={r['n']:,})",
                         r.get("adjusted_rate", r.get("rate")), "accent",
                         _pct(r.get("adjusted_rate", r.get("rate")))) for r in rows])
+    rsb = report.get("register_staleness_backtest") or {}
+    if rsb.get("horizons"):
+        hs = rsb["horizons"]
+        parts = [
+            f"at {h['months']} months, {_pct(h['observed_still_unlicensed'], 1)} actually stayed unlicensed vs {_pct(h['predicted_still_unlicensed'], 1)} predicted"
+            for h in hs
+        ]
+        new_shares = [h["share_grants_on_new_streets"] for h in hs if h.get("share_grants_on_new_streets") is not None]
+        new_share_txt = (
+            f" Across those windows, only {_pct(new_shares[-1], 0)} of logged licences fell on previously unlicensed streets "
+            "(many logged dates are renewals of already-licensed homes), which makes the formula conservative on average."
+            if new_shares else ""
+        )
+        worsts = [h["worst_optimistic"] for h in hs if h.get("worst_optimistic")]
+        worst = min(worsts, key=lambda w: w["diff_obs_minus_pred"], default=None)
+        worst_txt = (
+            f" However, in {worst['council']} it was optimistic ({_pct(worst['observed_still_unlicensed'], 0)} actual vs "
+            f"{_pct(worst['predicted_still_unlicensed'], 0)} predicted, n={worst['n']})."
+            if worst and worst["diff_obs_minus_pred"] < -0.05 else ""
+        )
+        bars_rsb = []
+        for h in hs:
+            bars_rsb.append(_bar(f"{h['months']}m actual", h["observed_still_unlicensed"], "accent"))
+            bars_rsb.append(_bar(f"{h['months']}m model", h["predicted_still_unlicensed"], "muted"))
+        card(G2, "register_staleness_backtest", "Register-age discount backtest",
+             "Does our register-age formula accurately predict whether a home stays unlicensed?",
+             "Across councils with dated licences, the last 2, 4, and 6 months of grants before the copy's effective date "
+             "are held out. Large lets on streets with no licence at cutoff are checked to see how many still stayed unlicensed "
+             "by the effective date, versus what exp(-h x months) predicted. Pending applications never appear on registers.",
+             f"Across {hs[-1]['n_adverts']:,} large lets checked: " + "; ".join(parts) + "." + new_share_txt + worst_txt
+             + " So this discount is an approximate safeguard, not a verified probability.",
+             "Reported; watch if any council falls more than 5 points below model prediction.",
+             "watch" if rsb.get("any_optimistic_council") else "pass", bars=bars_rsb)
     cc = report.get("completeness_confounder") or {}
     if cc.get("councils"):
         bands = [("Under 60% complete", 0, 0.6), ("60–90% complete", 0.6, 0.9), ("90%+ complete", 0.9, 1.01)]
@@ -1565,12 +1828,14 @@ def public_summary(
     if placebo_report and placebo_report.get("classes"):
         cls = placebo_report["classes"]
         items_pl = []
+        n_placebo_total = sum(c["n"] for c in cls.values() if c["role"] == "placebo")
+        n_pub_placebo = sum(c["published"] for c in cls.values() if c["role"] == "placebo")
         for cname, cdata in cls.items():
             ci = cdata.get("published_ci95")
             ci_str = f" (95% CI ≤{_pct(ci[1], 1)})" if ci else ""
             if cdata.get("role") == "placebo":
                 items_pl.append({
-                    "label": f"{cname.replace('_', ' ')}: {cdata['published']}/{cdata['n']} published{ci_str}",
+                    "label": f"{cname.replace('_', ' ').capitalize()} published{ci_str}",
                     "hits": cdata["published"], "n": cdata["n"],
                     "ok": cdata["published"] == 0, "tested": cdata["n"] > 0,
                 })
@@ -1583,11 +1848,11 @@ def public_summary(
              "sharers, selective lets, family homes, live-in landlords, Band C homes on Band F/G streets, "
              "multi-room ads from one licensed HMO, 1–2 bed flats, and uncovered councils) are run through "
              "ingest, triage, calibration, and public sanitisation alongside true unlicensed positive controls.",
-             f"0 accusations published across {sum(c['n'] for c in cls.values() if c['role'] == 'placebo'):,} innocent adverts. "
+             f"{n_pub_placebo} accusations published across {n_placebo_total:,} innocent adverts. "
              f"Positive-control detection: {_pct(pow_num.get('licence_finding_rate'), 0)} numbered, "
              f"{_pct(pow_st.get('licence_finding_rate'), 0)} street-only (AUC: numbered {sep.get('numbered', 'n/a')}, "
              f"street-only {sep.get('street_only', 'n/a')}).",
-             "Publishing stops if any placebo is published/accused, >2% of named licensed doors miss their licence, or power falls below 50%.",
+             "Publishing stops if any placebo is published/accused, >2% of named licensed doors miss their licence, or power falls below threshold (50% numbered / 45% street-only).",
              "pass" if placebo_report.get("ok") else "fail", gate=True, items=items_pl)
 
     # --- Group 3: hard limits ------------------------------------------------------
@@ -1596,13 +1861,17 @@ def public_summary(
     if rpq or luv:
         bad_rpq = [r for r in rpq if not r.get("ok")]
         bad_luv = [r for r in luv if not r.get("ok")]
-        min_reach = min((r["reachable"] for r in rpq if r.get("measurable", True) and r.get("reachable") is not None), default=None)
-        min_dist = min((r["in_own_district"] for r in luv if r.get("n")), default=None)
+        measurable_rpq = [r for r in rpq if r.get("measurable", True)]
+        unmeasurable_rpq = len(rpq) - len(measurable_rpq)
+        min_reach = min((r["reachable"] for r in measurable_rpq if r.get("reachable") is not None), default=None)
+        min_dist = min((r["in_own_district"] for r in luv if r.get("n_linked")), default=None)
+        meas_note = f" ({unmeasurable_rpq} below 50% EPC coverage)" if unmeasurable_rpq else ""
         card(G3, "register_integrity", "Register address & UPRN quality",
              "Can our copies of council registers actually be matched to streets and districts?",
              "Every indexed council register is checked for how many licences resolve to an EPC street in that district "
              "and how many linked UPRNs stay inside the council's postcode districts.",
-             f"{len(rpq) - len(bad_rpq)}/{len(rpq)} registers pass street reachability (lowest measurable: {_pct(min_reach, 1)}); "
+             f"{len(measurable_rpq) - len(bad_rpq)}/{len(measurable_rpq)} measurable registers pass street reachability "
+             f"(lowest measurable: {_pct(min_reach, 1)}){meas_note}; "
              f"{len(luv) - len(bad_luv)}/{len(luv)} pass district UPRN consistency (lowest: {_pct(min_dist, 1)}).",
              "Publishing stops if measurable street reachability <90% or district UPRN agreement <98%.",
              "pass" if (not bad_rpq and not bad_luv) else "fail", gate=True)
@@ -1610,18 +1879,18 @@ def public_summary(
     se = report.get("scheme_expiry") or {}
     if se.get("expired") or se.get("expiring_soon"):
         se_items = [
-            {"label": f"{r['council']} ({r['scheme']}): EXPIRED {r['end']}", "hits": 1, "n": 1, "ok": False, "tested": True}
+            {"label": f"{r['council']} ({r['scheme']}): EXPIRED {r['end']}", "hits": 1, "n": 1, "ok": False, "tested": True, "display_only": True}
             for r in se.get("expired", [])
         ] + [
-            {"label": f"{r['council']} ({r['scheme']}): expires {r['end']} ({r['days_remaining']}d)", "hits": 0, "n": 1, "ok": True, "tested": True}
+            {"label": f"{r['council']} ({r['scheme']}): expires {r['end']} ({r['days_remaining']}d remaining)", "hits": 0, "n": 1, "ok": True, "tested": True, "display_only": True}
             for r in se.get("expiring_soon", [])
         ]
         card(G3, "scheme_expiry", "Council licensing scheme expiry",
              "Are any local Additional or Selective schemes expired or expiring within 14 days?",
              "Local Housing Act 2004 designations expire after at most 5 years unless renewed.",
              f"{len(se.get('expired', []))} expired, {len(se.get('expiring_soon', []))} expiring within 14 days.",
-             "Review `schemes.yaml` before relying on additional/selective flags after end dates.",
-             "fail" if se.get("expired") else "watch", items=se_items)
+             "Review schemes.yaml before relying on additional or selective flags after end dates.",
+             "fail" if se.get("expired") else "watch", gate=True, items=se_items)
 
     nc = report.get("negative_controls") or {}
     if nc:

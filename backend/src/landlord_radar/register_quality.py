@@ -36,8 +36,8 @@ from typing import Any
 LAHS_FILE = Path(__file__).resolve().parents[2] / "data" / "lahs" / "Local_Authority_Housing_Statistics_2024_25.xlsx"
 WALES_HMOS_FILE = Path(__file__).resolve().parents[2] / "data" / "lahs" / "wales_hmos_2024_25.json"
 WINDOW_MONTHS = 59
-CURRENT_SHARE = 0.5
-EFFECTIVE_SHARE = 0.3   # a month counts as "normal" at half the council's median monthly issues
+CURRENT_SHARE = 0.5   # a month counts as "normal" at half the council's median monthly issues
+EFFECTIVE_SHARE = 0.3
 MIN_MEDIAN_FOR_HOLES = 3  # small councils legitimately issue nothing in some months
 
 
@@ -136,7 +136,12 @@ def date_quality(monthly: dict[dt.date, int], snapshot: dt.date) -> dict[str, An
     counts = [monthly.get(m, 0) for m in win]
     if sum(counts) == 0:
         return None
-    med = statistics.median(counts)
+    # Skip leading zero export-lag months when estimating normal issuance rate.
+    first_nz = next((i for i, c in enumerate(counts) if c > 0), 0)
+    med = statistics.median(counts[first_nz:first_nz + 30])
+    if med <= 0:
+        pos = [c for c in counts if c > 0]
+        med = statistics.median(pos) if pos else 0
     if med <= 0:
         return None
     current_idx = next((i for i, c in enumerate(counts) if c >= CURRENT_SHARE * med), None)

@@ -18,7 +18,7 @@
       </div>
 
       <nav class="nav-tabs" aria-label="Primary views">
-        <button type="button" class="nav-tab active" data-view="properties">Properties</button>
+        <button type="button" class="nav-tab active" data-view="properties" aria-current="page">Properties</button>
         <button type="button" class="nav-tab hidden" data-view="landlords">Repeat Landlords</button>
         <button type="button" class="nav-tab" data-view="councils">Council Registers</button>
         <button type="button" class="nav-tab" data-view="about">About</button>
@@ -40,23 +40,23 @@
     <main id="view-properties" class="workspace" data-mobile-tab="list">
       <aside class="panel-list">
         <div class="tier-bar tier-bar-3" id="tier-bar" role="group" aria-label="Filter by alert tier">
-          <button type="button" class="tier-pill active" data-tier="ALL">
+          <button type="button" class="tier-pill active" data-tier="ALL" aria-pressed="true">
             <span>All Alerts</span>
             <strong id="cnt-all">–</strong>
           </button>
-          <button type="button" class="tier-pill tier-illegal" data-tier="likely_illegal">
+          <button type="button" class="tier-pill tier-illegal" data-tier="likely_illegal" aria-pressed="false">
             <span>Likely Illegal</span>
             <strong id="cnt-illegal">–</strong>
           </button>
-          <button type="button" class="tier-pill tier-priority" data-tier="high_priority">
+          <button type="button" class="tier-pill tier-priority" data-tier="high_priority" aria-pressed="false">
             <span>High Priority</span>
             <strong id="cnt-priority">–</strong>
           </button>
-          <button type="button" class="tier-pill tier-flagged" data-tier="flagged" title="Every property with at least one finding. Click to browse the ones that aren't alerts: low confidence, suggested house ruled out by Street View, or cleared on checking">
+          <button type="button" class="tier-pill tier-flagged" data-tier="flagged" aria-pressed="false" title="Every property with at least one finding. Click to browse the ones held back from public alerts: low confidence, suggested house ruled out by Street View, or duplicate adverts">
             <span>Flagged</span>
             <strong id="cnt-flagged">–</strong>
           </button>
-          <button type="button" class="tier-stat tier-stat-btn" id="btn-scanned" title="Every advert checked in the latest run. Click for a chart of the flagged ones by the two probabilities">
+          <button type="button" class="tier-stat tier-stat-btn" id="btn-scanned" title="Every advert checked in the latest run. Click for a scatter chart of the flagged listings">
             <span>Adverts Scanned</span>
             <strong id="cnt-scanned">–</strong>
           </button>
@@ -97,7 +97,7 @@
                 <input type="checkbox" id="chk-sv-checked">
                 <span id="lbl-sv-checked">Street View checked</span>
               </label>
-              <label class="saved-toggle">
+              <label class="saved-toggle saved-toggle-saved">
                 <input type="checkbox" id="chk-saved-only">
                 <span>Saved (★)</span>
               </label>
@@ -305,7 +305,7 @@
       <div class="modal-card modal-wide">
         <div class="modal-head">
           <h2 id="method-title">How This Was Worked Out</h2>
-          <button type="button" id="btn-close-method" class="btn btn-sm">Close</button>
+          <button type="button" id="btn-close-method" class="btn btn-sm" aria-label="Close methodology modal">Close</button>
         </div>
         <p class="modal-note">Every alert keeps two questions apart: is it the right house, and is a rule broken if it is. No landlord is accused on a guessed door. Below: the decision steps, how each part is worked out, and which numbers are fitted from real outcomes and which are still set by hand.</p>
         <div id="method-tree"></div>
@@ -320,7 +320,7 @@
       <div class="modal-card modal-wide">
         <div class="modal-head">
           <h2 id="scatter-title">Every flagged advert, by its two probabilities</h2>
-          <button type="button" class="btn btn-sm" data-close-modal>Close</button>
+          <button type="button" class="btn btn-sm" data-close-modal aria-label="Close scatter plot modal">Close</button>
         </div>
         <p class="modal-note" id="scatter-note"></p>
         <div class="scatter-wrap">
@@ -335,7 +335,7 @@
       <div class="modal-card modal-wide">
         <div class="modal-head">
           <h2 id="register-title">Register</h2>
-          <button type="button" class="btn btn-sm" data-close-modal>Close</button>
+          <button type="button" class="btn btn-sm" data-close-modal aria-label="Close register viewer">Close</button>
         </div>
         <p class="modal-note" id="register-note"></p>
         <div class="register-controls">
@@ -357,9 +357,9 @@
       <div class="modal-card">
         <div class="modal-head">
           <h2 id="report-title">Draft Council Housing Report</h2>
-          <button type="button" id="btn-close-report" class="btn btn-sm">Close</button>
+          <button type="button" id="btn-close-report" class="btn btn-sm" aria-label="Close report modal">Close</button>
         </div>
-        <p class="modal-note">Includes the OpenRent advert URL, exact date classified, council register snapshot date, rules flagged, and Street View check details.</p>
+        <p class="modal-note" id="report-modal-note">Includes the OpenRent advert URL, exact date classified, council register snapshot date, rules flagged, and Street View check details.</p>
         <textarea id="report-textarea" rows="15"></textarea>
         <div class="modal-actions">
           <button type="button" id="btn-copy-report" class="btn primary">Copy Report Text</button>
@@ -373,7 +373,7 @@
       <div class="modal-card lightbox-card">
         <div class="modal-head">
           <h3 id="lightbox-title">Street View Image Preview</h3>
-          <button type="button" id="btn-close-lightbox" class="btn btn-sm">✕ Close</button>
+          <button type="button" id="btn-close-lightbox" class="btn btn-sm" aria-label="Close image preview">✕ Close</button>
         </div>
         <div class="lightbox-frame">
           <span class="lightbox-stack">

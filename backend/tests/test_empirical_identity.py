@@ -28,7 +28,7 @@ def _flag(res, kind):
 def test_licence_finding_is_capped_at_the_measured_licence_rate(fitted):
     res = recalibrate_property(_base_prop(), "2026-11-17")
     f = _flag(res, "no_licence_mandatory")
-    assert f["p_identity"] == 0.8 and "Capped at 80%" in f["identity_note"]
+    assert f["p_identity"] == 0.8 and "cap this house-match estimate at 80%" in f["identity_note"]
 
 
 def test_a_confirmed_unlicensed_door_rises_only_to_the_confirmed_rate(monkeypatch):

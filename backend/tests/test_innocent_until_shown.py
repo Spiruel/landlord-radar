@@ -191,4 +191,4 @@ def test_unmeasured_register_is_not_assumed_complete():
     scaled = recalibrate_property(_base_prop(council="Bristol, City of", postcode_outward="BS5"), "2026-11-17", regs)
     f0 = next(f for f in full["calibrated_flags"] if f["kind"] == "no_licence_mandatory")
     f1 = next(f for f in scaled["calibrated_flags"] if f["kind"] == "no_licence_mandatory")
-    assert f1["p_breach"] < f0["p_breach"] and "median where we can measure it" in f1["identity_note"]
+    assert f1["p_breach"] < f0["p_breach"] and "median across measured councils" in f1["identity_note"]

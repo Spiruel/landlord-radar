@@ -62,8 +62,7 @@ registers:
 - path: kensington_and_chelsea_manual_2026-12-04.csv
   council: Kensington and Chelsea
   snapshot_date: '2026-12-04'
-  wdtk_source: Public register (https://rbkc.metastreet.co.uk/public-register), searched
-    district by district in a browser with the register collector
+  wdtk_source: https://rbkc.metastreet.co.uk/public-register
 - path: wdtk_hmo_register_2026_2027.xlsx
   council: Cheltenham
   snapshot_date: '2026-10-06'

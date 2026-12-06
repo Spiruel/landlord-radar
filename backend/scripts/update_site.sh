@@ -46,7 +46,18 @@ for arg in "$@"; do
 done
 
 PUBLISHED=(frontend/api frontend/sv_assets frontend/audits.json backend/data/registers_manifest.yaml)
-step() { printf '\n\033[1m== %s ==\033[0m\n' "$*"; }
+RUN_START=$(date +%s)
+STEP_START=$RUN_START
+step_done() {
+  local now elapsed
+  now=$(date +%s)
+  elapsed=$((now - STEP_START))
+  printf '  [completed in %ss]\n' "$elapsed"
+}
+step() {
+  STEP_START=$(date +%s)
+  printf '\n\033[1m== %s ==\033[0m\n' "$*"
+}
 
 cd "$REPO"
 branch="$(git rev-parse --abbrev-ref HEAD)"
@@ -70,16 +81,41 @@ if [ "$PULL" = 1 ]; then
     scripts/sync_pi.sh pull-registers
     uv run python scripts/sync_wdtk_registers.py
   fi
+  step_done
 fi
 
 step "2. Pipeline: listings + registers -> store"
-uv run python scripts/run_openrent_pipeline.py --epc-csv data/epc --resolve-councils --fetch-exemptions
-# How fast each council's "no licence" ages (export lag, grant rate): refit from the
-# registers just loaded, before calibration reads it.
-uv run python scripts/fit_register_staleness.py > /dev/null
-# How often each kind of finding names the right house, from the Street View checks so far;
-# calibration caps identity at the cautious end of it.
-uv run python scripts/fit_identity.py
+REUSE_FLAG=""
+if [ "$REGISTERS" = 0 ] && [ -f data/landlord_radar.duckdb ]; then
+  if uv run python -c "
+import pathlib, sys, yaml, duckdb
+db = pathlib.Path('data/landlord_radar.duckdb')
+man = pathlib.Path('data/registers_manifest.yaml')
+db_m = db.stat().st_mtime
+if man.stat().st_mtime > db_m:
+    sys.exit(1)
+rows = (yaml.safe_load(man.read_text()) or {}).get('registers') or []
+for r in rows:
+    p = pathlib.Path('data') / str(r.get('path') or '')
+    if p.exists() and p.stat().st_mtime > db_m:
+        sys.exit(1)
+c = duckdb.connect(str(db), read_only=True)
+n = c.execute('SELECT count(*) FROM registers').fetchone()[0]
+c.close()
+sys.exit(0 if n > 0 else 1)
+"; then
+    REUSE_FLAG="--reuse-registers"
+  fi
+fi
+uv run python scripts/run_openrent_pipeline.py --epc-csv data/epc --resolve-councils --fetch-exemptions $REUSE_FLAG
+# Fit register staleness and identity ceilings in parallel (both read-only on DuckDB).
+uv run python scripts/fit_register_staleness.py > /dev/null &
+pid_stale=$!
+uv run python scripts/fit_identity.py &
+pid_id=$!
+wait "$pid_stale"
+wait "$pid_id"
+step_done
 
 if [ "$VISION" = 1 ]; then
   step "3. Street View batch (every unchecked flagged property) + rebuild site data"
@@ -88,17 +124,26 @@ else
   step "3. Rebuild site data"
   uv run python scripts/rebuild_site.py
 fi
+step_done
 
 step "4. Placebos, audits & public hygiene (strict)"
-uv run python scripts/run_placebos.py --strict
-uv run python scripts/run_audits.py --strict
-python3 scripts/check_public_hygiene.py
+# Placebos run on an isolated APFS CoW copy while audits read the main store; merge at end.
+uv run python scripts/run_placebos.py --strict &
+pid_pl=$!
+uv run python scripts/run_audits.py --strict --skip-placebo-merge &
+pid_au=$!
+wait "$pid_pl"
+wait "$pid_au"
+uv run python scripts/run_audits.py --strict --merge-placebo-only
+uv run python scripts/check_public_hygiene.py
+step_done
 
 step "5. Publish"
 cd "$REPO"
 git add -A -- "${PUBLISHED[@]}"
 if git diff --cached --quiet; then
   echo "Nothing new to publish."
+  printf '\nTotal update_site.sh time: %ss\n' "$(($(date +%s) - RUN_START))"
   exit 0
 fi
 git commit -q -m "chore(data): routine update $(date +%Y-%m-%d)"
@@ -109,3 +154,5 @@ if [ "$PUSH" = 1 ]; then
 else
   echo "Committed locally; push with: git push origin master"
 fi
+step_done
+printf '\nTotal update_site.sh time: %ss\n' "$(($(date +%s) - RUN_START))"

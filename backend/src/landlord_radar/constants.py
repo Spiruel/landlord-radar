@@ -18,6 +18,9 @@ NATIONAL_UNLICENSED_SHARE = round((LAHS_LICENSABLE - LAHS_LICENSED) / LAHS_LICEN
 # (CLAUDE.md invariant 5 is the per-listing snapshot gate; this is the register-wide
 # pause).
 REGISTER_MAX_AGE_DAYS = 180
+# The licences in a copy run only to its fitted effective date (register_staleness); data
+# older than this is too stale to price by a hazard rate, whatever the download date.
+REGISTER_MAX_EFFECTIVE_AGE_DAYS = 365
 
 # A postcode district is put in one council only when at least this share of its
 # postcodes lie in that council.

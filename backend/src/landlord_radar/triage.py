@@ -1373,6 +1373,9 @@ def street_level_discrepancy_flags(
             continue
         if pin_agrees(getattr(listing, "street_pin_m", None)) is False:
             continue
+        if listing.address.primary_number is not None and any(
+                ms.posterior >= 0.5 for ms in index.match(listing.address)):
+            continue  # the advert names a house that matches a licence: not a street-level shortfall
         reqs = required_licences(
             listing,
             designations,
@@ -1419,7 +1422,9 @@ def street_level_discrepancy_flags(
             live = live - 1 if end else live + 1
             n = max(n, live)
         # Only licences that can cover an HMO: a selective licence can't (s.85(1)).
-        m = sum(1 for lid in index.on_street(group[0].address)
+        m = sum(1 for lid in index.on_street(
+                    group[0].address,
+                    epc_index.street_postcodes(group[0].address) if epc_index is not None else None)
                 if not (licences is not None and lid in licences
                         and getattr(licences[lid], "scheme", None) is SchemeType.SELECTIVE))
         shortfall = n - m

@@ -10,8 +10,11 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
+
+_VALID_LISTING_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 
 
 def file_sha256(path: Path) -> str | None:
@@ -54,6 +57,8 @@ def build_evidence_snapshot(
         "raw_description": raw.get("description") or "",
         "raw_features": raw.get("features") or "",
         "raw_last_seen": str(raw.get("last_seen") or ""),
+        **({"raw_html_sha256": raw.get("raw_html_sha256") or prop.get("raw_html_sha256")}
+           if (raw.get("raw_html_sha256") or prop.get("raw_html_sha256")) else {}),
         "epc_lmk_key": None if prop.get("sv_refutation_fixed") else prop.get("epc_lmk_key"),
         "epc_url": prop.get("epc_url"),
         "sv_status": sv.get("status"),
@@ -119,6 +124,8 @@ def archive_public_evidence(
         lid = str(prop.get("listing_id") or "")
         if not lid:
             continue
+        if not _VALID_LISTING_ID_RE.match(lid):
+            raise ValueError(f"Invalid listing_id for archive path: {lid!r}")
         council = str(prop.get("council") or "")
         reg_hash = reg_lookup.get(council)
         snap = build_evidence_snapshot(

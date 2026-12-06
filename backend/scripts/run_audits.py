@@ -35,9 +35,34 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--store", default=str(ROOT / "data" / "landlord_radar.duckdb"))
     ap.add_argument("--published", default=str(ROOT / "docs" / "public.json"))
+    ap.add_argument("--data", default=str(ROOT / "docs" / "data.json"))
     ap.add_argument("--perms", type=int, default=1000)
     ap.add_argument("--strict", action="store_true")
+    ap.add_argument("--skip-placebo-merge", action="store_true",
+                    help="Compute audit-<date>.json and exit without reading placebo-<date>.json or writing frontend/audits.json.")
+    ap.add_argument("--merge-placebo-only", action="store_true",
+                    help="Merge existing audit-<date>.json + placebo-<date>.json into frontend/audits.json and enforce gates.")
     args = ap.parse_args()
+
+    out = ROOT / "data" / "audits" / f"audit-{dt.date.today().isoformat()}.json"
+    pin_path = ROOT / "data" / "audits" / "pin_precision.json"
+    placebo_path = ROOT / "data" / "audits" / f"placebo-{dt.date.today().isoformat()}.json"
+    public_out = ROOT.parent / "frontend" / "audits.json"
+
+    if args.merge_placebo_only:
+        report = json.loads(out.read_text())
+        pin = json.loads(pin_path.read_text()) if pin_path.exists() else None
+        placebo_report = json.loads(placebo_path.read_text()) if placebo_path.exists() else None
+        fails = [f for f in (report.get("failures") or []) if f != "end-to-end placebos failed"]
+        if placebo_report is not None and not placebo_report.get("ok", True):
+            fails.append("end-to-end placebos failed")
+        report["failures"] = fails
+        out.write_text(json.dumps(report, indent=1, default=str))
+        public_out.write_text(
+            json.dumps(A.public_summary(report, pin, placebo_report=placebo_report), separators=(",", ":"), default=str)
+        )
+        print("merged failures:", fails or "none")
+        return 1 if (args.strict and fails) else 0
 
     conn = duckdb.connect(args.store, read_only=True)
     df = A.attach_council(conn, A.load_listing_frame(conn))
@@ -102,6 +127,7 @@ def main() -> int:
         name: A.landlord_test_calibration(props, STRATA[name]) for name in ("council", "street_x_size")}
     report["register_signal_placebo"] = A.register_signal_placebo(conn, df)
     report["register_lag_confounder"] = A.register_lag_confounder(conn, df, n_perm=args.perms)
+    report["register_staleness_backtest"] = A.register_staleness_backtest(conn)
     regs = []
     if Path(args.published).exists():
         regs = json.loads(Path(args.published).read_text()).get("registers") or []
@@ -111,8 +137,9 @@ def main() -> int:
     # council outcomes go in data/review_outcomes.csv (listing_id, outcome) as they arrive.
     outcomes_csv = ROOT / "data" / "review_outcomes.csv"
     outcomes = pd.read_csv(outcomes_csv, dtype=str).to_dict("records") if outcomes_csv.exists() else []
-    if Path(args.published).exists():
-        report["reliability"] = A.reliability(json.loads(Path(args.published).read_text()), outcomes)
+    rel_path = Path(args.data) if Path(args.data).exists() else Path(args.published)
+    if rel_path.exists():
+        report["reliability"] = A.reliability(json.loads(rel_path.read_text()), outcomes)
     schemes_path = ROOT / "data" / "schemes.yaml"
     if schemes_path.exists():
         report["scheme_expiry"] = A.scheme_expiry_check(schemes_path)
@@ -121,9 +148,9 @@ def main() -> int:
         try:
             from landlord_radar.ftt_validation import evaluate_openrent_against_ftt
 
-            ftt_df = pd.read_parquet(ftt_parquet)
+            ftt_df = conn.execute("SELECT * FROM read_parquet(?)", [str(ftt_parquet)]).fetchdf()
             report["ftt_validation"] = evaluate_openrent_against_ftt(
-                df, pd.to_numeric(df.get("max_p_joint"), errors="coerce").fillna(0.0).tolist(), ftt_df,
+                df, pd.to_numeric(df["max_p"], errors="coerce").fillna(0.0).tolist(), ftt_df,
             )
         except Exception as exc:
             report["ftt_validation"] = {"error": str(exc)}
@@ -154,18 +181,22 @@ def main() -> int:
               for k, v in report["wording_robustness"]["harmless_edits"].items() if not v["ok"]]
     if not report["register_signal_placebo"]["ok"]:
         fails.append("shuffled-register placebo: our register copy does no better than random streets")
+    se = report.get("scheme_expiry") or {}
+    if se and not se.get("ok", True):
+        exp_councils = ", ".join(r["council"] for r in se.get("expired", []))
+        fails.append(f"expired licensing scheme(s) in schemes.yaml: {exp_councils}")
+
+    placebo_report = json.loads(placebo_path.read_text()) if (not args.skip_placebo_merge and placebo_path.exists()) else None
+    if placebo_report is not None and not placebo_report.get("ok", True):
+        fails.append("end-to-end placebos failed")
     report["failures"] = fails
 
-    out = ROOT / "data" / "audits" / f"audit-{dt.date.today().isoformat()}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=1, default=str))
-    # The plain-words version for the site's About page (merging latest end-to-end placebo report if present).
-    pin_path = ROOT / "data" / "audits" / "pin_precision.json"
-    pin = json.loads(pin_path.read_text()) if pin_path.exists() else None
-    placebo_path = ROOT / "data" / "audits" / f"placebo-{dt.date.today().isoformat()}.json"
-    placebo_report = json.loads(placebo_path.read_text()) if placebo_path.exists() else None
-    public = ROOT.parent / "frontend" / "audits.json"
-    public.write_text(json.dumps(A.public_summary(report, pin, placebo_report=placebo_report), separators=(",", ":"), default=str))
+    if not args.skip_placebo_merge:
+        # The plain-words version for the site's About page (merging latest end-to-end placebo report if present).
+        pin = json.loads(pin_path.read_text()) if pin_path.exists() else None
+        public_out.write_text(json.dumps(A.public_summary(report, pin, placebo_report=placebo_report), separators=(",", ":"), default=str))
 
     lp = report["landlord_placebo"]["name_council"]
     print(f"adverts {report['n_adverts']}, homes {lp['flagged|none']['n_homes']}, "

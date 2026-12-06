@@ -24,12 +24,13 @@ uv run python scripts/run_placebos.py --strict # end-to-end placebo adverts, bef
 
 `run_placebos.py` feeds adverts that are innocent by construction (licensed houses
 advertised within their licence, by street and with the number, let by room and whole;
-1-2 bed flats outside selective schemes; large lets in councils whose register we don't
-hold) to the real `run_openrent_pipeline.py` on a copy of the store, then exports,
+1-2 bed flats outside selective schemes; selective lets; single-family 5-bed lets;
+resident-landlord lodgers; Band C homes on Band F/G streets; multi-room ads for one
+licensed HMO; large lets in councils whose register we don't hold) to the real
+`run_openrent_pipeline.py` (`--reuse-registers`) on a CoW copy of the store, then exports,
 calibrates and sanitises the copy exactly as the site is. --strict fails if any placebo
-is published, or if the positive control (a real home not on its register, advertised
-with its number as a 7-bed room let) gets a licence finding less than half the time:
-without power, a clean placebo means nothing. `tests/test_placebos.py` is the synthetic
+is published or accused, if named licensed doors miss their licence >2%, or if numbered/street-only
+positive controls fail detection power thresholds. `tests/test_placebos.py` is the synthetic
 version (every gate there has a positive control too, including that publication is
 reachable at all). A placebo may keep the prior (a street-only advert on a street with
 licences could be any house there) but never more than `NATIONAL_UNLICENSED_SHARE`.
@@ -47,7 +48,7 @@ reaches the site. The site reads its data through `frontend/api.js` from a stati
 property, registers one postcode district at a time); the whole public payload is
 `backend/docs/public.json`, which audits and scripts read and which is not served. Publishing prunes `sv_assets` images that no published data refers to
 (`sv_assets.prune_unreferenced_assets`). Pi-side ops (push code, cron, status) are
-`scripts/sync_pi.sh`; manual register triage/ingestion is handled by `register_desk.py` (`scripts/register_desk.py` + browser extension in `frontend/tools/register-collector/`). Note that `evidence_archive.py` and `shadow_model.py` are also in production codebase (`evidence_archive.py` awaits wiring into `publish_site_from_store`, and `shadow_model` scores internal `Needs Verification` leads without auto-publishing).
+`scripts/sync_pi.sh`; manual register triage/ingestion is handled by `register_desk.py` (`scripts/register_desk.py` + browser extension in `frontend/tools/register-collector/`). `evidence_archive.py` archives SHA-256 receipts during `publish_site_from_store()`, `shadow_model.py` scores internal leads (and never triggers public alerts when standard checks already classify a property), and `run_openrent_pipeline.py` supports `--reuse-registers` and smart EPC postcode-cache skipping to keep routine updates fast.
 
 `run_audits.py` (landlord_radar/audits.py) writes data/audits/audit-<date>.json. With
 --strict it fails on: a negative control firing (a mandatory finding on a 1-2 bed let,
