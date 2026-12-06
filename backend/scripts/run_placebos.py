@@ -114,6 +114,9 @@ def sample(conn, per_council: int, seed: int) -> list[dict]:
         SELECT l.council, l.licence_id, l.max_persons, e.address_raw, e.postcode_outward, u.lat, u.lng, l.uprn
         FROM licences l
         JOIN epc_records e ON e.uprn = l.uprn AND e.postcode_outward = l.postcode_outward
+             -- The EPC must agree with the licence's own street and door: a UPRN link can
+             -- join "24 Croxteth Road" to "24 Princes Court, 6 Croxteth Road", a flat.
+             AND e.street_key = l.street_key AND e.primary_number = l.primary_number
         JOIN uprn_points u ON u.uprn = l.uprn
         WHERE l.uprn IS NOT NULL AND l.sub_building IS NULL
           AND (l.expires IS NULL OR l.expires > ?)
