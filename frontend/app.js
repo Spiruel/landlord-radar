@@ -141,6 +141,76 @@
     return `${Math.round((Number(val) || 0) * 100)}%`;
   }
 
+  function formatLikelihoodSummary(point, ci95) {
+    const hasRange = Array.isArray(ci95) && (ci95[1] - ci95[0]) > 0.005;
+    if (hasRange) {
+      if (Math.round((Number(point) || 0) * 100) <= Math.round(ci95[0] * 100)) {
+        return `Estimated breach likelihood: ${pct(ci95[0])}–${pct(ci95[1])} (cautious lower-end estimate: ${pct(point)})`;
+      }
+      return `Estimated breach likelihood: ${pct(point)} (plausible range: ${pct(ci95[0])}–${pct(ci95[1])})`;
+    }
+    return `Estimated breach likelihood: ${pct(point)}`;
+  }
+
+  function cleanIdentityNote(note) {
+    if (!note) return "";
+    return String(note)
+      .replace(/Our copy of [^.]*?accounts for an estimated 100% of its licences after allowing for address-matching misses of [^%]+%\.\s*Assuming roughly \d+% of licensable HMOs in England are unlicensed, we scale this estimate down to 100% of its initial value\./gi, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+  }
+
+  function cleanStalenessNote(note) {
+    if (!note) return "";
+    return String(note).replace(/register-age discount/gi, "estimated likelihood the property remains unlicensed");
+  }
+
+  function ruleExplanationOnly(f, meta) {
+    const desc = (meta && meta.plain_desc) || "";
+    if (!desc) return "";
+    if (f.kind === "lapsed_licence") {
+      return "Letting an HMO after its council licence expires without a pending renewal is a breach of Part 2 of the Housing Act 2004.";
+    }
+    return desc
+      .replace(/\s*We found no valid licence for this property on the council's register\.?/gi, "")
+      .replace(/\s*No renewal appears in our copy of the register\.?/gi, "")
+      .replace(/\s*Official government records show an F or G energy certificate and no matching exemption\.?/gi, "")
+      .trim();
+  }
+
+  function buildDossierTakeaway(p) {
+    if (p.shadow_hmo_role === "lead") {
+      return "Standard register checks could not settle this listing, but the advert's wording and pricing match patterns seen in unlicensed shared houses.";
+    }
+    const dispAddr = p.determined_address || p.address || "this property";
+    const street = String(p.address || "").split(",")[0].trim() || "this street";
+    const council = p.council || "the council";
+    const regSnap = p.register_snapshot_date ? fmtDateLong(p.register_snapshot_date) : "";
+    const top = topFlag(p.calibrated_flags) || (p.calibrated_flags || []).find((f) => f.status !== "paused") || null;
+    if (top && top.scope === "licence") {
+      if (isSvConfirmed(p)) {
+        return `${dispAddr} was matched from advert photos, and no valid licence appears on ${council}'s register copy${regSnap ? ` (${regSnap})` : ""}.`;
+      }
+      if (p.street_alternative_status === "stronger_match") {
+        return `No building on ${street} holds a covering licence on ${council}'s register copy${regSnap ? ` (${regSnap})` : ""}.`;
+      }
+      return `No covering licence was confirmed for this let on ${council}'s register copy${regSnap ? ` (${regSnap})` : ""}.`;
+    }
+    if (top && top.kind === "mees_breach") {
+      return `Official energy records link ${dispAddr} to a Band ${p.epc_current_band || "F or G"} certificate with no registered exemption.`;
+    }
+    if (top && top.kind === "lapsed_licence") {
+      return `${council}'s register records an expired HMO licence for ${dispAddr} with no logged renewal.`;
+    }
+    if (top && top.kind === "over_occupancy") {
+      return `The advert offers ${p.bedrooms || "more"} bedrooms, exceeding the capacity permitted on ${dispAddr}'s council licence.`;
+    }
+    if (top && top.label) {
+      return `${top.label} flagged for ${dispAddr} (${council}).`;
+    }
+    return `Active housing compliance alert for ${dispAddr} (${council}).`;
+  }
+
   // A Street View check only counts if there was an exterior advert photo to
   // compare against Street View. When it was skipped (interior photos only,
   // no coverage), the page says nothing about Street View for that house.
@@ -207,12 +277,12 @@
         const photoLeads = sv.contrast_margin != null && sv.contrast_margin > 0;
         bullets.push(["House number", `Advert photos show door ${sv.door_number_read}, matching ${door}.`]);
         bullets.push(["Street View check", photoLeads
-          ? `Street View imagery${svWhen} matches ${door} (${simPct(sv.target_similarity)}) better than neighbours (${simPct(sv.contrast_similarity)}).`
+          ? `Street View imagery${svWhen} matches ${door} more closely than neighbouring houses.`
           : `Street View imagery${svWhen} shows look-alike neighbours and does not contradict door ${sv.door_number_read}.`]);
       } else {
-        bullets.push(["Photo match", `Checked${svWhen}, the exterior photo matches ${door}${simPct(sv.target_similarity) ? ` (${simPct(sv.target_similarity)} similarity)` : ""}.`]);
+        bullets.push(["Photo match", `Checked${svWhen}, the exterior photo matches ${door} more closely than neighbouring houses.`]);
         if (simPct(sv.contrast_similarity)) {
-          bullets.push(["Closest neighbour", `The nearest look-alike house scored ${simPct(sv.contrast_similarity)} similarity.`]);
+          bullets.push(["Closest neighbour", "The nearest look-alike neighbour was less similar."]);
         }
       }
       if (hasFrameNbr) {
@@ -227,7 +297,7 @@
           : `Matched to ${door} on Google Street View.`,
         summary: "",
         bullets,
-        limitations: `Estimated likelihood of identifying the correct property: ${pct(pIdAddr)}.${hasFrameNbr ? " Adjacent homes appear in the same frame." : ""}`,
+        limitations: `Likelihood of identifying the correct property: ${pct(pIdAddr)}.${hasFrameNbr ? " Adjacent homes appear in the same frame." : ""}`,
         links,
         text: `Linked to ${door} via ${confirmBasis(p) === "number" ? "visible house number" : "Street View photo match"}.`,
       };
@@ -236,13 +306,12 @@
     // (c) Whole-street check with zero compatible licences.
     if (p.street_alternative_status === "stronger_match") {
       const nTxt = counts.n ? `all ${counts.n} buildings` : "every building";
-      const regWhen = p.register_snapshot_date ? ` from ${fmtDateLong(p.register_snapshot_date)}` : "";
       return {
         key: "street",
         label: "Whole street checked",
         cls: "fresh",
         headline: `No licensed properties found on ${street}.`,
-        summary: `We checked ${nTxt} on ${street} against our register copy${regWhen}. The exact door number does not change this finding.`,
+        summary: `Checked ${nTxt} on ${street}; the exact door number does not change this finding.`,
         bullets: [],
         limitations: `Estimated likelihood the advert names the right street: ${pct(pIdAddr)}. Remaining doubt is whether our register copy is complete.`,
         text: `No licensed properties found among ${nTxt} on ${street}.`,
@@ -679,12 +748,19 @@
       <div class="explainer-diagram-card">
         <h4>4. Which house in the photo is let</h4>
         ${svgFrame}
-        <p>A photo of the outside often shows more than one house: a pair of terraced front doors, or a semi and its twin. Matching the photo to one house on Street View doesn't rule out the house next door in the same frame. Image matching can't reliably tell adjacent terraces apart either: on hand-checked adverts it puts the right house first only about half the time.</p>
-        <p>So a confirmed match puts the let among the houses in the frame: the matched house and the next door on each side, on the same side of the street. Each gets a share of the probability from how closely its Street View matches the photo, a scale fitted on a blind test. A next-door house that wasn't photographed gets the same share as the matched house, because the photo can't rule it out. A house number read in the advert shows which houses are in the frame, but not which of them is let, so it doesn't change the shares.</p>
-        <p>A finding then counts only the shares of houses it holds for. A licence finding holds for a neighbour without a council licence; a cold-homes (MEES) finding for a neighbour with an EPC of band F or G. Other findings rest on the matched house's own records, so a neighbour never counts in their favour:</p>
+        <ul class="report-bullets">
+          <li><strong>Why neighbouring houses matter:</strong> An exterior photo often includes the house next door (for example, a terraced pair or semi). Each adjacent building along the same side of the road gets a probability share based on how closely its Street View image matches the advert.</li>
+          <li><strong>How each house gets a share:</strong> Findings keep full weight only across the shares of houses they apply to—such as neighbours with no council licence, or Band F/G energy certificates. If a neighbour could make the let legal, certainty drops by that neighbour's share.</li>
+          <li><strong>When Street View cannot pick a single door:</strong> Across look-alike terraces, each viewed house is weighted by visual match and re-checked against the council register by door number and UPRN.</li>
+        </ul>
         <p class="method-formula">house certainty = chance the let is in the frame × total share of the houses the finding holds for</p>
-        <p>Next-door houses are found on the map from Ordnance Survey address points (OS Open UPRN), which mark every addressable building whether or not it has an EPC. The street's direction comes from the line of its numbered houses, and the buildings standing along the matched house's side of the road are its neighbours. A building with no EPC record is named only when the numbering leaves no doubt (one building between 67 and 71 must be 69); otherwise it stays unnamed. An unnamed house can't be looked up on the licence register unless the register gives its UPRN, so it is treated as one the finding doesn't hold for: the doubt goes to the landlord. If every house in the frame fails the same test, the finding keeps the full confidence of the match. If a neighbour could make the advert legal, confidence falls by that neighbour's share. </p>
-        <p>When Street View can't pick out one house, it still gives every house it viewed a probability of being the one in the advert photo, from how closely each matches. A finding then counts the share of that probability on houses it holds for: no council licence, or an EPC of F or G. A stretch of unlicensed next-door houses that takes most of the probability raises a licence finding. A photo that leans towards a licensed house lowers it. If every house viewed fails the test, the finding holds whichever one it is, even when the photo can't tell look-alike terraces apart. Houses Street View didn't view keep the earlier estimate, and anything short of a single-house match is capped at 90%. Each viewed house is re-checked against the current register by door number and property ID (UPRN), so a licence filed under another name still counts for the landlord.</p>
+        <details class="method-breakdown">
+          <summary>Technical details: address points &amp; terrace scoring</summary>
+          <div class="method-breakdown-body">
+            <p>On hand-checked adverts, image matching puts the right house first about half the time on look-alike terraces, so confirmed matches still include the next-door houses in the frame. Next-door houses are located from Ordnance Survey address points (OS Open UPRN), whether or not they have an EPC. An unnumbered building without an EPC is named only when numbering leaves no doubt (e.g., one building between 67 and 71); otherwise it stays unnamed and is treated in the landlord's favour unless a register UPRN matches.</p>
+            <p>A house number read in the advert confirms which houses are in the frame without altering their shares, and a neighbour with no Street View view receives the same share as the matched house. When no single door stands out, houses not viewed by Street View keep their prior estimate, and anything short of a single-house match is capped at 90%.</p>
+          </div>
+        </details>
       </div>
     `;
   }
@@ -827,7 +903,7 @@
             items: [
               ["Repeat Landlords tab", "Find anonymised landlord aliases linked to 2+ Likely Illegal or High Priority homes and trace them on the map."],
               ["Council Registers tab", "See every indexed council HMO register, its live snapshot age, and national coverage weighted by expected HMOs across 318 authorities."],
-              ["Draft a council email", "Inside any property view, generate a ready-to-send housing enforcement email in one click."],
+              ["Right of reply & corrections", "Landlords, agents, or officers can report a valid licence reference or correction from any property view."],
             ],
           }
         : {
@@ -842,7 +918,7 @@
             items: [
               ["Council Registers tab", "See every indexed council HMO register, its live snapshot age, and national coverage weighted by expected HMOs across 318 authorities."],
               ["About tab", "See the scale and cost of unlicensed HMOs, guidance for councils, and the screening checks behind every alert."],
-              ["Draft a council email", "Inside any property view, generate a ready-to-send housing enforcement email in one click."],
+              ["Right of reply & corrections", "Landlords, agents, or officers can report a valid licence reference or correction from any property view."],
             ],
           },
     ];
@@ -1173,7 +1249,7 @@
       const safeHUrl = safeHttpUrl(h.url);
       const popup = `<div style="font-size:12px;line-height:1.4;">
           <strong>${esc(h.address)}</strong><br>
-          <span>${esc(reasonLabel)}${h.p_calibrated != null ? ` (${pct(h.p_calibrated)})` : ""} · ${esc(h.council || "")}</span><br>
+          <span>${esc(reasonLabel)}${h.p_calibrated != null ? ` · Overall breach likelihood: ${pct(h.p_calibrated)}` : ""} · ${esc(h.council || "")}</span><br>
           ${safeHUrl ? `<a href="${esc(safeHUrl)}" target="_blank" rel="noopener">OpenRent advert ↗</a>` : ""}
         </div>`;
       let marker = null;
@@ -1189,13 +1265,14 @@
       card.tabIndex = 0;
       card.setAttribute("role", "button");
       card.setAttribute("aria-label", `Inspect held-back property at ${h.address || h.listing_id}`);
+      const heldTip = `${reasonText}${h.p_calibrated != null ? ` Overall breach likelihood: ${pct(h.p_calibrated)} (below alert threshold).` : ""}`;
       card.innerHTML = `
         <div class="card-top">
           <div>
             <div class="card-title">${esc(h.address)}</div>
             <div class="card-sub">${esc(h.council || "")} · ${esc(h.postcode_outward || "")}</div>
           </div>
-          <span class="verdict-badge verdict-held-back" title="${esc(reasonText)}">${esc(reasonLabel)}${h.p_calibrated != null ? ` · ${pct(h.p_calibrated)}` : ""}</span>
+          <span class="verdict-badge verdict-held-back" title="${esc(heldTip)}">${esc(reasonLabel)}</span>
         </div>
         <div class="card-facts">
           <span><strong>${h.rent_pcm ? "£" + Math.round(h.rent_pcm) + "/mo" : "Rent N/A"}</strong></span>
@@ -1311,7 +1388,7 @@
       <div class="verdict-callout held-back-callout">
         <div class="verdict-callout-top">
           <span>Flagged, not an alert: ${esc(reasonLabel)}</span>
-          ${h.p_calibrated != null ? `<span>${pct(h.p_calibrated)} confident</span>` : ""}
+          ${h.p_calibrated != null ? `<span>Overall breach likelihood: ${pct(h.p_calibrated)} (below alert threshold)</span>` : ""}
         </div>
         <p>${esc(reasonText)} ${duplicateLinkHtml(h)}${h.sv_verification && h.sv_verification.status === "confirmed_match" ? "Street View matched the advert photo to a house, so its photos are shown below." : "Street View images are kept only for alerts and for photos Street View matched to a house; this one's check is described in words."} Treat this as a lead, not a finding.</p>
       </div>
@@ -1427,10 +1504,16 @@
       const svMatched = isSvMatched(p);
       const svCheckedNoMatch = svWasCompared(p) && !isSvConfirmed(p);
       if (marker) {
+        const basisHint = svOk
+          ? " · ✓ Street View matched"
+          : (p.street_alternative_status === "stronger_match"
+            ? " · Whole street checked"
+            : (svCheckedNoMatch ? " · Street View checked" : ""));
         marker.bindPopup(
           `<div style="font-size:12px;line-height:1.4;">
             <strong>${esc(dispAddr)}</strong><br>
-            <span>${esc(tierLabel)} (${pct(p.p_calibrated)})${svOk ? " · ✓ Street View matched" : (svCheckedNoMatch ? " · Street View checked" : "")} · ${esc(p.council)}</span><br>
+            <span>${esc(tierLabel)}${basisHint} · ${esc(p.council)}</span><br>
+            <span>Estimated breach likelihood: ${pct(p.p_calibrated)}</span><br>
             <a href="#" onclick="event.preventDefault();window.__selectProp(${jsArg(p.listing_id)},false);">Open details →</a>
           </div>`
         );
@@ -1480,7 +1563,7 @@
             <div class="card-title">${esc(dispAddr)}</div>
             <div class="card-sub">${esc(p.council)} · ${esc(p.full_postcode || p.determined_postcode || p.postcode_outward || "")}</div>
           </div>
-          <span class="verdict-badge verdict-${tier}">${esc(tierLabel)} · ${pct(p.p_calibrated)}</span>
+          <span class="verdict-badge verdict-${tier}" title="${esc(formatLikelihoodSummary(p.p_calibrated, p.p_calibrated_ci95))}">${esc(tierLabel)}</span>
         </div>
         <div class="card-facts">
           <span><strong>${p.rent_pcm ? "£" + Math.round(p.rent_pcm) + "/mo" : "Rent N/A"}</strong></span>
@@ -1558,7 +1641,7 @@
     const isLookAlike = sv.status === "ambiguous_terrace";
     const neighbour = sv.contrast_address || "a neighbouring house";
     const targetCap = isSvConfirmed(p)
-      ? (confirmBasis(p) === "number" ? `2. Matched by house number: Street View of ${svAddr}` : `2. Match: Street View of ${svAddr}`)
+      ? (confirmBasis(p) === "number" ? `2. Matched by house number: Street View of ${svAddr}` : `2. Matched house: Street View of ${svAddr}`)
       : (isRuledOut ? `2. Ruled out: Street View of ${svAddr}` : `2. Suggested house: Street View of ${svAddr}`);
     const targetDetail = isSvConfirmed(p)
       ? "Google Street View of the house we matched the advert to."
@@ -1575,12 +1658,12 @@
       {
         glow: sv.match_regions ? `./${sv.match_regions.target}` : null,
         src: `./${sv.sv_target_img_rel}`,
-        cap: `${targetCap}${simPct(sv.target_similarity) ? ` (${simPct(sv.target_similarity)} similar)` : ""}`,
+        cap: targetCap,
         detail: targetDetail,
       },
       {
         src: `./${sv.sv_contrast_img_rel}`,
-        cap: `3. Most similar neighbour: ${sv.contrast_address || "same street"}${simPct(sv.contrast_similarity) ? ` (${simPct(sv.contrast_similarity)} similar)` : ""}`,
+        cap: `3. Neighbouring house: ${sv.contrast_address || "same street"}`,
         detail: "A neighbouring house on the same street, used for comparison.",
       },
     ] : [];
@@ -1588,41 +1671,48 @@
     const tSim = simPct(sv.target_similarity);
     const cSim = simPct(sv.contrast_similarity);
     const sweep = sv.sweep_summary && sv.sweep_summary.houses_checked > 1 ? sv.sweep_summary : null;
-    let contrastLine = "";
+    let plainOutcome = "";
+    let techContrastLine = "";
     if (showPhotos && isSvConfirmed(p) && confirmBasis(p) === "number") {
+      plainOutcome = `The advert's photos show door number <strong>${esc(sv.door_number_read)}</strong>, matching ${esc(svAddr)} on Google Street View.`;
       const photoLeads = sv.contrast_margin != null && sv.contrast_margin > 0;
-      contrastLine = `This match rests on the house number, not the photo comparison: the advert's photos show the number <strong>${esc(sv.door_number_read)}</strong>, which fits ${esc(svAddr)} on the advertised street. `
+      techContrastLine = `This match rests on the house number, not the photo comparison: the advert's photos show the number <strong>${esc(sv.door_number_read)}</strong>, which fits ${esc(svAddr)} on the advertised street. `
         + (photoLeads
           ? `The photo comparison agrees: the advert photo is ${tSim} similar to Street View of ${esc(svAddr)}, against ${cSim} for the most similar neighbour, ${esc(neighbour)}.`
           : `On the photo alone this house can't be told from its neighbours: the advert photo is ${tSim} similar to Street View of ${esc(svAddr)} and ${cSim} similar to ${esc(neighbour)}, which is common on streets of look-alike houses. The photo doesn't contradict the number (we drop a number match if the photo is under 55% similar, or more than 15 points behind a neighbour), so the match stands.`);
     } else if (showPhotos && isSvConfirmed(p)) {
-      contrastLine = tSim && cSim
-        ? `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)}, but only ${cSim} similar to the most similar neighbouring house on the same street. That gap is why we're confident this is the right house.`
+      plainOutcome = `The advert's exterior photo matches Google Street View of ${esc(svAddr)} more closely than neighbouring houses.`;
+      techContrastLine = tSim && cSim
+        ? `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)}, versus ${cSim} for the most similar neighbouring house on the same street.`
         : "The advert photo matches Street View of this house more closely than a neighbouring house on the same street.";
     } else if (showPhotos && isRuledOut) {
+      plainOutcome = `The advert's photo does not match ${esc(svAddr)}, so that suggested address was ruled out and the location stays at street level.`;
       const looksMoreLikeNeighbour = sv.contrast_margin != null && sv.contrast_margin < -0.02;
-      contrastLine = looksMoreLikeNeighbour
+      techContrastLine = looksMoreLikeNeighbour
         ? `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)}, the house first suggested for this advert, and ${cSim} similar to ${esc(neighbour)}. It looks more like the neighbour than the suggested house, so ${esc(svAddr)} is ruled out.`
         : `The advert photo is only ${tSim} similar to Street View of ${esc(svAddr)}, the house first suggested for this advert (${cSim} for ${esc(neighbour)}). A photo has to be at least 55% similar before we even consider it a possible match, and at least 82% with a lead of at least 20 points over the most similar other house to confirm it, so ${esc(svAddr)} is ruled out.`;
       if (sweep) {
         const bSim = simPct(sweep.best_similarity) || cSim;
         const sSim = simPct(sweep.second_similarity);
-        contrastLine += ` We also compared the advert photo against ${sweep.houses_checked} candidate houses along the street${sweep.expanded_street ? " (expanding beyond the map pin)" : ""} and none matched clearly enough to confirm${bSim ? ` (closest was ${bSim}${sSim ? ` vs ${sSim} for the next closest` : ""})` : ""}, so we don't name another house and the location stays at street level.`;
+        techContrastLine += ` We also compared the advert photo against ${sweep.houses_checked} candidate houses along the street${sweep.expanded_street ? " (expanding beyond the map pin)" : ""} and none matched clearly enough to confirm${bSim ? ` (closest was ${bSim}${sSim ? ` vs ${sSim} for the next closest` : ""})` : ""}, so we don't name another house and the location stays at street level.`;
       } else {
-        contrastLine += ` We don't name another house instead, so the location stays at street level.`;
+        techContrastLine += " We don't name another house instead, so the location stays at street level.";
       }
     } else if (showPhotos && isLookAlike) {
-      contrastLine = sweep
+      plainOutcome = "Houses along this terrace look too similar in Street View to confirm one exact door, so the location stays at street level.";
+      techContrastLine = sweep
         ? `We compared the advert photo against ${sweep.houses_checked} candidate houses along the street${sweep.expanded_street ? " (expanding beyond the map pin)" : ""} (${tSim} for ${esc(svAddr)} vs ${cSim} for ${esc(neighbour)}). To confirm a house we need at least 82% similarity and a lead of at least 20 points over the next closest house, so this isn't enough to say which house it is. The location stays at street level.`
         : `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)} and ${cSim} similar to ${esc(neighbour)}. To confirm a house we need at least 82% similarity and a lead of at least 20 points over the neighbour, so this isn't enough to say which house it is. The location stays at street level.`;
     }
-    const glowNote = sv.match_regions
-      ? `<label class="sv-glow-toggle"><input type="checkbox"${isRuledOut ? "" : " checked"} onchange="this.closest('.expand-body').classList.toggle('sv-glow-off', !this.checked)"> Show matching regions</label>
-        <p class="sv-compare-explainer sv-glow-note">The glow marks the regions of the advert photo and of Street View that the image model (DINOv2) finds alike, and each number marks the same feature in both photos (enlarge a photo to read the numbers). Sky and clouds are detected and left out, and only matches that fit one consistent change of viewpoint between the two photos are shown. This explains the image model's part of the similarity score; the score also weighs colour, window layout and other measures.${isRuledOut ? " Here the house was ruled out, so the glow shows only features that look alike, such as windows, not that it is the same house; it starts switched off." : ""}</p>`
+    const glowToggle = sv.match_regions
+      ? `<label class="sv-glow-toggle"><input type="checkbox"${isRuledOut ? "" : " checked"} onchange="this.closest('.expand-body').classList.toggle('sv-glow-off', !this.checked)"> Show matching regions</label>`
+      : "";
+    const glowExplainHtml = sv.match_regions
+      ? `<p class="method-reconcile">The glow marks the regions of the advert photo and of Street View that the image model (DINOv2) finds alike, and each number marks the same feature in both photos (enlarge a photo to read the numbers). Sky and clouds are detected and left out, and only matches that fit one consistent change of viewpoint between the two photos are shown. This explains the image model's part of the similarity score; the score also weighs colour, window layout and other measures.${isRuledOut ? " Here the house was ruled out, so the glow shows only features that look alike, such as windows, not that it is the same house; it starts switched off." : ""}</p>`
       : "";
     const galleryHtml = imgs.length
-      ? `<p class="sv-compare-explainer">${contrastLine} Click or press Enter on a photo to enlarge it.</p>
-        ${glowNote}
+      ? `<p class="sv-compare-explainer">${plainOutcome} Click or press Enter on a photo to enlarge it.</p>
+        ${glowToggle}
         <div class="sv-compare-grid">${imgs.map((im) => `
           <div class="sv-img-card" tabindex="0" role="button" aria-label="${esc(im.cap)}" onclick="window.__openLightbox(${jsArg(im.src)},${jsArg(im.cap + " — " + im.detail)}${im.glow ? `,${jsArg(im.glow)}` : ""})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
             <div class="sv-img-frame">
@@ -1680,9 +1770,9 @@
     const licTxt = (h) => h.licensed === true ? "Licensed" : h.licensed === false ? "None found" : "Can't check";
     const frameHtml = frame ? `
       <div class="sv-evidence-block">
-        <p class="sv-compare-explainer"><strong>Houses the photo could show:</strong> an outside photo often takes in the house next door too, so the let could be any of these. Next-door houses are found on the map from Ordnance Survey address points, so a house with no EPC record still counts. Each share is the chance the let is that house, from how closely its Street View matches the advert photo${frame.some((h) => !h.photo_checked) ? " (a house without its own Street View view gets the same share as the matched house, because the photo can't rule it out)" : ""}. A finding keeps its full weight only for the houses it also holds for${frame.some((h) => h.licensed == null) ? ", and a house we can't check is assumed to be one it doesn't hold for" : ""}.</p>
+        <p class="sv-compare-explainer"><strong>Houses the photo could show:</strong> An outside photo often includes the house next door, so we check every neighbouring door visible in the frame.</p>
         <table class="sv-frame-table">
-          <thead><tr><th>House</th><th>Share</th><th>Council licence</th><th>EPC band</th></tr></thead>
+          <thead><tr><th>House</th><th>Chance photo shows this house</th><th>Council licence</th><th>EPC band</th></tr></thead>
           <tbody>${frame.map((h) => `
             <tr${h.role === "match" ? ' class="sv-frame-match"' : ""}>
               <td>${houseName(h)}<br><span class="sv-frame-role">${roleTxt[h.role] || ""}</span></td>
@@ -1722,8 +1812,14 @@
               : "The street-level licence alert still stands at reduced confidence because some homes on this street hold a licence.")
           : "The remaining alert is about the advert itself, so it doesn't depend on which house it is."}</div>`
       : "";
-    const techLogHtml = sv.evidence_summary
-      ? `<details class="sv-tech-log"><summary>Technical check log</summary><div>${sv.evidence_summary.split(" | ").map((x) => esc(x)).join("<br>")}</div></details>`
+    const techDetailsBody = [
+      svWasCompared(p) ? metricsHtml : "",
+      techContrastLine ? `<p class="method-reconcile">${techContrastLine}</p>` : "",
+      glowExplainHtml,
+      sv.evidence_summary ? `<div class="sv-tech-log"><div>${sv.evidence_summary.split(" | ").map((x) => esc(x)).join("<br>")}</div></div>` : "",
+    ].filter(Boolean).join("");
+    const svTechDrawer = techDetailsBody
+      ? `<details class="method-breakdown"><summary>Image matching scores &amp; technical details</summary><div class="method-breakdown-body">${techDetailsBody}</div></details>`
       : "";
 
     return `
@@ -1733,13 +1829,12 @@
           <span class="chip ${badgeCls}">${esc(badgeTxt)}</span>
         </summary>
         <div class="expand-body${sv.match_regions && isRuledOut ? " sv-glow-off" : ""}">
-          ${svWasCompared(p) ? metricsHtml : ""}
           ${numberHtml}
           ${galleryHtml}
           ${frameHtml}
           ${runHtml}
           ${summaryNote}
-          ${techLogHtml}
+          ${svTechDrawer}
           ${safeHttpUrl(p.streetview_url) ? `<div><a class="btn btn-sm" href="${esc(safeHttpUrl(p.streetview_url))}" target="_blank" rel="noopener">Open Google Street View ↗</a></div>` : ""}
         </div>
       </details>
@@ -1753,62 +1848,62 @@
     const council = esc(p.council || "the council");
     const snap = p.register_snapshot_date ? fmtDateLong(p.register_snapshot_date) : "our register copy";
     const regRef = p.register_extract ? "; see <em>Our copy of the register</em> above" : "";
-    const licensed = (scheme) => `${/^[aeiou]/i.test(scheme) ? "An" : "A"} ${scheme} licence for this address from ${council}. None is in our copy of the register (dated ${snap}${regRef}), so it would have to be one granted since, or one filed under an address we couldn't match.`;
-    const dulyMade = `A licence application "duly made" to ${council} before the advert ran. That is a defence while it is decided (Housing Act 2004 ss.72(4)(b), 95(3)(b)).`;
-    const ten = `A Temporary Exemption Notice from ${council} while the landlord takes steps to stop it needing a licence: up to 3 months, renewable once (ss.62, 86).`;
+    const licensed = (scheme) => `<strong>A recent licence:</strong> ${/^[aeiou]/i.test(scheme) ? "An" : "A"} ${scheme} licence for this address from ${council}. None is in our copy of the register (dated ${snap}${regRef}), so it would have to be one granted since, or one filed under an address we couldn't match.`;
+    const dulyMade = `<strong>Pending application:</strong> A licence application "duly made" to ${council} before the advert ran. That is a defence while it is decided (Housing Act 2004 ss.72(4)(b), 95(3)(b)).`;
+    const ten = `<strong>Temporary exemption:</strong> A Temporary Exemption Notice from ${council} while the landlord takes steps to stop it needing a licence: up to 3 months, renewable once (ss.62, 86).`;
     const routes = {
       no_licence_mandatory: [
         licensed("mandatory HMO"),
         dulyMade,
-        "Fewer than 5 people living there. The mandatory scheme covers 5 or more people forming 2 or more households (Licensing of HMOs (Prescribed Description) (England) Order 2018). The advert's bedroom count suggests 5+, but bedrooms are not people.",
-        "One household: a family (couples, parents, children, grandparents, siblings, including step- and foster relations) or a resident landlord with up to 2 lodgers is not an HMO (s.258; Sch. 14 para 6).",
-        "An exempt building: managed by a university or college under an approved code, owned by a council or housing association, or one of the other Schedule 14 exemptions.",
+        "<strong>Fewer than 5 occupiers:</strong> The mandatory scheme covers 5 or more people forming 2 or more households (Licensing of HMOs (Prescribed Description) (England) Order 2018). The advert's bedroom count suggests 5+, but bedrooms are not people.",
+        "<strong>Single household:</strong> A family (couples, parents, children, grandparents, siblings, including step- and foster relations) or a resident landlord with up to 2 lodgers is not an HMO (s.258; Sch. 14 para 6).",
+        "<strong>Exempt building:</strong> Managed by a university or college under an approved code, owned by a council or housing association, or one of the other Schedule 14 exemptions.",
         ten,
       ],
       no_licence_additional: [
         licensed("additional HMO"),
         dulyMade,
-        "Fewer than 3 people, or all one household (s.254, s.258). Additional licensing covers smaller HMOs: usually 3–4 people from 2+ households.",
-        `Outside the designation area. We place the property by postcode district, which can be wider than ${council}'s designated wards: check the scheme map.`,
-        "An exempt building under Schedule 14, as for mandatory licensing.",
+        "<strong>Fewer than 3 occupiers or one household:</strong> Additional licensing covers smaller HMOs, usually 3–4 people from 2+ households (s.254, s.258).",
+        `<strong>Outside the designated zone:</strong> We place the property by postcode district, which can be wider than ${council}'s designated wards: check the scheme map.`,
+        "<strong>Exempt building:</strong> Under Schedule 14, as for mandatory licensing.",
         ten,
       ],
       no_licence_selective: [
         licensed("selective"),
-        "An HMO licence instead: a house licensed as an HMO doesn't also need a selective licence (s.85).",
+        "<strong>HMO licence instead:</strong> A house licensed as an HMO doesn't also need a selective licence (s.85).",
         dulyMade,
-        `Outside the designation area, or an exempt tenancy (for example a social landlord's or a business tenancy) under ${council}'s scheme.`,
+        `<strong>Outside the zone or exempt tenancy:</strong> Outside ${council}'s designation area, or an exempt tenancy (for example a social landlord's or a business tenancy).`,
         ten,
       ],
       lapsed_licence: [
-        `A renewed licence from ${council} or a renewal application made before the old licence expired (s.72(4)(b)).`,
-        "No longer let as an HMO since the licence lapsed.",
+        `<strong>Renewed licence or pending renewal:</strong> A renewed licence from ${council} or a renewal application made before the old licence expired (s.72(4)(b)).`,
+        "<strong>No longer an HMO:</strong> No longer let as a shared house since the licence lapsed.",
       ],
       over_occupancy: [
-        "Fewer occupiers than the licence's cap, or a licence varied to allow more (s.69). The advert's numbers may count rooms, not people.",
+        "<strong>Within occupancy cap:</strong> Fewer occupiers than the licence's cap, or a licence varied to allow more (s.69). The advert's numbers may count rooms, not people.",
       ],
       mees_breach: [
-        "A newer EPC at Band E or better. The certificate we matched may be out of date.",
-        "A valid exemption on the PRS Exemptions Register: all relevant improvements made or the £3,500 cost cap reached, wall insulation that would harm the building, consent refused by a third party, devaluation over 5%, or a new landlord's 6-month exemption (2015 Regs, Part 3).",
-        "A tenancy the rules don't cover: not an assured, regulated or agricultural tenancy, or a home not legally required to have an EPC.",
+        "<strong>Newer EPC:</strong> A newer certificate at Band E or better; the certificate we matched may be out of date.",
+        "<strong>Registered exemption:</strong> A valid exemption on the PRS Exemptions Register (e.g. all improvements made or £3,500 cap reached, wall insulation harm, third-party consent refused, devaluation over 5%, or a 6-month new-landlord exemption; 2015 Regs, Part 3).",
+        "<strong>Uncovered tenancy:</strong> Not an assured, regulated or agricultural tenancy, or a home not legally required to have an EPC.",
       ],
       room_count_inflation: [
-        "Rooms that meet the minimum sizes: 6.51 m² for one adult, 10.22 m² for two, 4.64 m² for a child under 10 (Licensing of HMOs (Mandatory Conditions of Licences) (England) Regs 2018).",
-        "An extension or conversion since the EPC that added rooms, with building-control sign-off. The EPC's room count would then be out of date.",
-        "Rooms advertised that aren't let as bedrooms.",
+        "<strong>Rooms meet size minimums:</strong> At least 6.51 m² for one adult, 10.22 m² for two, and 4.64 m² for a child under 10 (Licensing of HMOs Regs 2018).",
+        "<strong>Approved extension or conversion:</strong> Work since the EPC that added rooms with building-control sign-off, making the EPC room count out of date.",
+        "<strong>Non-bedroom rooms:</strong> Rooms advertised that aren't let as bedrooms.",
       ],
       undersized_room_indicator: [
-        "Rooms that meet the 6.51 m² minimum for one adult despite the low rent. A cheap room is a warning sign, not a measurement.",
+        "<strong>Rooms meet minimum size:</strong> Rooms at least 6.51 m² for one adult despite the low rent (a cheap room is a warning sign, not a measurement).",
       ],
       discriminatory_terms: [
-        "Seen before 1 May 2026, and affordability checked case by case rather than a blanket refusal of tenants on benefits (Equality Act 2010, s.19; indirect discrimination can be justified only as a proportionate means to a legitimate aim).",
-        "From 1 May 2026: insurance or mortgage terms that bar children or benefit claimants, where the Renters' Rights Act's own exceptions apply (ss.33-35).",
+        "<strong>Individual affordability check (pre-1 May 2026):</strong> Seen before 1 May 2026, with affordability checked case by case rather than a blanket refusal (Equality Act 2010, s.19).",
+        "<strong>Statutory insurance/mortgage exception (from 1 May 2026):</strong> Insurance or mortgage terms barring children or benefit claimants where Renters' Rights Act exceptions apply (ss.33–35).",
       ],
       rental_bidding: [
-        "The words don't invite more than the stated rent (for example \"offers\" about the move-in date). Accepting the advertised rent is lawful.",
+        "<strong>Fixed rent accepted:</strong> The words don't invite more than the stated rent (for example \"offers\" about the move-in date). Accepting the advertised rent is lawful.",
       ],
       rent_in_advance: [
-        "The rent is asked for after the tenancy starts, or it is only the first rent payment allowed before the tenancy (Housing Act 1988 s.4B(2)).",
+        "<strong>Permitted initial rent only:</strong> The rent is asked for after the tenancy starts, or it is only the first rent payment allowed before the tenancy (Housing Act 1988 s.4B(2)).",
       ],
     };
     const kinds = Array.from(new Set((p.calibrated_flags || [])
@@ -1820,7 +1915,7 @@
         <ul>${routes[k].map((r) => `<li>${r}</li>`).join("")}</ul>
       </div>`).join("");
     const shadow = (p.calibrated_flags || []).some((f) => f.status !== "paused" && (f.shadow_lead || f.kind === "shadow_hmo_indicator"))
-      ? `<div class="legal-route"><strong>Shadow HMO signal: legal if any of these hold</strong><ul><li>Let to a single household (s.258), or to fewer than 3 people. The signal reads only the advert, so it can't see either.</li><li>Licensed: an HMO licence for the address, which the signal doesn't check.</li><li>An exempt building under Schedule 14 (for example student halls managed by a university).</li></ul></div>`
+      ? `<div class="legal-route"><strong>Shadow HMO signal: legal if any of these hold</strong><ul><li><strong>Single household or under 3 occupiers:</strong> Let to one household (s.258) or fewer than 3 people; the signal reads only the advert.</li><li><strong>Licensed address:</strong> An HMO licence for the address, which this advert-only signal doesn't check.</li><li><strong>Exempt building:</strong> Under Schedule 14 (for example university-managed student halls).</li></ul></div>`
       : "";
     return `<div class="legal-defences-box">${groups || shadow
       ? groups + shadow
@@ -1830,10 +1925,10 @@
   // Shared by the alert dossier and the held-back summary.
   function ruleCardsHtml(p) {
     const catalog = (state.data && state.data.rule_catalog) || {};
-    const addr = addressBasis(p);
     const dispAddr = p.determined_address || p.address || "this property";
     const council = p.council || "the council";
     const scoredFlags = (p.calibrated_flags || []).filter((f) => f.status !== "paused" && !f.advisory_only && f.category !== "advisory");
+    const singleScored = scoredFlags.length === 1;
 
     return (p.calibrated_flags || []).map((f) => {
       const meta = catalog[f.kind] || {};
@@ -1847,12 +1942,14 @@
           ? "Note · does not affect score"
           : (f.shadow_lead
             ? `Model Lead · ${pct(f.p_joint)}`
-            : `${f.category === "statutory" ? "Estimated likelihood" : "Warning sign"} · ${pct(f.p_joint)}`));
+            : (singleScored
+              ? (f.category === "statutory" ? "Statutory rule" : "Supporting indicator")
+              : `${f.category === "statutory" ? "Est. breach likelihood" : "Warning sign"} · ${pct(f.p_joint)}`)));
       const ruleDesc = isPaused && f.refuted_reason
         ? f.refuted_reason
         : (f.shadow_lead
           ? "Standard checks could not settle this listing, so our trained model scored its wording and price. It highlights this advert as a possible unlicensed shared house."
-          : (meta.plain_desc || ""));
+          : ruleExplanationOnly(f, meta));
 
       if (isPaused || isAdvisory || f.shadow_lead || f.p_breach == null) {
         return `
@@ -1873,42 +1970,13 @@
       const startLong = p.advert_start_date ? fmtDateLong(p.advert_start_date) : null;
       const seenLong = p.advert_last_seen ? fmtDateLong(p.advert_last_seen) : (p.detected_at ? fmtDateLong(p.detected_at) : null);
 
-      // 1. What we found
-      let headline = `${f.label}: ${pct(f.p_joint)} estimated likelihood.`;
-      let whatFound = `Our model estimates a ${pct(f.p_joint)} likelihood that ${dispAddr} breaches this requirement.`;
-      if (f.scope === "licence") {
-        headline = `We estimate a ${pct(f.p_joint)} likelihood this property lacks a required licence.`;
-        whatFound = regSnap
-          ? `No valid licence appears on ${council}'s register copy from ${regSnap}.`
-          : `Our available records show no valid licence for ${dispAddr}.`;
-      } else if (f.kind === "mees_breach") {
-        headline = `We estimate a ${pct(f.p_joint)} likelihood this home falls below the energy minimum.`;
-        whatFound = `Official energy records link ${dispAddr} to a Band ${p.epc_current_band || "F or G"} certificate without a listed exemption.`;
-      } else if (f.kind === "lapsed_licence") {
-        headline = `We estimate a ${pct(f.p_joint)} likelihood this property's licence has expired.`;
-        whatFound = `The council register records an expired licence here with no logged renewal.`;
-      } else if (f.kind === "over_occupancy") {
-        headline = `We estimate a ${pct(f.p_joint)} likelihood this advert exceeds licensed capacity.`;
-        whatFound = `The advert offers ${p.bedrooms || "more"} bedrooms, exceeding the licence's permitted cap.`;
-      }
-
-      // 3. Evidence bullets
+      // Key evidence (only facts not already stated in the dossier header/address box)
       const bullets = [];
-      const adFacts = [];
-      if (p.bedrooms) adFacts.push(`${p.bedrooms} bedrooms`);
-      if (p.rent_pcm) adFacts.push(`£${Math.round(p.rent_pcm)} per month`);
-      bullets.push([
-        "Advertised property",
-        `OpenRent listing at ${dispAddr}${adFacts.length ? ` (${adFacts.join(", ")})` : ""}${seenLong ? `, recorded on ${seenLong}` : ""}.`,
-      ]);
       if (f.scope === "licence" || f.kind === "lapsed_licence" || f.kind === "over_occupancy") {
         const regText = regSnap
           ? `Checked ${council}'s register copy dated ${regSnap}${regEff && regEff !== regSnap ? ` (covering licences issued up to ${regEff})` : ""}.`
           : `Checked available ${council} licensing records.`;
         bullets.push(["Register copy", regText]);
-      }
-      if (f.scope !== "advert") {
-        bullets.push(["Address check", addr.text]);
       }
       if (f.scope === "licence" && p.absent_months > 0 && regEff) {
         const todayIso = (state.data && state.data.generated_at && String(state.data.generated_at).slice(0, 10)) || new Date().toISOString().slice(0, 10);
@@ -1921,17 +1989,28 @@
       if (f.kind === "mees_breach" && p.epc_current_band) {
         bullets.push(["Energy certificate", `Official record rated Band ${p.epc_current_band}${p.epc_lmk_key ? ` (${p.epc_lmk_key})` : ""}.`]);
       }
+      if (f.kind === "over_occupancy" && p.bedrooms) {
+        bullets.push(["Advertised capacity", `Listed with ${p.bedrooms} bedrooms, above the permitted licence cap.`]);
+      }
+      if (!bullets.length) {
+        const adFacts = [];
+        if (p.bedrooms) adFacts.push(`${p.bedrooms} bedrooms`);
+        if (p.rent_pcm) adFacts.push(`£${Math.round(p.rent_pcm)} per month`);
+        bullets.push([
+          "Advertised details",
+          `OpenRent listing at ${dispAddr}${adFacts.length ? ` (${adFacts.join(", ")})` : ""}${seenLong ? `, recorded on ${seenLong}` : ""}.`,
+        ]);
+      }
 
-      // 4. Confidence, uncertainty & limitations
-      const rangeClause = ci
-        ? ` Its plausible range runs from ${pct(ci[0])} to ${pct(ci[1])}.`
-        : "";
+      // Limitations (single concise caveat; avoid repeating top banner likelihood on single-flag cards)
       const limitClause = f.scope === "licence"
-        ? ` This model estimate cannot detect new licences or pending applications submitted after ${regEff || regSnap || "our copy"}.`
-        : " Only live official records or an inspection can prove a breach.";
-      const confPara = `Combined overall estimate: ${pct(f.p_joint)}.${rangeClause}${limitClause}`;
+        ? `Cannot detect licences granted or applications submitted after ${regEff || regSnap || "our register copy"}; verify against the live register below.`
+        : "Only live official records or an inspection can prove a breach.";
+      const confPara = singleScored
+        ? limitClause
+        : `${formatLikelihoodSummary(f.p_joint, ci)}. ${limitClause}`;
 
-      // 5. Meaningful labels for methodology table
+      // Meaningful labels for technical breakdown table
       const idLabel = f.scope === "advert"
         ? null
         : isSvConfirmed(p)
@@ -1946,20 +2025,26 @@
           : "Estimated likelihood that this rule applies");
       const showFreshRow = f.scope === "licence" || f.kind === "lapsed_licence" || f.kind === "over_occupancy" || f.freshness_factor < 0.999;
       const freshLabel = f.scope === "licence"
-        ? "Register-age discount (approximate)"
-        : "Register-record currency adjustment";
+        ? "Estimated likelihood the property remains unlicensed since the register snapshot"
+        : "Estimated likelihood the record remains current";
+      const isLowerBound = Boolean(ci && Math.round((Number(f.p_joint) || 0) * 100) <= Math.round(ci[0] * 100));
+      const combinedRowLabel = isLowerBound
+        ? "Combined estimate (cautious lower bound)"
+        : "Combined overall estimate";
 
       const tableRows = [
         idLabel ? `<tr><td>${esc(idLabel)}</td><td>${pct(f.p_identity)}</td></tr>` : "",
         `<tr><td>${esc(breachLabel)}</td><td>${pct(f.p_breach)}</td></tr>`,
         showFreshRow ? `<tr><td>${esc(freshLabel)}</td><td>${pct(f.freshness_factor)}</td></tr>` : "",
-        `<tr><td><strong>Combined overall estimate</strong></td><td><strong>${pct(f.p_joint)}</strong></td></tr>`,
-        ci ? `<tr><td>Plausible range (95% interval)</td><td>${pct(ci[0])} to ${pct(ci[1])}</td></tr>` : "",
+        `<tr><td><strong>${esc(combinedRowLabel)}</strong></td><td><strong>${pct(f.p_joint)}</strong></td></tr>`,
+        ci ? `<tr><td>Plausible range (95% interval)</td><td>${pct(ci[0])}–${pct(ci[1])}</td></tr>` : "",
       ].filter(Boolean).join("");
 
       const reconcileNote = ci
-        ? "The combined estimate and plausible range account for dependencies between property identity, licensing rules, and register completeness."
-        : "The combined estimate weights identity, licensing rules, and register completeness together rather than averaging them.";
+        ? "The combined estimate multiplies the factors above, using the cautious lower end of our property-matching estimate. The plausible range reflects uncertainty in property matching up to its upper 95% bound."
+        : "The combined estimate multiplies the factors above together rather than averaging them.";
+      const idNoteClean = cleanIdentityNote(f.identity_note);
+      const staleNoteClean = cleanStalenessNote(f.staleness_note);
 
       return `
         <div class="rule-card ${cls}">
@@ -1967,27 +2052,23 @@
             <span>${esc(f.label)}</span>
             <span class="chip ${chipCls}">${esc(badgeTxt)}</span>
           </div>
-          <div class="report-subhead">What we found</div>
-          <div class="report-headline">${esc(headline)}</div>
-          <p class="report-lead">${esc(whatFound)}</p>
-          <div class="report-subhead">Why it matters</div>
-          <p class="report-lead">${esc(ruleDesc)}</p>
-          <div class="report-subhead">Evidence supporting the finding</div>
+          ${ruleDesc ? `<div class="report-subhead">The rule</div><p class="report-lead">${esc(ruleDesc)}</p>` : ""}
+          <div class="report-subhead">Key evidence</div>
           <ul class="report-bullets">
             ${bullets.map(([lead, det]) => `<li><strong>${esc(lead)}:</strong> ${esc(det)}</li>`).join("")}
           </ul>
-          <div class="report-subhead">Confidence, uncertainty and limitations</div>
+          <div class="report-subhead">Limitations</div>
           <p class="report-limitations">${esc(confPara)}</p>
           <details class="method-breakdown">
-            <summary>Additional technical methodology and probability breakdown</summary>
+            <summary>How the score was calculated (technical breakdown)</summary>
             <div class="method-breakdown-body">
               <table class="method-table">
                 <thead><tr><th>Factor measured</th><th>Estimate</th></tr></thead>
                 <tbody>${tableRows}</tbody>
               </table>
               <p class="method-reconcile">${esc(reconcileNote)}</p>
-              ${f.identity_note ? `<div>${esc(f.identity_note)}</div>` : ""}
-              ${f.staleness_note ? `<div>${esc(f.staleness_note)}</div>` : ""}
+              ${idNoteClean ? `<div>${esc(idNoteClean)}</div>` : ""}
+              ${staleNoteClean ? `<div>${esc(staleNoteClean)}</div>` : ""}
               ${f.statute && f.kind !== "shadow_hmo_indicator" ? `<div class="rule-statute">Statutory basis: ${esc(f.statute)}</div>` : ""}
             </div>
           </details>
@@ -2261,9 +2342,6 @@
 
     const monthly = Number(p.rent_pcm) || 0;
     const annualRro = monthly ? `£${Math.round(monthly * 24).toLocaleString("en-GB")}` : "up to 24 months' rent";
-    const calCiTxt = Array.isArray(p.p_calibrated_ci95) && (p.p_calibrated_ci95[1] - p.p_calibrated_ci95[0]) > 0.005
-      ? ` (plausible range ${pct(p.p_calibrated_ci95[0])} to ${pct(p.p_calibrated_ci95[1])})`
-      : "";
 
     panel.innerHTML = `
       <div class="dossier-header">
@@ -2280,9 +2358,9 @@
       <div class="verdict-callout tier-${tier}">
         <div class="verdict-callout-top">
           <span>${esc(tierLabel)}</span>
-          <span>Estimated likelihood: ${pct(p.p_calibrated)}${calCiTxt}</span>
+          <span>${esc(formatLikelihoodSummary(p.p_calibrated, p.p_calibrated_ci95))}</span>
         </div>
-        <p>${esc(p.tier_detail || (state.data.tier_meta && state.data.tier_meta[tier] && state.data.tier_meta[tier].detail) || "")}</p>
+        <p>${esc(buildDossierTakeaway(p))}</p>
       </div>
 
       ${addressSectionHtml(p)}
@@ -2347,21 +2425,27 @@
             </div>
             ${caveatHtml}
           </div>
-          ${p.evasion_signals && p.evasion_signals.length ? `<div><strong>Hidden-HMO clues (${p.evasion_score}/100${p.shadow_hmo_role === "not_counted" ? ", not counted" : ""}):</strong><ul class="ev-list">${p.evasion_signals.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
-          ${evListHtml ? `<div><strong>Full check notes:</strong><ul class="ev-list">${evListHtml}</ul></div>` : ""}
-          <div style="font-size:0.68rem;color:var(--text-2);">ID: <code>${esc(p.listing_id)}</code> · Coords: ${p.lat}, ${p.lng} · Pin accuracy: ±${p.uncertainty_radius_m || "?"}m${p.evidence_sha256 ? ` · Evidence SHA-256: <code title="${esc(p.evidence_sha256)}">${esc(String(p.evidence_sha256).slice(0, 12))}</code> <button type="button" class="btn btn-xs btn-copy-inline" onclick="window.__copyText(${jsArg(p.evidence_sha256)}, 'Full SHA-256 hash copied.')">Copy hash</button>${p.evidence_archived_at ? ` (archived ${esc(fmtDate(p.evidence_archived_at))})` : ""}` : ""}</div>
+          ${(p.evasion_signals && p.evasion_signals.length) || evListHtml || p.listing_id ? `
+            <details class="method-breakdown">
+              <summary>Raw automated check log &amp; archive metadata</summary>
+              <div class="method-breakdown-body">
+                ${p.evasion_signals && p.evasion_signals.length ? `<div><strong>Hidden-HMO clues (${p.evasion_score}/100${p.shadow_hmo_role === "not_counted" ? ", not counted" : ""}):</strong><ul class="ev-list">${p.evasion_signals.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
+                ${evListHtml ? `<div><strong>Automated check log:</strong><ul class="ev-list">${evListHtml}</ul></div>` : ""}
+                <div style="font-size:0.68rem;color:var(--text-2);">ID: <code>${esc(p.listing_id)}</code> · Coords: ${p.lat}, ${p.lng} · Pin accuracy: ±${p.uncertainty_radius_m || "?"}m${p.evidence_sha256 ? ` · Evidence SHA-256: <code title="${esc(p.evidence_sha256)}">${esc(String(p.evidence_sha256).slice(0, 12))}</code> <button type="button" class="btn btn-xs btn-copy-inline" onclick="window.__copyText(${jsArg(p.evidence_sha256)}, 'Full SHA-256 hash copied.')">Copy hash</button>${p.evidence_archived_at ? ` (archived ${esc(fmtDate(p.evidence_archived_at))})` : ""}` : ""}</div>
+              </div>
+            </details>
+          ` : ""}
         </div>
       </details>
 
       <details class="expand-box">
         <summary>
-          <span>Tenant Rights &amp; Report to Council</span>
+          <span>Tenant Rights &amp; Corrections</span>
           <span class="chip fresh">Up to ${esc(annualRro)} rent back</span>
         </summary>
         <div class="expand-body">
           <p>Tenants in an unlicensed HMO can claim back up to 24 months' rent through a <strong>Rent Repayment Order</strong> (up to about <strong>${esc(annualRro)}</strong> here), and councils can impose a civil penalty of up to £40,000 (Renters' Rights Act 2025).</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
-            <button type="button" class="btn btn-sm primary" onclick="window.__openReportModal(${jsArg(p.listing_id)})">Draft Council Housing Report</button>
             <button type="button" class="btn btn-sm" onclick="window.__openCorrectionModal(${jsArg(p.listing_id)})">Landlord or agent? Report a licence or correction</button>
           </div>
         </div>
@@ -3067,49 +3151,6 @@
     document.getElementById("lightbox-caption").textContent = caption;
     openModal("modal-lightbox");
   };
-  window.__openReportModal = (id) => {
-    const p = (state.data.properties || []).find((x) => x.listing_id === id);
-    if (!p) return;
-    const sv = p.sv_verification;
-    const svLine = svWasCompared(p) && sv.status !== "refuted_wrong_uprn"
-      ? `- Street View Frontage Check: ${sv.status} (Target: ${sv.sv_reverse_address || "street"}, Margin: ${sv.contrast_margin != null ? (sv.contrast_margin * 100).toFixed(1) + "%" : "N/A"})`
-      : null;
-    const activeFlags = (p.calibrated_flags || []).filter((f) => f.status !== "paused" && (f.p_joint || 0) > 0);
-    const rules = activeFlags.map((f) => `- ${f.label}${f.statute && f.kind !== "shadow_hmo_indicator" ? ` (${f.statute})` : ""} [estimated likelihood: ${pct(f.p_joint)}]`).join("\n");
-    const txt = [
-      `Subject: Suspected Unlicensed / Non-Compliant Rental Property — ${p.determined_address || p.address} (${p.council})`,
-      "",
-      "Dear Private Sector Housing Team,",
-      "",
-      "I am reporting a rental advert identified via public-register cross-checking for your verification:",
-      `- OpenRent Advert: ${openrentUrl(p)} (ID: ${p.listing_id})`,
-      `- Advertised Location: ${p.determined_address || p.address} (${p.determined_postcode || p.postcode_outward || ""})`,
-      `- Landlord (anonymised): ${p.agent_name}`,
-      `- Advertised Size & Rent: ${p.bedrooms || "?"} bedrooms, £${p.rent_pcm || "?"}/month`,
-      `- Date Classified / Flagged: ${fmtDateLong(p.detected_at)} (${daysBetween(p.detected_at)} days ago)`,
-      `- Council Register Snapshot Checked: ${fmtDateLong(p.register_snapshot_date)}`,
-      p.evidence_sha256 ? `- Evidence Archive SHA-256: ${p.evidence_sha256}` : null,
-      svLine,
-      "",
-      "Summary of Findings:",
-      rules || "- See attached verification notes.",
-      "",
-      "Note: Time has elapsed since the check date; please confirm against your live register whether a licence or exemption has since been granted.",
-    ].filter((line) => line !== null).join("\n");
-    document.getElementById("report-title").textContent = "Draft Council Housing Report";
-    const noteEl = document.getElementById("report-modal-note");
-    if (noteEl) noteEl.textContent = "Includes the OpenRent advert URL, exact date classified, council register snapshot date, rules flagged, and Street View check details.";
-    const copyBtn = document.getElementById("btn-copy-report");
-    copyBtn.textContent = "Copy Report Text";
-    copyBtn.dataset.mode = "report";
-    const emailBtn = document.getElementById("btn-email-report");
-    emailBtn.textContent = "Open in Email App ↗";
-    emailBtn.removeAttribute("target");
-    emailBtn.removeAttribute("rel");
-    emailBtn.href = `mailto:?subject=${encodeURIComponent("Suspected Unlicensed Rental: " + (p.determined_address || p.address))}&body=${encodeURIComponent(txt)}`;
-    document.getElementById("report-textarea").value = txt;
-    openModal("modal-report");
-  };
   window.__openCorrectionModal = (id) => {
     const p = (state.data.properties || []).find((x) => x.listing_id === id);
     if (!p) return;
@@ -3212,9 +3253,9 @@
       ctx.textAlign = "right"; ctx.fillText(`${i * 10}%`, m.l - 6, Y(v) + 4);
     }
     ctx.textAlign = "center";
-    ctx.fillText("Right house (identity)", m.l + pw / 2, h - 6);
+    ctx.fillText("Likelihood of identifying the correct property", m.l + pw / 2, h - 6);
     ctx.save(); ctx.translate(13, m.t + ph / 2); ctx.rotate(-Math.PI / 2);
-    ctx.fillText("Rule breached (if it is that house)", 0, 0); ctx.restore();
+    ctx.fillText("Likelihood rule is breached (if correct property)", 0, 0); ctx.restore();
     // Where the product of the two crosses 28% and 50%.
     ctx.setLineDash([4, 4]);
     [0.28, 0.5].forEach((k) => {
@@ -3226,7 +3267,7 @@
       }
       ctx.stroke();
       ctx.globalAlpha = 0.7; ctx.fillStyle = ink; ctx.textAlign = "left";
-      ctx.fillText(`both: ${Math.round(k * 100)}%`, X(1) - 62, Y(k) - 4);
+      ctx.fillText(`combined: ${Math.round(k * 100)}%`, X(1) - 82, Y(k) - 4);
     });
     ctx.setLineDash([]); ctx.globalAlpha = 1;
     scatter.points.forEach((pt) => {
@@ -3265,16 +3306,21 @@
     scatter.points.forEach((pt) => { counts[pt.cls] += 1; });
     const nHeld = ((state.data && state.data.held_back) || []).length;
     const scanned = state.data && state.data.stats && state.data.stats.total_listings_audited;
-    document.getElementById("scatter-note").textContent =
-      `Each dot is one flagged advert, placed by its strongest finding: how sure we are it's the right house (across) and how sure we are a rule is broken if it is (up). `
-      + `Adverts that tripped no rule have no probabilities, so the rest of the ${scanned ? Number(scanned).toLocaleString("en-GB") + " " : ""}adverts scanned aren't shown`
-      + (nHeld > counts.flagged ? `, nor are ${(nHeld - counts.flagged).toLocaleString("en-GB")} flagged adverts with no rule-based finding still standing (paused because there's no register to check or it's too old, struck out, or only the model's advert-level signal)` : "")
-      + `. Hover for the address; click to open it. `
-      + `Bigger dots are several adverts at exactly the same spot. `
-      + `The horizontal bands are real, not a drawing fault: the "rule breached" score comes from a few fixed values, one for each kind of evidence in the advert `
-      + `(a room let in a shared house, two or more separate signs of sharing, one sign), scaled by how sure we are which council it's in and, for a missing licence, by how complete that council's register copy is. `
-      + `Those values were set by hand and haven't yet been checked against what councils and reviewers find; "How we test the findings" on the About page tracks that check. `
-      + `Within a band, alerts are ranked by both numbers multiplied together, so the right-house score breaks the tie.`;
+    const excludedCount = nHeld > counts.flagged ? (nHeld - counts.flagged).toLocaleString("en-GB") : null;
+    const scannedText = scanned ? `${Number(scanned).toLocaleString("en-GB")} ` : "";
+    document.getElementById("scatter-note").innerHTML = `
+      <div>Each dot is a flagged advert, plotted by how likely we are to have identified the right property (across) against how likely a rule is breached if it is that property (up). Hover for details or click any dot to open it.</div>
+      <details class="method-breakdown">
+        <summary>How to read this chart &amp; why dots form horizontal bands</summary>
+        <div class="method-breakdown-body">
+          <ul class="report-bullets">
+            <li><strong>What is excluded:</strong> Clean adverts among the ${esc(scannedText)}adverts scanned have no breach probabilities and are omitted${excludedCount ? `, along with ${esc(excludedCount)} flagged adverts whose rule checks are paused, struck out, or model-only` : ""}.</li>
+            <li><strong>Dot size &amp; ranking:</strong> Larger dots represent multiple adverts sharing the exact same coordinates. Within a band, alerts are ranked by the combined product of both axes.</li>
+            <li><strong>Why horizontal bands appear:</strong> Rule-breach scores start from discrete evidence tiers (e.g. room lets vs. whole-house sharing clues), scaled by council certainty and register completeness. Those starting weights are hand-set and tracked against verification outcomes on the About page.</li>
+          </ul>
+        </div>
+      </details>
+    `;
     document.getElementById("scatter-legend").innerHTML = [
       ["likely_illegal", "Likely Illegal"], ["high_priority", "High Priority"], ["flagged", "Flagged, not an alert"],
     ].map(([k, l]) => `<span><i style="background:${SCATTER_COLOURS[k]}"></i>${l} (${counts[k].toLocaleString("en-GB")})</span>`).join("");
@@ -3311,7 +3357,7 @@
       canvas.style.cursor = pt ? "pointer" : "crosshair";
       if (!pt) { tip.classList.add("hidden"); return; }
       const tierText = { likely_illegal: "Likely Illegal", high_priority: "High Priority", flagged: "Flagged, not an alert" }[pt.cls];
-      tip.innerHTML = `<strong>${esc(pt.addr)}</strong><br>${esc(pt.council || "")} · ${esc(tierText)}<br>${esc(pt.label)}: right house ${pct(pt.x)}, rule breached ${pct(pt.y)}${pt.n > 1 ? `<br><em>${pt.n - 1} other advert${pt.n > 2 ? "s" : ""} at exactly this spot</em>` : ""}`;
+      tip.innerHTML = `<strong>${esc(pt.addr)}</strong><br>${esc(pt.council || "")} · ${esc(tierText)}<br>${esc(pt.label)}: correct property likelihood ${pct(pt.x)}, rule-breach likelihood ${pct(pt.y)}${pt.n > 1 ? `<br><em>${pt.n - 1} other advert${pt.n > 2 ? "s" : ""} at exactly this spot</em>` : ""}`;
       tip.classList.remove("hidden");
       const left = Math.min(mx + 12, canvas.clientWidth - tip.offsetWidth - 4);
       const top = my > canvas.clientHeight / 2 ? my - tip.offsetHeight - 10 : my + 12;
@@ -3525,9 +3571,8 @@
     if (e.target === e.currentTarget) closeModal("modal-method");
   });
   document.getElementById("btn-copy-report").addEventListener("click", () => {
-    const copyBtn = document.getElementById("btn-copy-report");
     const txt = document.getElementById("report-textarea").value;
-    copyText(txt, copyBtn.dataset.mode === "correction" ? "Correction text copied to clipboard." : "Report copied to clipboard.");
+    copyText(txt, "Correction text copied to clipboard.");
   });
   document.getElementById("btn-dismiss-banner").addEventListener("click", () => document.getElementById("deep-link-banner").classList.add("hidden"));
 

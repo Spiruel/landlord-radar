@@ -257,7 +257,7 @@
             <li><strong>Public sources &amp; purpose:</strong> Landlord Radar cross-checks publicly advertised rental listings against statutory council HMO registers, GOV.UK Energy Performance Certificates, GOV.UK PRS Exemptions, and OS Open UPRN in support of housing compliance research and local authority enforcement.</li>
             <li><strong>Data minimisation &amp; pseudonyms:</strong> Real landlord and agent names are replaced on public views with consistent anonymous aliases, and raw scraped advert HTML or full private dossiers are kept offline rather than published.</li>
             <li><strong>Street-level safeguard:</strong> Listings without a readable house number in the advert or a confirmed Street View frontage match stay at street level and never assert an exact house number or EPC certificate.</li>
-            <li><strong>Right of reply &amp; corrections:</strong> If you are a landlord, managing agent, or council housing officer and hold a valid HMO licence, exemption certificate, or duly made application (or spot an error), open the listing and click <strong>Landlord or agent? Report a licence or correction</strong> under <em>Tenant Rights &amp; Report to Council</em> with the listing ID and archive SHA-256 hash so the record can be re-checked and updated.</li>
+            <li><strong>Right of reply &amp; corrections:</strong> If you are a landlord, managing agent, or council housing officer and hold a valid HMO licence, exemption certificate, or duly made application (or spot an error), open the listing and click <strong>Landlord or agent? Report a licence or correction</strong> under <em>Tenant Rights &amp; Corrections</em> with the listing ID and archive SHA-256 hash so the record can be re-checked and updated.</li>
           </ul>
         </article>
       </div>
@@ -315,11 +315,11 @@
       </div>
     </div>
 
-    <!-- REPORT DRAFT MODAL -->
+    <!-- SCATTER PLOT MODAL -->
     <div id="modal-scatter" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="scatter-title">
       <div class="modal-card modal-wide">
         <div class="modal-head">
-          <h2 id="scatter-title">Every flagged advert, by its two probabilities</h2>
+          <h2 id="scatter-title">Every flagged advert, by property match &amp; rule likelihood</h2>
           <button type="button" class="btn btn-sm" data-close-modal aria-label="Close scatter plot modal">Close</button>
         </div>
         <p class="modal-note" id="scatter-note"></p>
@@ -353,17 +353,18 @@
       </div>
     </div>
 
+    <!-- CORRECTION / RIGHT OF REPLY MODAL -->
     <div id="modal-report" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="report-title">
       <div class="modal-card">
         <div class="modal-head">
-          <h2 id="report-title">Draft Council Housing Report</h2>
-          <button type="button" id="btn-close-report" class="btn btn-sm" aria-label="Close report modal">Close</button>
+          <h2 id="report-title">Report a Licence or Correction</h2>
+          <button type="button" id="btn-close-report" class="btn btn-sm" aria-label="Close correction modal">Close</button>
         </div>
-        <p class="modal-note" id="report-modal-note">Includes the OpenRent advert URL, exact date classified, council register snapshot date, rules flagged, and Street View check details.</p>
+        <p class="modal-note" id="report-modal-note">Send us a valid council licence number, exemption reference, or correction so we can verify and update this record.</p>
         <textarea id="report-textarea" rows="15"></textarea>
         <div class="modal-actions">
-          <button type="button" id="btn-copy-report" class="btn primary">Copy Report Text</button>
-          <a id="btn-email-report" class="btn" href="mailto:">Open in Email App ↗</a>
+          <button type="button" id="btn-copy-report" class="btn primary">Copy Correction Text</button>
+          <a id="btn-email-report" class="btn" href="https://github.com/Spiruel/landlord-radar/issues/new" target="_blank" rel="noopener">Submit via GitHub Issue ↗</a>
         </div>
       </div>
     </div>
