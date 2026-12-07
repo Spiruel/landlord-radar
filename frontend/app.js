@@ -1179,10 +1179,22 @@
   }
 
   const HELD_BACK_REASONS = {
-    low_confidence: ["Low confidence", "Below the High Priority bar: the evidence isn't strong enough to call it an alert."],
-    refuted: ["Suggested house ruled out", "Street View showed the suggested house isn't the advert's: by comparing the advert's outside photo where it has one, otherwise from the direction and house numbers in the advert's own Street View view. Findings from that house's records don't stand."],
-    duplicate: ["Same home, advertised again", "Another advert for this home (the same words or photos, or an overlapping advertiser name) is the one this home is listed under."],
+    low_confidence: ["Low confidence", "Available records do not provide enough evidence to publish this as an alert."],
+    refuted: ["Suggested house ruled out", "Street View did not match the suggested address, so checks tied to that house were set aside."],
+    duplicate: ["Duplicate advert", "This listing duplicates another advert for the same home."],
   };
+
+  function flaggedStatusLabel(h) {
+    if ((Number(h.p_calibrated) || 0) > 0) {
+      return `Estimated breach likelihood: ${pct(h.p_calibrated)} (below alert threshold)`;
+    }
+    if (h.reason === "refuted") return "Not scored · suggested house ruled out";
+    if (h.reason === "duplicate") return "Not scored · duplicate advert";
+    if ((h.calibrated_flags || []).some((f) => f.status === "paused")) {
+      return "Not scored · register unavailable or out of date";
+    }
+    return "Not scored · insufficient validation data";
+  }
 
   // Flagged properties that aren't alerts. Published lean (no photos or evidence), so they
   // get a plain list and grey pins rather than a dossier.
@@ -1217,7 +1229,7 @@
     const list = getHeldBack();
     const alerts = (state.data && state.data.properties) || [];
     document.getElementById("filtered-count").textContent =
-      `${list.length.toLocaleString("en-GB")} held-back ${list.length === 1 ? "listing" : "listings"}${alerts.length ? ` · ${alerts.length} active alerts under All Alerts` : ""}`;
+      `${list.length.toLocaleString("en-GB")} flagged ${list.length === 1 ? "listing" : "listings"} (not alerts)${alerts.length ? ` · ${alerts.length} active alerts under All Alerts` : ""}`;
     const listEl = document.getElementById("property-list");
     listEl.innerHTML = "";
     haloLayer.clearLayers();
@@ -1235,21 +1247,22 @@
     }
     if (!state.heldBackPanel) {
       const panel = document.getElementById("dossier-panel");
-      if (panel) panel.innerHTML = `<div class="loading-state">Select a flagged property to inspect why it was held back rather than published as an alert.</div>`;
+      if (panel) panel.innerHTML = `<div class="loading-state">Select a flagged property to inspect why it was not published as an alert.</div>`;
     }
     const catalog = (state.data && state.data.rule_catalog) || {};
     const findingChips = (h) => (h.findings || []).map((k) => `<span class="chip missing">${esc((catalog[k] && catalog[k].label) || k)}</span>`).join("");
     const note = document.createElement("div");
     note.className = "card-sub held-back-note";
-    note.textContent = "These properties tripped at least one rule but aren't alerts. They're listed for transparency, with no photos or evidence. Don't treat them as findings.";
+    note.textContent = "These listings triggered an initial check but were not published as alerts because the evidence was inconclusive, ruled out, or duplicated.";
     const frag = document.createDocumentFragment();
     frag.appendChild(note);
     list.forEach((h) => {
-      const [reasonLabel, reasonText] = HELD_BACK_REASONS[h.reason] || ["Held back", ""];
+      const [reasonLabel, reasonText] = HELD_BACK_REASONS[h.reason] || ["Flagged", ""];
       const safeHUrl = safeHttpUrl(h.url);
+      const hasScore = (Number(h.p_calibrated) || 0) > 0;
       const popup = `<div style="font-size:12px;line-height:1.4;">
           <strong>${esc(h.address)}</strong><br>
-          <span>${esc(reasonLabel)}${h.p_calibrated != null ? ` · Overall breach likelihood: ${pct(h.p_calibrated)}` : ""} · ${esc(h.council || "")}</span><br>
+          <span>${esc(reasonLabel)}${hasScore ? ` · Estimated breach likelihood: ${pct(h.p_calibrated)}` : ""} · ${esc(h.council || "")}</span><br>
           ${safeHUrl ? `<a href="${esc(safeHUrl)}" target="_blank" rel="noopener">OpenRent advert ↗</a>` : ""}
         </div>`;
       let marker = null;
@@ -1264,8 +1277,8 @@
       card.dataset.id = h.listing_id;
       card.tabIndex = 0;
       card.setAttribute("role", "button");
-      card.setAttribute("aria-label", `Inspect held-back property at ${h.address || h.listing_id}`);
-      const heldTip = `${reasonText}${h.p_calibrated != null ? ` Overall breach likelihood: ${pct(h.p_calibrated)} (below alert threshold).` : ""}`;
+      card.setAttribute("aria-label", `Inspect flagged property at ${h.address || h.listing_id}`);
+      const heldTip = `${reasonText}${hasScore ? ` Estimated breach likelihood: ${pct(h.p_calibrated)} (below alert threshold).` : ""}`;
       card.innerHTML = `
         <div class="card-top">
           <div>
@@ -1277,7 +1290,7 @@
         <div class="card-facts">
           <span><strong>${h.rent_pcm ? "£" + Math.round(h.rent_pcm) + "/mo" : "Rent N/A"}</strong></span>
           <span>${h.bedrooms ? h.bedrooms + " beds" : "Room let"}</span>
-          ${h.p_calibrated != null ? `<span>Est. breach: <strong>${pct(h.p_calibrated)}</strong></span>` : ""}
+          ${hasScore ? `<span>Est. breach: <strong>${pct(h.p_calibrated)}</strong></span>` : ""}
           <span>Landlord: <strong>${esc(h.agent_name || "")}</strong></span>
           ${safeHUrl ? `<a href="${esc(safeHUrl)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">OpenRent ↗</a>` : ""}
         </div>
@@ -1389,10 +1402,10 @@
 
       <div class="verdict-callout held-back-callout">
         <div class="verdict-callout-top">
-          <span>Flagged, not an alert: ${esc(reasonLabel)}</span>
-          ${h.p_calibrated != null ? `<span>Overall breach likelihood: ${pct(h.p_calibrated)} (below alert threshold)</span>` : ""}
+          <span>Flagged (not an alert): ${esc(reasonLabel)}</span>
+          <span>${esc(flaggedStatusLabel(h))}</span>
         </div>
-        <p>${esc(reasonText)} ${duplicateLinkHtml(h)}${h.sv_verification && h.sv_verification.status === "confirmed_match" ? "Street View matched the advert photo to a house, so its photos are shown below." : "Street View images are kept only for alerts and for photos Street View matched to a house; this one's check is described in words."} Treat this as a lead, not a finding.</p>
+        <p>${esc(reasonText)}${duplicateLinkHtml(h) ? ` ${duplicateLinkHtml(h)}` : ""}</p>
       </div>
 
       ${addressSectionHtml(h)}
@@ -1935,24 +1948,29 @@
 
     return (p.calibrated_flags || []).map((f) => {
       const meta = catalog[f.kind] || {};
-      const isPaused = f.status === "paused";
+      const isUnvalidatedHouse = f.p_identity === 0 && /cap this house-match estimate at 0%/i.test(f.identity_note || "");
+      const isPaused = f.status === "paused" || isUnvalidatedHouse;
       const isAdvisory = Boolean(f.advisory_only || f.category === "advisory");
       const cls = isPaused ? "cleared" : ((isAdvisory || f.category === "indicative") ? "indicative" : "");
       const chipCls = (isPaused || isAdvisory) ? "missing" : (f.category === "statutory" ? "statutory" : "indicative");
-      const badgeTxt = isPaused
-        ? "Paused (old/missing register)"
-        : (isAdvisory
-          ? "Note · does not affect score"
+      const badgeTxt = isUnvalidatedHouse
+        ? "Not scored (validation pending)"
+        : (isPaused
+          ? "Paused (old/missing register)"
+          : (isAdvisory
+            ? "Note · does not affect score"
+            : (f.shadow_lead
+              ? `Model Lead · ${pct(f.p_joint)}`
+              : (singleScored
+                ? (f.category === "statutory" ? "Statutory rule" : "Supporting indicator")
+                : `${f.category === "statutory" ? "Est. breach likelihood" : "Warning sign"} · ${pct(f.p_joint)}`))))
+      const ruleDesc = isUnvalidatedHouse
+        ? "Single-house record matching has not yet been validated against ground-truth outcomes."
+        : (isPaused && f.refuted_reason
+          ? f.refuted_reason
           : (f.shadow_lead
-            ? `Model Lead · ${pct(f.p_joint)}`
-            : (singleScored
-              ? (f.category === "statutory" ? "Statutory rule" : "Supporting indicator")
-              : `${f.category === "statutory" ? "Est. breach likelihood" : "Warning sign"} · ${pct(f.p_joint)}`)));
-      const ruleDesc = isPaused && f.refuted_reason
-        ? f.refuted_reason
-        : (f.shadow_lead
-          ? "Standard checks could not settle this listing, so our trained model scored its wording and price. It highlights this advert as a possible unlicensed shared house."
-          : ruleExplanationOnly(f, meta));
+            ? "Standard checks could not settle this listing, so our trained model scored its wording and price. It highlights this advert as a possible unlicensed shared house."
+            : ruleExplanationOnly(f, meta)));
 
       if (isPaused || isAdvisory || f.shadow_lead || f.p_breach == null) {
         return `
@@ -3385,18 +3403,18 @@
       </details>
     `;
     document.getElementById("scatter-legend").innerHTML = [
-      ["likely_illegal", "Likely Illegal"], ["high_priority", "High Priority"], ["flagged", "Held Back (not an alert)"],
+      ["likely_illegal", "Likely Illegal"], ["high_priority", "High Priority"], ["flagged", "Flagged (not an alert)"],
     ].map(([k, l]) => `<span><i style="background:${SCATTER_COLOURS[k]}"></i>${l} (${counts[k].toLocaleString("en-GB")})</span>`).join("");
 
     const canvasEl = document.getElementById("scatter-canvas");
     if (canvasEl) {
       canvasEl.setAttribute(
         "aria-label",
-        `Scatter plot of ${scatter.points.length} flagged adverts: ${counts.likely_illegal} Likely Illegal, ${counts.high_priority} High Priority, ${counts.flagged} Held Back.`
+        `Scatter plot of ${scatter.points.length} flagged adverts: ${counts.likely_illegal} Likely Illegal, ${counts.high_priority} High Priority, ${counts.flagged} Flagged.`
       );
     }
 
-    const tierNames = { likely_illegal: "Likely Illegal", high_priority: "High Priority", flagged: "Held Back" };
+    const tierNames = { likely_illegal: "Likely Illegal", high_priority: "High Priority", flagged: "Flagged" };
     const summaryRows = ["likely_illegal", "high_priority", "flagged"].map((cls) => {
       const sub = scatter.points.filter((pt) => pt.cls === cls);
       if (!sub.length) return "";

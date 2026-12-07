@@ -1118,6 +1118,9 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
             elif sv_status == "refuted_wrong_uprn":
                 # Not a street sweep and the house refuted: nothing is left to rest on.
                 p_id_eff = 0.0
+                paused_reason = paused_reason or (
+                    "Paused: Street View ruled out the suggested house and no street-wide check could settle the remaining homes."
+                )
             else:
                 p_id_eff = p_sweep
 
@@ -1312,8 +1315,15 @@ def recalibrate_property(prop: dict[str, Any], audit_date: str,
                         id_bounds = conf_b
             else:
                 cap = identity_cap("house", confirmed=confirmed_house)
-                p_capped = min(p_id_eff, cap)
                 id_bounds = identity_bounds("house", confirmed=confirmed_house)
+                if cap <= 0.0 and id_bounds is None:
+                    # Unmeasured route (n == 0 in identity_fit): pause instead of clamping p_identity to 0%.
+                    p_capped = p_id_eff
+                    paused_reason = paused_reason or (
+                        "Paused: single-house record matching has not yet been validated against ground-truth outcomes."
+                    )
+                else:
+                    p_capped = min(p_id_eff, cap)
             if p_capped < p_id_eff - 1e-9:
                 what = ("a Street View house match" if confirmed_house
                         else "a missing-licence street check" if scope == "licence" else "a single-house record match")

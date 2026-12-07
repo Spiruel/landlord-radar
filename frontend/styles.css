@@ -1991,11 +1991,6 @@ html[data-theme="dark"] .btn.primary {
   background: var(--accent-soft);
   color: var(--text-0);
 }
-.tier-stat-cue {
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: var(--accent);
-}
 .scatter-wrap { position: relative; width: 100%; }
 #scatter-canvas { width: 100%; height: min(60vh, 520px); display: block; cursor: crosshair; }
 .scatter-tip { position: absolute; pointer-events: none; background: var(--bg-1); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 0.75rem; box-shadow: 0 6px 18px rgba(0,0,0,0.15); max-width: 260px; z-index: 5; }
