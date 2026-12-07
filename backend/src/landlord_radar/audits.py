@@ -1593,15 +1593,28 @@ def public_summary(
                   "licensed; for a finding from one house's records: it is that house). " + trend_txt
                   if idr.get("n") else "No Street View photo checks yet. ")
         tops = ", ".join(f"{_pct(t['p_breach'], 0)} ({t['n']:,})" for t in (br.get("top_values") or [])[:3])
-        br_txt = (f"The rule-breached scores take only {br.get('n_distinct_values', 0)} distinct values across "
-                  f"{br.get('n_findings', 0):,} findings; the commonest are {tops}. Each is a fixed value for one "
-                  "kind of evidence in the advert (a room let in a shared house, two or more separate sharing cues, "
-                  "one cue), scaled by how sure we are of the council area and, for a missing licence, by how "
-                  "complete that council's register copy is: that's what draws the horizontal bands on "
-                  "the chart. The values were set by hand. "
-                  + (f"{br['n_outcomes']:,} reviewed outcomes so far." if br.get("n_outcomes") else
-                     "No reviewer or council outcomes have come back yet to check them against; this card fills in "
-                     "as they do, and the values will be refitted from them."))
+        if br.get("n_findings", 0) > 0 and tops:
+            br_prefix = (
+                f"The rule-breached scores take only {br.get('n_distinct_values', 0)} distinct values across "
+                f"{br.get('n_findings', 0):,} findings; the commonest are {tops}. Each is a fixed value for one "
+                "kind of evidence in the advert (a room let in a shared house, two or more separate sharing cues, "
+                "one cue), scaled by how sure we are of the council area and, for a missing licence, by how "
+                "complete that council's register copy is: that's what draws the horizontal bands on "
+                "the chart. The values were set by hand. "
+            )
+        else:
+            br_prefix = (
+                "The rule-breached scores come from a few fixed values set by hand for each kind of evidence in "
+                "the advert (a room let in a shared house, two or more separate sharing cues, one cue), scaled by "
+                "how sure we are of the council area and, for a missing licence, by how complete that council's "
+                "register copy is: that's what draws the horizontal bands on the chart. "
+            )
+        br_txt = (
+            br_prefix
+            + (f"{br['n_outcomes']:,} reviewed outcomes so far." if br.get("n_outcomes") else
+               "No reviewer or council outcomes have come back yet to check them against; this card fills in "
+               "as they do, and the values will be refitted from them.")
+        )
         scope_bars = []
         for s_name, s_label in (("licence", "Licence"), ("house", "House")):
             for b in (idr.get("bins_by_scope") or {}).get(s_name, []):

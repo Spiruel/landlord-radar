@@ -3,11 +3,12 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <title>Landlord Radar — Public Register &amp; Street View Compliance Audit</title>
+    <title>Landlord Radar</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <link rel="stylesheet" href="./styles.css">
   </head>
   <body>
+    <a href="#main-content" class="skip-link">Skip to main content</a>
     <header class="topbar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"></span>
@@ -37,6 +38,7 @@
     </div>
 
     <!-- VIEW 1: PROPERTIES (DEFAULT — HIGH CONFIDENCE ONLY) -->
+    <div id="main-content" tabindex="-1"></div>
     <main id="view-properties" class="workspace" data-mobile-tab="list">
       <aside class="panel-list">
         <div class="tier-bar tier-bar-3" id="tier-bar" role="group" aria-label="Filter by alert tier">
@@ -52,13 +54,14 @@
             <span>High Priority</span>
             <strong id="cnt-priority">–</strong>
           </button>
-          <button type="button" class="tier-pill tier-flagged" data-tier="flagged" aria-pressed="false" title="Every property with at least one finding. Click to browse the ones held back from public alerts: low confidence, suggested house ruled out by Street View, or duplicate adverts">
-            <span>Flagged</span>
+          <button type="button" class="tier-pill tier-flagged" data-tier="flagged" aria-pressed="false" title="Properties that tripped a rule but were held back from public alerts: low confidence, suggested house ruled out by Street View, or duplicate adverts">
+            <span>Held Back</span>
             <strong id="cnt-flagged">–</strong>
           </button>
-          <button type="button" class="tier-stat tier-stat-btn" id="btn-scanned" title="Every advert checked in the latest run. Click for a scatter chart of the flagged listings">
+          <button type="button" class="tier-stat tier-stat-btn" id="btn-scanned" title="Every advert checked in the latest run. Click for a scatter chart of the flagged listings" aria-label="Open scatter chart of flagged adverts">
             <span>Adverts Scanned</span>
             <strong id="cnt-scanned">–</strong>
+            <span class="tier-stat-cue">View chart ↗</span>
           </button>
         </div>
 
@@ -87,14 +90,14 @@
             </select>
           </div>
           <div class="list-meta-row">
-            <span id="filtered-count" class="muted-count">0 properties</span>
+            <span id="filtered-count" class="muted-count" aria-live="polite">0 properties</span>
             <div class="list-meta-actions">
               <label class="saved-toggle" title="Show only homes whose house Street View confirmed: the advert's outside photo matched it clearly better than the houses next door">
-                <input type="checkbox" id="chk-sv-only">
+                <input type="checkbox" id="chk-sv-only" aria-label="Filter to Street View confirmed houses only">
                 <span id="lbl-sv-only">Confirmed house</span>
               </label>
               <label class="saved-toggle" title="Show only homes where a Street View check ran: for alerts, the advert's outside photo was compared; for flagged adverts that aren't alerts, any check, by photo or from the advert's own Street View view">
-                <input type="checkbox" id="chk-sv-checked">
+                <input type="checkbox" id="chk-sv-checked" aria-label="Filter to properties where a Street View check ran">
                 <span id="lbl-sv-checked">Street View checked</span>
               </label>
               <label class="saved-toggle saved-toggle-saved">
@@ -106,14 +109,14 @@
           </div>
         </div>
 
-        <div id="property-list" class="scroll-list" aria-live="polite">
+        <div id="property-list" class="scroll-list">
           <div class="loading-state">Loading high-confidence audit results…</div>
         </div>
       </aside>
 
       <section class="stage-right">
         <div class="map-wrap" id="map-wrap">
-          <div id="map"></div>
+          <div id="map" role="region" aria-label="Interactive map of flagged properties"></div>
           <div class="map-legend">
             <span class="leg-item"><i class="dot dot-illegal"></i> Likely Illegal</span>
             <span class="leg-item"><i class="dot dot-priority"></i> High Priority</span>
@@ -252,12 +255,10 @@
         </article>
 
         <article class="card-block sg-card sg-wide" id="privacy-right-of-reply">
-          <h3>Privacy Notice &amp; Right of Reply (UK GDPR)</h3>
+          <h3>Privacy Notice (UK GDPR)</h3>
           <ul class="sg-list">
             <li><strong>Public sources &amp; purpose:</strong> Landlord Radar cross-checks publicly advertised rental listings against statutory council HMO registers, GOV.UK Energy Performance Certificates, GOV.UK PRS Exemptions, and OS Open UPRN in support of housing compliance research and local authority enforcement.</li>
             <li><strong>Data minimisation &amp; pseudonyms:</strong> Real landlord and agent names are replaced on public views with consistent anonymous aliases, and raw scraped advert HTML or full private dossiers are kept offline rather than published.</li>
-            <li><strong>Street-level safeguard:</strong> Listings without a readable house number in the advert or a confirmed Street View frontage match stay at street level and never assert an exact house number or EPC certificate.</li>
-            <li><strong>Right of reply &amp; corrections:</strong> If you are a landlord, managing agent, or council housing officer and hold a valid HMO licence, exemption certificate, or duly made application (or spot an error), open the listing and click <strong>Landlord or agent? Report a licence or correction</strong> under <em>Tenant Rights &amp; Corrections</em> with the listing ID and archive SHA-256 hash so the record can be re-checked and updated.</li>
           </ul>
         </article>
       </div>
@@ -324,10 +325,14 @@
         </div>
         <p class="modal-note" id="scatter-note"></p>
         <div class="scatter-wrap">
-          <canvas id="scatter-canvas"></canvas>
+          <canvas id="scatter-canvas" role="img" aria-label="Scatter plot of flagged adverts by property match likelihood and rule-breach likelihood"></canvas>
           <div class="scatter-tip hidden" id="scatter-tip"></div>
         </div>
         <div class="scatter-legend" id="scatter-legend"></div>
+        <details class="method-breakdown" id="scatter-table-wrap">
+          <summary>View data summary table (accessible view)</summary>
+          <div class="method-breakdown-body" id="scatter-table"></div>
+        </details>
       </div>
     </div>
 

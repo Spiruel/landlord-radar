@@ -1140,10 +1140,10 @@
     // back as low confidence or ruled out by Street View.
     const st = (state.data && state.data.stats) || {};
     const heldBack = state.data && state.data.held_back;
-    const flagged = heldBack
-      ? props.length + heldBack.length
-      : (st.excluded_low_or_refuted != null ? props.length + Number(st.excluded_low_or_refuted) : null);
-    document.getElementById("cnt-flagged").textContent = flagged != null ? flagged.toLocaleString("en-GB") : "–";
+    const heldCount = heldBack
+      ? heldBack.length
+      : (st.excluded_low_or_refuted != null ? Number(st.excluded_low_or_refuted) : null);
+    document.getElementById("cnt-flagged").textContent = heldCount != null ? heldCount.toLocaleString("en-GB") : "–";
     document.getElementById("cnt-illegal").textContent = (counts.likely_illegal || 0);
     document.getElementById("cnt-priority").textContent = counts.high_priority || 0;
   }
@@ -1217,7 +1217,7 @@
     const list = getHeldBack();
     const alerts = (state.data && state.data.properties) || [];
     document.getElementById("filtered-count").textContent =
-      `${list.length.toLocaleString("en-GB")} flagged, not alerts${alerts.length ? ` · plus ${alerts.length} alerts under All Alerts` : ""}`;
+      `${list.length.toLocaleString("en-GB")} held-back ${list.length === 1 ? "listing" : "listings"}${alerts.length ? ` · ${alerts.length} active alerts under All Alerts` : ""}`;
     const listEl = document.getElementById("property-list");
     listEl.innerHTML = "";
     haloLayer.clearLayers();
@@ -1277,6 +1277,7 @@
         <div class="card-facts">
           <span><strong>${h.rent_pcm ? "£" + Math.round(h.rent_pcm) + "/mo" : "Rent N/A"}</strong></span>
           <span>${h.bedrooms ? h.bedrooms + " beds" : "Room let"}</span>
+          ${h.p_calibrated != null ? `<span>Est. breach: <strong>${pct(h.p_calibrated)}</strong></span>` : ""}
           <span>Landlord: <strong>${esc(h.agent_name || "")}</strong></span>
           ${safeHUrl ? `<a href="${esc(safeHUrl)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">OpenRent ↗</a>` : ""}
         </div>
@@ -1343,6 +1344,7 @@
       b.classList.toggle("active", on);
       b.setAttribute("aria-pressed", on ? "true" : "false");
     });
+    if (state.data) populateSelects();
   }
 
   function openListing(id) {
@@ -1423,7 +1425,7 @@
               ${dates.map(([l, v]) => `<div><div class="freshness-label">${esc(l)}</div><div class="freshness-val">${esc(v)}</div></div>`).join("")}
             </div>
           </div>
-          <div style="font-size:0.68rem;color:var(--text-2);">ID: <code>${esc(h.listing_id)}</code></div>
+          <div style="font-size:0.75rem;color:var(--text-2);">ID: <code>${esc(h.listing_id)}</code></div>
         </div>
       </details>
     `;
@@ -1568,6 +1570,7 @@
         <div class="card-facts">
           <span><strong>${p.rent_pcm ? "£" + Math.round(p.rent_pcm) + "/mo" : "Rent N/A"}</strong></span>
           <span>${p.bedrooms ? p.bedrooms + " beds" : "Room let"}</span>
+          <span>Est. breach: <strong>${pct(p.p_calibrated)}</strong></span>
           <span>Landlord: <strong>${esc(p.agent_name)}</strong>${portCount > 1 ? ` (${portCount})` : ""}</span>
           ${p.advert_last_seen ? `<span>Advert seen ${esc(fmtDate(p.advert_last_seen))}</span>` : ""}
         </div>
@@ -2431,7 +2434,7 @@
               <div class="method-breakdown-body">
                 ${p.evasion_signals && p.evasion_signals.length ? `<div><strong>Hidden-HMO clues (${p.evasion_score}/100${p.shadow_hmo_role === "not_counted" ? ", not counted" : ""}):</strong><ul class="ev-list">${p.evasion_signals.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
                 ${evListHtml ? `<div><strong>Automated check log:</strong><ul class="ev-list">${evListHtml}</ul></div>` : ""}
-                <div style="font-size:0.68rem;color:var(--text-2);">ID: <code>${esc(p.listing_id)}</code> · Coords: ${p.lat}, ${p.lng} · Pin accuracy: ±${p.uncertainty_radius_m || "?"}m${p.evidence_sha256 ? ` · Evidence SHA-256: <code title="${esc(p.evidence_sha256)}">${esc(String(p.evidence_sha256).slice(0, 12))}</code> <button type="button" class="btn btn-xs btn-copy-inline" onclick="window.__copyText(${jsArg(p.evidence_sha256)}, 'Full SHA-256 hash copied.')">Copy hash</button>${p.evidence_archived_at ? ` (archived ${esc(fmtDate(p.evidence_archived_at))})` : ""}` : ""}</div>
+                <div style="font-size:0.75rem;color:var(--text-2);">ID: <code>${esc(p.listing_id)}</code> · Coords: ${p.lat}, ${p.lng} · Pin accuracy: ±${p.uncertainty_radius_m || "?"}m${p.evidence_sha256 ? ` · Evidence SHA-256: <code title="${esc(p.evidence_sha256)}">${esc(String(p.evidence_sha256).slice(0, 12))}</code> <button type="button" class="btn btn-xs btn-copy-inline" onclick="window.__copyText(${jsArg(p.evidence_sha256)}, 'Full SHA-256 hash copied.')">Copy hash</button>${p.evidence_archived_at ? ` (archived ${esc(fmtDate(p.evidence_archived_at))})` : ""}` : ""}</div>
               </div>
             </details>
           ` : ""}
@@ -2626,11 +2629,15 @@
           <h4 class="aud-group">${esc(g.name)}</h4>
           <div class="sg-tests">${g.cards.map((c) => {
             const [st, cls] = status[c.status] || status.watch;
+            const resTxt = String(c.result || "").replace(
+              /The rule-breached scores take only 0 distinct values across 0 findings; the commonest are \.\s*Each is a fixed value for one kind of evidence in the advert/g,
+              "The rule-breached scores come from a few fixed values set by hand for each kind of evidence in the advert"
+            );
             return `<div class="sg-test">
               <div class="sg-test-head"><h4>${esc(c.title)}</h4><span class="aud-chips">${c.gate ? '<span class="chip stale">Stops publishing</span>' : ""}<span class="chip ${cls}">${st}</span></span></div>
               <p class="aud-q">${esc(c.question)}</p>
               ${bars(c.bars || [])}${items(c.items || [])}
-              <p class="sg-test-result"><strong>Found:</strong> ${esc(c.result)}</p>
+              <p class="sg-test-result"><strong>Found:</strong> ${esc(resTxt)}</p>
               <details class="aud-how"><summary>How it's tested</summary><p class="sg-test-how">${esc(c.how)}</p><p class="sg-test-how"><strong>Rule:</strong> ${esc(c.rule)}</p></details>
             </div>`;
           }).join("")}</div>`).join("");
@@ -2836,7 +2843,7 @@
       </div>
       <div class="card-sub">
         ${hmoWeighted
-          ? `Weighted by expected HMOs per authority (${esc(hmoSource)}) and adjusted for measured register completeness. Hover over any bar segment to inspect that authority. Green: ${activeToday} active registers (~${activeEffHmos.toLocaleString("en-GB")} HMOs, ${activeEffPct}%) · Grey: known partial register shortfall (~${partialGapHmos.toLocaleString("en-GB")} HMOs, ${partialGapPct}%) · Red: ${staleToday} stale &gt;180d (~${staleEffHmos.toLocaleString("en-GB")} HMOs, ${staleEffPct}%) · Unfilled: ${totalEw - regs.length} authorities not yet indexed (~${unfilledHmos.toLocaleString("en-GB")} HMOs, ${unfilledPct}%).`
+          ? `Weighted by expected HMOs per authority (${esc(hmoSource)}) and adjusted for measured register completeness. Hover or tap any bar segment to inspect that authority. Green: ${activeToday} active registers (~${activeEffHmos.toLocaleString("en-GB")} HMOs, ${activeEffPct}%) · Grey: known partial register shortfall (~${partialGapHmos.toLocaleString("en-GB")} HMOs, ${partialGapPct}%) · Red: ${staleToday} stale &gt;180d (~${staleEffHmos.toLocaleString("en-GB")} HMOs, ${staleEffPct}%) · Unfilled: ${totalEw - regs.length} authorities not yet indexed (~${unfilledHmos.toLocaleString("en-GB")} HMOs, ${unfilledPct}%).`
           : `Green: ${activeToday} active registers within 180 days · Red: ${staleToday} stale registers paused today (&gt;180 days) · Unfilled (${totalEw - regs.length} authorities): not yet indexed.`}
       </div>
       ${scrapeCoverageHtml(scrape, regs)}
@@ -2885,19 +2892,37 @@
         `;
         placeBarPopover(wrap, pop, segEl);
       };
+      let activeKey = null;
       const onHover = (e) => {
         const segEl = e.target.closest && e.target.closest(".coverage-bar-seg");
         if (!segEl) {
           hidePop();
+          activeKey = null;
           return;
         }
+        activeKey = `${segEl.dataset.group}:${segEl.dataset.council}`;
         showAuthority(segEl);
       };
       wrap.addEventListener("mousemove", onHover);
       wrap.addEventListener("focusin", onHover);
-      wrap.addEventListener("mouseleave", hidePop);
+      wrap.addEventListener("click", (e) => {
+        const segEl = e.target.closest && e.target.closest(".coverage-bar-seg");
+        if (!segEl) { hidePop(); activeKey = null; return; }
+        const key = `${segEl.dataset.group}:${segEl.dataset.council}`;
+        if (!pop.classList.contains("hidden") && activeKey === key) {
+          hidePop();
+          activeKey = null;
+        } else {
+          activeKey = key;
+          showAuthority(segEl);
+        }
+      });
+      wrap.addEventListener("mouseleave", () => { hidePop(); activeKey = null; });
       wrap.addEventListener("focusout", (e) => {
-        if (!wrap.contains(e.relatedTarget)) hidePop();
+        if (!wrap.contains(e.relatedTarget)) { hidePop(); activeKey = null; }
+      });
+      document.addEventListener("click", (e) => {
+        if (!wrap.contains(e.target)) { hidePop(); activeKey = null; }
       });
     }
 
@@ -2947,7 +2972,7 @@
         <div class="coverage-popover hidden" id="scrape-popover" role="tooltip"></div>
       </div>
       <div class="card-sub">
-        Each segment is one council, sized by the adverts scraped there. Hover over a segment to inspect it.
+        Each segment is one council, sized by the adverts scraped there. Hover or tap a segment to inspect it.
         Blue: ${withReg.length} councils with an indexed register (${nWith.toLocaleString("en-GB")} adverts, ${pct(nWith)}%) ·
         Grey: ${noReg.length} councils with no register yet (${nNo.toLocaleString("en-GB")}, ${pct(nNo)}%) ·
         Unfilled: council not placed from the advert's postcode or street (${nUnres.toLocaleString("en-GB")}, ${pct(nUnres)}%).
@@ -2965,10 +2990,11 @@
     const regByName = {};
     regs.forEach((r) => { regByName[r.council] = r; });
     const hidePop = () => pop.classList.add("hidden");
-    const onHover = (e) => {
-      const segEl = e.target.closest && e.target.closest(".coverage-bar-seg");
+    let activeCouncil = null;
+    const showScrape = (segEl) => {
       const c = segEl && byName[segEl.dataset.council];
-      if (!c) { hidePop(); return; }
+      if (!c) { hidePop(); activeCouncil = null; return; }
+      activeCouncil = c.council;
       const reg = regByName[c.council];
       const regAge = reg ? daysBetween(reg.snapshot_date) : null;
       const chip = reg
@@ -2983,37 +3009,74 @@
       `;
       placeBarPopover(wrap, pop, segEl);
     };
+    const onHover = (e) => showScrape(e.target.closest && e.target.closest(".coverage-bar-seg"));
     wrap.addEventListener("mousemove", onHover);
     wrap.addEventListener("focusin", onHover);
-    wrap.addEventListener("mouseleave", hidePop);
-    wrap.addEventListener("focusout", (e) => { if (!wrap.contains(e.relatedTarget)) hidePop(); });
+    wrap.addEventListener("click", (e) => {
+      const segEl = e.target.closest && e.target.closest(".coverage-bar-seg");
+      if (!segEl) { hidePop(); activeCouncil = null; return; }
+      if (!pop.classList.contains("hidden") && activeCouncil === segEl.dataset.council) {
+        hidePop();
+        activeCouncil = null;
+      } else {
+        showScrape(segEl);
+      }
+    });
+    wrap.addEventListener("mouseleave", () => { hidePop(); activeCouncil = null; });
+    wrap.addEventListener("focusout", (e) => { if (!wrap.contains(e.relatedTarget)) { hidePop(); activeCouncil = null; } });
+    document.addEventListener("click", (e) => {
+      if (!wrap.contains(e.target)) { hidePop(); activeCouncil = null; }
+    });
   }
 
   function populateSelects() {
     const props = (state.data && state.data.properties) || [];
-    const regs = (state.data && state.data.registers) || [];
     const held = (state.data && state.data.held_back) || [];
-    const councils = Array.from(new Set([
-      ...props.map((p) => p.council),
-      ...regs.map((r) => r.council),
-      ...held.map((h) => h.council),
-    ].filter(Boolean))).sort();
+    const catalog = (state.data && state.data.rule_catalog) || {};
+    const inHeld = state.tier === "flagged";
+    const pool = inHeld
+      ? held
+      : (state.tier === "ALL" ? props : props.filter((p) => p.verdict_tier === state.tier));
+
+    const councilCounts = {};
+    const ruleCounts = {};
+    pool.forEach((item) => {
+      if (item.council) councilCounts[item.council] = (councilCounts[item.council] || 0) + 1;
+      if (inHeld) {
+        (item.findings || []).forEach((k) => { ruleCounts[k] = (ruleCounts[k] || 0) + 1; });
+      } else {
+        const seen = new Set();
+        (item.calibrated_flags || []).forEach((f) => {
+          if (f.status !== "paused" && (f.p_joint || 0) > 0 && !seen.has(f.kind)) {
+            seen.add(f.kind);
+            ruleCounts[f.kind] = (ruleCounts[f.kind] || 0) + 1;
+          }
+        });
+      }
+    });
+
+    const councils = Object.keys(councilCounts).sort();
+    if (state.council !== "ALL" && !councilCounts[state.council]) councils.unshift(state.council);
     const cSel = document.getElementById("select-council");
+    cSel.innerHTML = `<option value="ALL">All Councils (${pool.length.toLocaleString("en-GB")})</option>`;
     councils.forEach((c) => {
       const opt = document.createElement("option");
       opt.value = c;
-      opt.textContent = c;
+      opt.textContent = `${c} (${(councilCounts[c] || 0).toLocaleString("en-GB")})`;
       cSel.appendChild(opt);
     });
+    cSel.value = state.council;
 
-    const catalog = (state.data && state.data.rule_catalog) || {};
+    const rules = Object.keys(catalog).filter((k) => (ruleCounts[k] || 0) > 0 || state.rule === k);
     const rSel = document.getElementById("select-rule");
-    Object.entries(catalog).forEach(([k, meta]) => {
+    rSel.innerHTML = `<option value="ALL">All Issues (${pool.length.toLocaleString("en-GB")})</option>`;
+    rules.forEach((k) => {
       const opt = document.createElement("option");
       opt.value = k;
-      opt.textContent = meta.label;
+      opt.textContent = `${(catalog[k] && catalog[k].label) || k} (${(ruleCounts[k] || 0).toLocaleString("en-GB")})`;
       rSel.appendChild(opt);
     });
+    rSel.value = state.rule;
   }
 
   function populateMethodSection() {
@@ -3322,8 +3385,51 @@
       </details>
     `;
     document.getElementById("scatter-legend").innerHTML = [
-      ["likely_illegal", "Likely Illegal"], ["high_priority", "High Priority"], ["flagged", "Flagged, not an alert"],
+      ["likely_illegal", "Likely Illegal"], ["high_priority", "High Priority"], ["flagged", "Held Back (not an alert)"],
     ].map(([k, l]) => `<span><i style="background:${SCATTER_COLOURS[k]}"></i>${l} (${counts[k].toLocaleString("en-GB")})</span>`).join("");
+
+    const canvasEl = document.getElementById("scatter-canvas");
+    if (canvasEl) {
+      canvasEl.setAttribute(
+        "aria-label",
+        `Scatter plot of ${scatter.points.length} flagged adverts: ${counts.likely_illegal} Likely Illegal, ${counts.high_priority} High Priority, ${counts.flagged} Held Back.`
+      );
+    }
+
+    const tierNames = { likely_illegal: "Likely Illegal", high_priority: "High Priority", flagged: "Held Back" };
+    const summaryRows = ["likely_illegal", "high_priority", "flagged"].map((cls) => {
+      const sub = scatter.points.filter((pt) => pt.cls === cls);
+      if (!sub.length) return "";
+      const xs = sub.map((pt) => pt.x);
+      const ys = sub.map((pt) => pt.y);
+      const xRange = Math.min(...xs) === Math.max(...xs) ? pct(xs[0]) : `${pct(Math.min(...xs))}–${pct(Math.max(...xs))}`;
+      const yRange = Math.min(...ys) === Math.max(...ys) ? pct(ys[0]) : `${pct(Math.min(...ys))}–${pct(Math.max(...ys))}`;
+      return `<tr><td>${esc(tierNames[cls])}</td><td>${sub.length.toLocaleString("en-GB")}</td><td>${xRange}</td><td>${yRange}</td></tr>`;
+    }).filter(Boolean).join("");
+    const topClusters = scatter.points
+      .filter((pt) => pt.first)
+      .slice()
+      .sort((a, b) => (b.n || 1) - (a.n || 1))
+      .slice(0, 8)
+      .map((pt) => `<tr><td>${esc(tierNames[pt.cls])}</td><td>${pct(pt.x)}</td><td>${pct(pt.y)}</td><td>${(pt.n || 1).toLocaleString("en-GB")}</td></tr>`)
+      .join("");
+    const scatterTableEl = document.getElementById("scatter-table");
+    if (scatterTableEl) {
+      scatterTableEl.innerHTML = `
+        <table class="method-table">
+          <thead><tr><th>Tier</th><th>Adverts</th><th>Property match range</th><th>Rule-breach range</th></tr></thead>
+          <tbody>${summaryRows}</tbody>
+        </table>
+        ${topClusters ? `
+          <div style="margin-top:8px;"><strong>Largest stacked coordinates (top 8):</strong></div>
+          <table class="method-table">
+            <thead><tr><th>Tier</th><th>Property match</th><th>Rule-breach</th><th>Adverts</th></tr></thead>
+            <tbody>${topClusters}</tbody>
+          </table>
+        ` : ""}
+      `;
+    }
+
     scatter.hover = null;
     document.getElementById("scatter-tip").classList.add("hidden");
     openModal("modal-scatter");
@@ -3536,7 +3642,6 @@
   document.getElementById("chk-saved-only").addEventListener("change", (e) => { state.savedOnly = e.target.checked; renderPropertiesView(); });
 
   document.getElementById("btn-reset-filters").addEventListener("click", () => {
-    setActiveTier("ALL");
     state.search = "";
     state.council = "ALL";
     state.rule = "ALL";
@@ -3544,6 +3649,7 @@
     state.svOnly = false;
     state.svCheckedOnly = false;
     state.savedOnly = false;
+    setActiveTier("ALL");
     document.getElementById("input-search").value = "";
     document.getElementById("select-council").value = "ALL";
     document.getElementById("select-rule").value = "ALL";
