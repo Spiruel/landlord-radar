@@ -1,161 +1,171 @@
 {
   "status": "trained_and_evaluated",
   "model_family": "Platt-calibrated HistGradientBoosting + Leak-Scrubbed Logistic Regression + TF-IDF",
+  "cohort": "hmo_only_no_selective_or_mees",
+  "fold_local_corpus_stats": true,
+  "council_balanced_weights": true,
   "validation_protocols": [
     "5-fold Landlord-Grouped Stratified CV",
     "Leave-One-Council-Out CV"
   ],
-  "n_corpus": 16853,
-  "n_labelled": 2169,
-  "n_positives": 269,
-  "n_negatives": 1900,
-  "prevalence": 0.124,
-  "n_unique_landlord_groups": 1415,
+  "n_corpus": 17726,
+  "n_labelled": 2256,
+  "n_positives": 177,
+  "n_negatives": 2079,
+  "prevalence": 0.0785,
+  "n_unique_landlord_groups": 1409,
   "grouped_cv": {
     "n_splits": 5,
-    "pr_auc": 0.4555,
-    "roc_auc": 0.889,
-    "brier_score": 0.0804,
-    "ece": 0.0153,
-    "precision_at_20": 0.55,
-    "precision_at_50": 0.5,
-    "recall_at_p70": 0.0112,
-    "lr_pr_auc": 0.4021,
-    "hgb_pr_auc": 0.4559
+    "pr_auc": 0.1428,
+    "roc_auc": 0.7127,
+    "brier_score": 0.0697,
+    "ece": 0.0053,
+    "precision_at_20": 0.15,
+    "precision_at_50": 0.18,
+    "recall_at_p70": 0.0,
+    "lr_pr_auc": 0.1275,
+    "hgb_pr_auc": 0.1568
   },
   "heuristic_baseline": {
-    "pr_auc": 0.2366,
-    "roc_auc": 0.7158,
-    "brier_score": 0.1002,
+    "pr_auc": 0.1169,
+    "roc_auc": 0.6486,
+    "brier_score": 0.0805,
     "precision_at_20": 0.05,
     "precision_at_50": 0.02
   },
   "leave_one_council_out": {
-    "pr_auc": 0.3991,
-    "roc_auc": 0.8639,
+    "pr_auc": 0.1274,
+    "roc_auc": 0.6645,
     "councils": [
       {
         "council": "Barking and Dagenham",
-        "n_pos": 86,
-        "n_total": 252,
-        "pr_auc": 0.6781,
-        "roc_auc": 0.8606
+        "n_pos": 85,
+        "n_total": 256,
+        "pr_auc": 0.5249,
+        "roc_auc": 0.7396
+      },
+      {
+        "council": "Bath and North East Somerset",
+        "n_pos": 1,
+        "n_total": 3,
+        "pr_auc": 0.3333,
+        "roc_auc": 0.0
       },
       {
         "council": "Birmingham",
-        "n_pos": 55,
-        "n_total": 273,
-        "pr_auc": 0.5844,
-        "roc_auc": 0.8871
+        "n_pos": 35,
+        "n_total": 319,
+        "pr_auc": 0.166,
+        "roc_auc": 0.604
       },
       {
         "council": "Bristol, City of",
-        "n_pos": 14,
-        "n_total": 194,
-        "pr_auc": 0.3863,
-        "roc_auc": 0.8472
+        "n_pos": 7,
+        "n_total": 183,
+        "pr_auc": 0.3179,
+        "roc_auc": 0.7906
       },
       {
-        "council": "Hackney",
+        "council": "Kensington and Chelsea",
         "n_pos": 1,
-        "n_total": 35,
-        "pr_auc": 0.25,
-        "roc_auc": 0.9118
+        "n_total": 8,
+        "pr_auc": 0.1667,
+        "roc_auc": 0.2857
       },
       {
         "council": "Lambeth",
-        "n_pos": 19,
-        "n_total": 188,
-        "pr_auc": 0.3523,
-        "roc_auc": 0.8994
+        "n_pos": 16,
+        "n_total": 143,
+        "pr_auc": 0.2025,
+        "roc_auc": 0.6757
       },
       {
         "council": "Leicester",
         "n_pos": 4,
-        "n_total": 117,
-        "pr_auc": 0.4542,
-        "roc_auc": 0.8827
+        "n_total": 119,
+        "pr_auc": 0.1435,
+        "roc_auc": 0.7804
       },
       {
         "council": "Liverpool",
-        "n_pos": 4,
-        "n_total": 200,
-        "pr_auc": 0.0938,
-        "roc_auc": 0.852
+        "n_pos": 3,
+        "n_total": 182,
+        "pr_auc": 0.0355,
+        "roc_auc": 0.702
       },
       {
         "council": "Manchester",
-        "n_pos": 12,
-        "n_total": 217,
-        "pr_auc": 0.5405,
-        "roc_auc": 0.9114
+        "n_pos": 10,
+        "n_total": 207,
+        "pr_auc": 0.1754,
+        "roc_auc": 0.8236
       },
       {
         "council": "Nottingham",
-        "n_pos": 27,
-        "n_total": 156,
-        "pr_auc": 0.5465,
-        "roc_auc": 0.8918
+        "n_pos": 1,
+        "n_total": 163,
+        "pr_auc": 0.0108,
+        "roc_auc": 0.4321
       },
       {
         "council": "Redbridge",
-        "n_pos": 29,
-        "n_total": 279,
-        "pr_auc": 0.5523,
-        "roc_auc": 0.934
+        "n_pos": 1,
+        "n_total": 250,
+        "pr_auc": 0.0182,
+        "roc_auc": 0.7831
       },
       {
         "council": "Sheffield",
-        "n_pos": 4,
-        "n_total": 126,
-        "pr_auc": 0.2151,
-        "roc_auc": 0.9303
+        "n_pos": 7,
+        "n_total": 112,
+        "pr_auc": 0.2806,
+        "roc_auc": 0.8122
       },
       {
         "council": "Waltham Forest",
-        "n_pos": 11,
-        "n_total": 107,
-        "pr_auc": 0.6254,
-        "roc_auc": 0.9261
+        "n_pos": 6,
+        "n_total": 90,
+        "pr_auc": 0.3041,
+        "roc_auc": 0.8343
       }
     ]
   },
-  "operating_threshold": 0.74,
-  "precision_at_operating_threshold": 0.75,
-  "n_labelled_above_threshold": 4,
-  "n_discoveries_surfaced": 18,
+  "operating_threshold": 0.75,
+  "precision_at_operating_threshold": null,
+  "n_labelled_above_threshold": 0,
+  "n_discoveries_surfaced": 0,
   "top_global_features": [
     {
-      "feature": "rent_per_bed_vs_outward_median",
-      "weight": -2.304
+      "feature": "epc_not_required",
+      "weight": 1.106
     },
     {
-      "feature": "is_flat",
-      "weight": -1.525
-    },
-    {
-      "feature": "local_listing_density_250m",
-      "weight": -0.727
-    },
-    {
-      "feature": "furnishing_unfurnished",
-      "weight": -0.648
-    },
-    {
-      "feature": "epc_declared_band_ord",
-      "weight": -0.486
+      "feature": "log_rent_pcm",
+      "weight": -0.936
     },
     {
       "feature": "rent_pcm",
-      "weight": 0.462
+      "weight": 0.803
     },
     {
-      "feature": "rent_vs_outward_median",
-      "weight": 0.433
+      "feature": "has_wifi",
+      "weight": -0.636
     },
     {
-      "feature": "epc_not_required",
-      "weight": 0.37
+      "feature": "deposit_missing",
+      "weight": 0.575
+    },
+    {
+      "feature": "bathrooms",
+      "weight": 0.539
+    },
+    {
+      "feature": "furnishing_unfurnished",
+      "weight": -0.496
+    },
+    {
+      "feature": "log_agent_corpus_listings",
+      "weight": 0.324
     }
   ]
 }
