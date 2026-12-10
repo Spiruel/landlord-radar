@@ -1146,7 +1146,6 @@
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       closeModal("modal-lightbox");
-      closeModal("modal-method");
       closeModal("modal-report");
       closeModal("modal-scatter");
       closeModal("modal-register");
@@ -4103,11 +4102,6 @@
   document.getElementById("input-landlord-search").addEventListener("input", renderLandlordsView);
   document.getElementById("chk-multi-council").addEventListener("change", renderLandlordsView);
 
-  document.getElementById("btn-open-method").addEventListener("click", () => openModal("modal-method"));
-  document.getElementById("btn-close-method").addEventListener("click", () => closeModal("modal-method"));
-  document.getElementById("modal-method").addEventListener("click", (e) => {
-    if (e.target === e.currentTarget) closeModal("modal-method");
-  });
   document.getElementById("btn-close-report").addEventListener("click", () => closeModal("modal-report"));
   document.getElementById("modal-report").addEventListener("click", (e) => {
     if (e.target === e.currentTarget) closeModal("modal-report");
