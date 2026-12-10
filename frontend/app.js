@@ -4108,8 +4108,6 @@
   document.getElementById("modal-method").addEventListener("click", (e) => {
     if (e.target === e.currentTarget) closeModal("modal-method");
   });
-  const aboutMethodBtn = document.getElementById("btn-about-open-method");
-  if (aboutMethodBtn) aboutMethodBtn.addEventListener("click", () => openModal("modal-method"));
   document.getElementById("btn-close-report").addEventListener("click", () => closeModal("modal-report"));
   document.getElementById("modal-report").addEventListener("click", (e) => {
     if (e.target === e.currentTarget) closeModal("modal-report");
