@@ -2235,15 +2235,47 @@ html[data-theme="dark"] .btn.primary {
   gap: 6px;
   align-items: center;
 }
-.mobile-filters-btn {
-  display: none;
+.filters-toggle-btn {
+  display: inline-flex;
   flex-shrink: 0;
   white-space: nowrap;
 }
 .filters-collapsible {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
+  padding-top: 4px;
+}
+.filters-box:not(.filters-open) .filters-collapsible {
+  display: none;
+}
+.active-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+.filter-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--bg-subtle);
+  color: var(--text-0);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+.filter-chip-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.filter-chip-x {
+  font-weight: 800;
+  opacity: 0.75;
 }
 
 @media (max-width: 860px) {
@@ -2251,11 +2283,14 @@ html[data-theme="dark"] .btn.primary {
     padding: 7px 12px;
     gap: 8px;
   }
-  .mobile-filters-btn {
-    display: inline-flex;
+  .btn,
+  .nav-tab,
+  .mobile-tab-btn,
+  .tier-pill {
+    min-height: 44px;
   }
-  .filters-box:not(.filters-open) .filters-collapsible {
-    display: none;
+  .btn.btn-xs {
+    min-height: 36px;
   }
 }
 
@@ -2444,6 +2479,17 @@ html[data-theme="dark"] .btn.primary {
 .about-toc a:hover {
   border-color: var(--accent);
   color: var(--accent);
+}
+.correction-row {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.80rem;
+  color: var(--text-2);
 }
 
 /* 4-State Search Status Card */

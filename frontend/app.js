@@ -2,7 +2,6 @@
   "use strict";
 
   const THEME_KEY = "lr_theme_v2";
-  const TUTORIAL_COOKIE = "lr_tutorial_dismissed";
 
   const ALLOWED_TIERS = new Set(["likely_illegal", "high_priority"]);
 
@@ -38,14 +37,6 @@
     councilSearch: "",
     councilSort: "name",
   };
-
-  function hasTutorialDismissed() {
-    return document.cookie.split(";").some((p) => p.trim().startsWith(`${TUTORIAL_COOKIE}=1`));
-  }
-
-  function setTutorialDismissed() {
-    document.cookie = `${TUTORIAL_COOKIE}=1; max-age=31536000; path=/; SameSite=Lax`;
-  }
 
   function esc(str) {
     return String(str == null ? "" : str)
@@ -631,8 +622,8 @@
 
     const nLabel = n != null ? `${n} building${n === 1 ? "" : "s"}` : "every building";
     const summary = st === "stronger_match"
-      ? `Checked ${nLabel} on this street: none has a licence or record that would clear the finding, so on the records it applies whichever house is advertised.`
-      : `Checked ${nLabel} on this street: ${k} could clear at least one finding if the advert were for them, so address certainty is discounted proportionally.`;
+      ? `Checked ${nLabel} on this street. None holds a covering licence, so the check applies whichever house is advertised.`
+      : `Checked ${nLabel} on this street. ${k} could clear at least one check, so address certainty is reduced.`;
 
     return `
       <div class="street-svg-strip">
@@ -652,7 +643,7 @@
     const O = (type, text) => ({ out: [type, text] });
     const B = (when, rest) => Object.assign({ when }, rest);
     const stages = [
-      { title: "Collect the advert", note: "Each advert gives a street, postcode district, map pin, bedroom count, wording and photos. It almost never gives a house number. The map pin isn't necessarily where the home is, so it only directs the search (where Street View looks first) and can hold a claim back; it never decides which house a finding is about." },
+      { title: "Collect the advert", note: "Each advert gives a street, postcode district, map pin, bedroom count, wording, and photos. Map pins only guide where Street View looks first. They never pick a house number." },
       { title: "Which council is it in?", node: { q: "Taken from the home's own location, never from whichever register covers the area:", b: [
         B("A full postcode is given", O("next", "Council from the EPC certificates for that postcode")),
         B("The district is split between councils, but one council holds 97%+ of the advert's own street", O("next", "That council")),
@@ -676,7 +667,7 @@
       { title: "Which house is it?", node: { q: "Do we know the house number?", b: [
         B("<strong>Yes</strong>: in the advert, read from its photos, or from a Street View photo match (step 6)", { sub: { q: "Is that house on the register (by address or UPRN)?", b: [
           B("Yes, and the advert fits the licence: no more rooms than it allows, fewer, or no size recorded", O("clear", "Licensed: cleared")),
-          B("Yes, but the advert offers more bedrooms than the licence allows people (by 2 or more), or more than its licensed rooms", O("hp", "Over its licence, s.72(2): a lead, at most High Priority")),
+          B("Yes, but the advert offers more bedrooms than the licence allows people (by 2 or more), or more than its licensed rooms", O("hp", "Over its licence, s.72(2): a lead, at most Review Lead")),
           B("Yes, but the licence has expired with no renewal", O("flag", "Expired licence")),
           B("No", O("flag", "No licence, s.72(1). Houses next door in the same photo that hold a licence take their share off")),
         ] } }),
@@ -705,12 +696,12 @@
         B("EPC band F or G, and the exemptions register checked", O("flag", "Cold home (MEES); the house is in doubt if the advert's own band disagrees")),
         B("EPC band F or G, exemptions register not checked", O("pause", "Paused")),
         B("More bedrooms than the EPC's habitable rooms, or rooms below the legal minimum size", O("lead", "Room count or size (supporting evidence)")),
-        B("“No DSS” style wording", O("lead", "Indicator only: noted on adverts already High Priority or above; does not affect probabilities or tier")),
+        B("“No DSS” style wording", O("lead", "Indicator only: noted on adverts already Review Lead or above; does not affect scores or tier")),
         B("Shadow-HMO model score", O("lead", "Never published on its own unless standard checks cannot settle the property and the model scores 50%+")),
       ] } },
       { title: "Score and publish", formula: "certainty = chance it's the right house × chance the breach is real × how current the register is", node: { q: "Each step above gives the doubt to the landlord. Then:", b: [
-        B("More likely than not (50%+), a licence or house finding (not advert wording), and Street View confirmed the house or every building on the street fails", O("flag", "Likely Illegal: published")),
-        B("A legal finding above 28% (likelier to be illegal than a licensable HMO picked at random in England), or a supporting finding of 60%+ about a house 85%+ certain, backed by another finding", O("hp", "High Priority: published")),
+        B("50%+ on a licence or property check (not advert wording), with a confirmed door or zero compliant homes on the street", O("flag", "High-Confidence Lead: published")),
+        B("Above 28% on a licence or property check, or 60%+ on a supporting check for a matched house", O("hp", "Review Lead: published")),
         B("At least 20%", O("lead", "Needs Verification: not published")),
         B("Below 20%, cleared or paused", O("clear", "Not published")),
       ] } },
@@ -916,86 +907,6 @@
     applyTheme(isDark ? "light" : "dark");
   });
 
-  // Step-through Tutorial Splash Screen (Landsat-style, clean vector graphics)
-  const TUTORIAL_SLIDES_BASE = [
-    {
-      title: "Welcome to Landlord Radar",
-      lead: "Inspect High Priority and Likely Illegal shared rentals flagged across England and Wales using public council registers, energy certificates, and Street View.",
-      graphic: `
-        <div class="tut-schematic-row">
-          <div><strong>LANDLORD RADAR</strong><div class="card-sub">Public Register, EPC &amp; Street View Audit</div></div>
-          <div style="display:flex;gap:5px;flex-wrap:wrap;">
-            <span class="verdict-badge verdict-likely_illegal">Likely Illegal</span>
-            <span class="verdict-badge verdict-high_priority">High Priority</span>
-            <span class="chip sv-confirmed">✓ Street View matched</span>
-          </div>
-        </div>`,
-      items: [
-        ["Whole-street licence check", "Every building on the advertised street is checked against the council HMO register, so no single door number has to be guessed."],
-        ["Energy certificate cross-check", "Official EPC records are compared with the advert for band F/G cold homes and bedroom counts that exceed the certified layout."],
-        ["Street View frontage matching", "Where the advert shows the outside of the house, image matching compares it with Street View of the target door and a neighbouring control house."],
-        ["Two probabilities per finding", "Each finding says how sure we are it's the right house and how sure we are a rule is broken if it is. Only High Priority and Likely Illegal listings are shown; the About page says which numbers have been checked against outcomes and which are still set by hand."],
-        ["Anonymous landlord aliases", "Landlord names are replaced with consistent anonymous aliases (such as altruistic-hat), so repeat operators can be traced without being named."],
-      ],
-    },
-    {
-      title: "1. Browse & Filter Alerts",
-      lead: "Filter between Likely Illegal, High Priority, homes matched on Street View, specific councils, or your Saved shortlist.",
-      graphic: `
-        <div class="tut-schematic-row">
-          <span class="verdict-badge verdict-likely_illegal">Likely Illegal</span>
-          <span class="verdict-badge verdict-high_priority">High Priority</span>
-          <span class="chip sv-confirmed">✓ Street View matched</span>
-          <span class="chip">Search street, postcode, landlord…</span>
-        </div>`,
-      items: [
-        ["Street View map sightlines", "Green map pins mark homes confirmed on Google Street View; red and amber pins mark Likely Illegal and High Priority alerts. Expand Street View on a property to inspect its camera sightline on the map."],
-        ["Saved shortlist", "Star any property to save it locally in your browser under Saved (★)."],
-        ["Privacy-safe landlord aliases", "Landlord names on the public site use consistent anonymous aliases (such as altruistic-hat)."],
-      ],
-    },
-    {
-      title: "2. How This Was Worked Out",
-      lead: "Because OpenRent hides exact door numbers, we check every building on the street first, so a finding doesn't rest on a guessed door.",
-      graphic: `
-        <div class="street-svg-strip" style="width:100%;">
-          <svg viewBox="0 0 420 58" aria-hidden="true">
-            ${[0, 1, 2, 3, 4, 5, 6].map((i) => {
-              const x = 14 + i * 56;
-              return `
-                <polygon points="${x + 18},4 ${x + 34},16 ${x + 2},16" fill="var(--illegal-bg)" stroke="var(--illegal)" stroke-width="1.5"/>
-                <rect x="${x + 5}" y="16" width="26" height="20" fill="var(--illegal-bg)" stroke="var(--illegal)" stroke-width="1.5"/>
-                <text x="${x + 18}" y="30" text-anchor="middle" font-size="11" font-weight="800" fill="var(--illegal)">✕</text>
-              `;
-            }).join("")}
-            <line x1="10" y1="48" x2="410" y2="48" stroke="var(--border-strong)" stroke-dasharray="4 3"/>
-          </svg>
-          <div class="street-svg-caption">If no house on the street holds a licence that could cover the let, the finding holds whichever door it is, without guessing a house number (provided the advert names the right street and our register copy is complete).</div>
-        </div>`,
-      items: [
-        ["Street-wide false-accusation safeguard", "If a house on the street could make the advert legal, confidence drops by how likely the advert is to be that house: licensed homes count several times as likely as the others, and a licence held in the advertiser's own name counts far more. Street View or a house number in the photos settles it."],
-        ["How we know the address", "Each property says how its address is known: confirmed by Street View or an EPC record, implied because every building on the street fails the same test, or not yet settled (shown with reduced confidence)."],
-        ["One home at a time", "Each home stands on its own evidence. A landlord's other homes can only lower a finding (clean homes elsewhere give a little benefit of the doubt), never raise it."],
-      ],
-    },
-    {
-      title: "3. Check Dates & Verify Yourself",
-      lead: "Licensing changes over time — always check the date an alert was made and verify against live official records.",
-      graphic: `
-        <div class="tut-schematic-row">
-          <span class="chip aging">Classified: __AUDIT_DATE__</span>
-          <span class="chip fresh">OpenRent ↗</span>
-          <span class="chip fresh">Official EPC ↗</span>
-          <span class="chip fresh">HMO Register ↗</span>
-        </div>`,
-      items: [
-        ["Decision & evidence dates", "Every property states the exact date it was classified alongside the council register export date."],
-        ["Elapsed-time caveat", "If days have passed since the snapshot date, a landlord may have gained a licence or EPC exemption since."],
-        ["Check it yourself", "Direct links open OpenRent, GOV.UK EPC records, PRS Exemptions, Google Street View, and the council HMO register."],
-      ],
-    },
-  ];
-
   const FEATURE_REPEAT_LANDLORDS_MIN = 50;
   function isRepeatLandlordsEnabled() {
     const list = ((state.data && state.data.landlords) || []).filter((l) => Number(l.n_properties || 0) >= 2);
@@ -1007,52 +918,6 @@
     const tab = document.querySelector('.nav-tab[data-view="landlords"]');
     if (tab) tab.classList.toggle("hidden", !enabled);
     if (!enabled && state.view === "landlords") switchView("properties");
-  }
-
-  function getTutorialSlides() {
-    const repeatOn = isRepeatLandlordsEnabled();
-    const auditIso = (state.data && state.data.stats && state.data.stats.calibration_summary && state.data.stats.calibration_summary.audit_date)
-      || (state.data && state.data.generated_at) || "";
-    const auditLabel = auditIso ? fmtDate(auditIso) : "latest check";
-    const baseSlides = TUTORIAL_SLIDES_BASE.map((sl) => (
-      sl.graphic && sl.graphic.includes("__AUDIT_DATE__")
-        ? { ...sl, graphic: sl.graphic.replace("__AUDIT_DATE__", esc(auditLabel)) }
-        : sl
-    ));
-    return [
-      ...baseSlides,
-      repeatOn
-        ? {
-            title: "4. Repeat Landlords & Council Coverage",
-            lead: "Spot anonymised operators running multiple flagged homes and inspect register freshness across all 318 housing authorities in England & Wales.",
-            graphic: `
-              <div class="tut-schematic-row">
-                <span class="chip purple">Multi-Property Landlords</span>
-                <span class="chip fresh">318 E&amp;W Authorities</span>
-                <span class="chip aging">180-Day Freshness Limit</span>
-              </div>`,
-            items: [
-              ["Repeat Landlords tab", "Find anonymised landlord aliases linked to 2+ Likely Illegal or High Priority homes and trace them on the map."],
-              ["Council Registers tab", "See every indexed council HMO register, its live snapshot age, and national coverage weighted by expected HMOs across 318 authorities."],
-              ["Right of reply & corrections", "Landlords, agents, or officers can report a valid licence reference or correction from any property view."],
-            ],
-          }
-        : {
-            title: "4. Council Coverage & About",
-            lead: "Check council register freshness, national HMO coverage, and how findings are verified.",
-            graphic: `
-              <div class="tut-schematic-row">
-                <span class="chip fresh">318 E&amp;W Authorities</span>
-                <span class="chip aging">180-Day Freshness Limit</span>
-                <span class="chip fresh">Verified Public Sources</span>
-              </div>`,
-            items: [
-              ["Council Registers tab", "See every indexed council HMO register, its live snapshot age, and national coverage weighted by expected HMOs across 318 authorities."],
-              ["About tab", "See the scale and cost of unlicensed HMOs, guidance for councils, and the screening checks behind every alert."],
-              ["Right of reply & corrections", "Landlords, agents, or officers can report a valid licence reference or correction from any property view."],
-            ],
-          },
-    ];
   }
 
   function getModalFocusables(modalEl) {
@@ -1261,6 +1126,34 @@
     if (state.sortBy !== "illegal_first") active += 1;
     btn.textContent = active ? `Filters (${active})` : "Filters";
     btn.classList.toggle("active", active > 0);
+    renderActiveFilterChips();
+  }
+
+  function renderActiveFilterChips() {
+    const host = document.getElementById("active-filter-chips");
+    if (!host) return;
+    const chips = [];
+    const catalog = (state.data && state.data.rule_catalog) || {};
+    if (state.tier !== "ALL") {
+      const tLabel = state.tier === "flagged" ? "Held Back" : (TIER_PLAIN_LABELS[state.tier] || state.tier);
+      chips.push(["tier", `Status: ${tLabel}`]);
+    }
+    if (state.council !== "ALL") chips.push(["council", `Council: ${state.council}`]);
+    if (state.rule !== "ALL") chips.push(["rule", `Check: ${(catalog[state.rule] && catalog[state.rule].label) || state.rule}`]);
+    if (state.svOnly) chips.push(["svOnly", "Confirmed house"]);
+    if (state.svCheckedOnly) chips.push(["svCheckedOnly", "Street View checked"]);
+    if (state.search.trim()) chips.push(["search", `Search: “${state.search.trim()}”`]);
+    if (!chips.length) {
+      host.classList.add("hidden");
+      host.innerHTML = "";
+      return;
+    }
+    host.classList.remove("hidden");
+    host.innerHTML = chips.map(([key, lbl]) => `
+      <button type="button" class="filter-chip-btn" onclick="window.__clearFilter(${jsArg(key)})" aria-label="Remove filter ${esc(lbl)}">
+        <span>${esc(lbl)}</span><span class="filter-chip-x" aria-hidden="true">×</span>
+      </button>
+    `).join("");
   }
 
   function buildSearchStatusHtml(rawQuery) {
@@ -1375,6 +1268,7 @@
   }
 
   function renderHeldBackView() {
+    updateMobileFilterBadge();
     const list = getHeldBack();
     const alerts = (state.data && state.data.properties) || [];
     document.getElementById("filtered-count").textContent =
@@ -1718,7 +1612,7 @@
             <div class="card-title">${esc(dispAddr)}</div>
             <div class="card-sub">${esc(p.council)} · ${esc(p.full_postcode || p.determined_postcode || p.postcode_outward || "")}</div>
           </div>
-          <span class="verdict-badge verdict-${tier}" title="${esc(evidenceStrengthLabel(p))} — ${esc(formatLikelihoodSummary(p.p_calibrated, p.p_calibrated_ci95))}">${esc(tierLabel)}</span>
+          <span class="verdict-badge verdict-${tier}" title="${esc(tierLabel)}"><span aria-hidden="true">${tier === "likely_illegal" ? "●" : "▲"}</span> ${esc(tierLabel)}</span>
         </div>
         <div class="card-issue-line"><strong>${esc(primaryIssueLabel)}</strong>${extraFlagCount ? ` (+${extraFlagCount})` : ""}${bedRentBits ? ` · ${esc(bedRentBits)}` : ""}</div>
         <div class="card-proof-row">
@@ -2532,10 +2426,10 @@
 
       <div class="verdict-callout tier-${tier}">
         <div class="verdict-callout-top">
-          <span>${esc(tierLabel)}</span>
+          <span><span aria-hidden="true">${tier === "likely_illegal" ? "●" : "▲"}</span> ${esc(tierLabel)}</span>
         </div>
         <p>${esc(buildDossierTakeaway(p))}</p>
-        <div class="assessment-disclaimer">Automated screening assessment from public records — not a confirmed legal finding. Verify live records below.</div>
+        <div class="assessment-disclaimer">Automated screening lead from public records, not a confirmed offence. Check live official records below.</div>
       </div>
 
       ${buildThreePartAssessmentHtml(p, addr, topFinding)}
@@ -2550,24 +2444,24 @@
           <span>Register copy: <strong>${p.register_snapshot_date ? esc(fmtDate(p.register_snapshot_date)) : "None"}</strong></span>
           <span>Checked: <strong>${esc(fmtDate(p.detected_at))}</strong></span>
         </div>
-        ${(secondaryVerifyCards.length || regCopyBlock) ? `
-          <details class="method-breakdown">
-            <summary>More official records (EPC, exemptions, Street View &amp; register copy)</summary>
-            <div class="method-breakdown-body">
-              ${secondaryVerifyCards.length ? `<div class="verify-grid">${secondaryVerifyCards.join("")}</div>` : ""}
-              ${regCopyBlock}
-            </div>
-          </details>
-        ` : ""}
       </div>
 
       <div class="section-block">
         <span class="section-label">Next Steps</span>
         <div class="next-steps-box">
-          <p><strong>For tenants:</strong> If you live in an unlicensed HMO, you can apply for a Rent Repayment Order of up to 24 months' rent (up to about <strong>${esc(annualRro)}</strong> here) — check the live council register above or see <a href="https://england.shelter.org.uk/housing_advice/private_renting/houses_in_multiple_occupation_hmo" target="_blank" rel="noopener">Shelter's HMO guide ↗</a>.</p>
-          <p><strong>For councils:</strong> Use OpenRent ref <code>#${esc(numId)}</code> under Renters' Rights Act 2025 investigatory powers to request exact landlord and address details (civil penalties up to £40,000).</p>
+          <p><strong>For tenants:</strong> If you live in an unlicensed HMO, you can apply for a Rent Repayment Order of up to 24 months' rent (about <strong>${esc(annualRro)}</strong> here). Check the live council register above or see <a href="https://england.shelter.org.uk/housing_advice/private_renting/houses_in_multiple_occupation_hmo" target="_blank" rel="noopener">Shelter's HMO guide ↗</a>.</p>
+          <p><strong>For councils:</strong> Use OpenRent ref <code>#${esc(numId)}</code> under Renters' Rights Act 2025 powers to request landlord and address details. Civil penalties reach up to £40,000.</p>
         </div>
       </div>
+
+      ${secondaryVerifyCards.length ? `
+        <details class="expand-box">
+          <summary><span>Other official records (EPC, exemptions &amp; Street View)</span><span></span></summary>
+          <div class="expand-body"><div class="verify-grid">${secondaryVerifyCards.join("")}</div></div>
+        </details>
+      ` : ""}
+
+      ${regCopyBlock}
 
       <details class="expand-box">
         <summary>
@@ -2601,7 +2495,7 @@
           <span></span>
         </summary>
         <div class="expand-body">
-          <p class="method-reconcile">Screening scores combine property-identification estimates with hand-set rule weights that have not yet been calibrated against council enforcement outcomes.</p>
+          <p class="method-reconcile">Screening scores combine property-match estimates with hand-set rule weights. They are not calibrated probabilities.</p>
           ${mlBoxHtml}
           <span class="section-label">Evidence Dates</span>
           <div class="freshness-box">
@@ -2610,18 +2504,16 @@
             </div>
             ${caveatHtml}
           </div>
-          ${(p.evasion_signals && p.evasion_signals.length) || evListHtml || p.listing_id ? `
-            <details class="method-breakdown">
-              <summary>Raw automated check log &amp; archive metadata</summary>
-              <div class="method-breakdown-body">
-                ${p.evasion_signals && p.evasion_signals.length ? `<div><strong>Hidden-HMO clues (${p.evasion_score}/100${p.shadow_hmo_role === "not_counted" ? ", not counted" : ""}):</strong><ul class="ev-list">${p.evasion_signals.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
-                ${evListHtml ? `<div><strong>Automated check log:</strong><ul class="ev-list">${evListHtml}</ul></div>` : ""}
-                <div style="font-size:0.75rem;color:var(--text-2);">ID: <code>${esc(p.listing_id)}</code> · Alias: <strong>${esc(p.agent_name)}</strong> · Coords: ${p.lat}, ${p.lng} · Pin accuracy: ±${p.uncertainty_radius_m || "?"}m${p.evidence_sha256 ? ` · Evidence SHA-256: <code title="${esc(p.evidence_sha256)}">${esc(String(p.evidence_sha256).slice(0, 12))}</code> <button type="button" class="btn btn-xs btn-copy-inline" onclick="window.__copyText(${jsArg(p.evidence_sha256)}, 'Full SHA-256 hash copied.')">Copy hash</button>${p.evidence_archived_at ? ` (archived ${esc(fmtDate(p.evidence_archived_at))})` : ""}` : ""}</div>
-              </div>
-            </details>
-          ` : ""}
+          ${p.evasion_signals && p.evasion_signals.length ? `<div><strong>Hidden-HMO clues (${p.evasion_score}/100${p.shadow_hmo_role === "not_counted" ? ", not counted" : ""}):</strong><ul class="ev-list">${p.evasion_signals.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
+          ${evListHtml ? `<div><strong>Automated check log:</strong><ul class="ev-list">${evListHtml}</ul></div>` : ""}
+          <div style="font-size:0.75rem;color:var(--text-2);">ID: <code>${esc(p.listing_id)}</code> · Alias: <strong>${esc(p.agent_name)}</strong> · Coords: ${p.lat}, ${p.lng} · Pin accuracy: ±${p.uncertainty_radius_m || "?"}m${p.evidence_sha256 ? ` · Archive SHA-256: <code title="${esc(p.evidence_sha256)}">${esc(String(p.evidence_sha256).slice(0, 12))}</code> <button type="button" class="btn btn-xs btn-copy-inline" onclick="window.__copyText(${jsArg(p.evidence_sha256)}, 'Full SHA-256 hash copied.')">Copy hash</button>${p.evidence_archived_at ? ` (archived ${esc(fmtDate(p.evidence_archived_at))})` : ""}` : ""}</div>
         </div>
       </details>
+
+      <div class="correction-row">
+        <span>Have a valid licence reference or correction?</span>
+        <button type="button" class="btn btn-xs" onclick="window.__openCorrectionModal(${jsArg(p.listing_id)})">Report a correction</button>
+      </div>
     `;
     const svDetails = panel.querySelector(".sv-section-card");
     if (svDetails) svDetails.addEventListener("toggle", syncSvRay);
@@ -2744,7 +2636,7 @@
             <div class="card-title">${esc(l.agent_name)}</div>
             <div class="card-sub">${l.n_properties} alerts · ${l.n_streets} streets · ${l.councils.length} council(s)</div>
           </div>
-          ${l.n_likely_illegal > 0 ? `<span class="verdict-badge verdict-likely_illegal">${l.n_likely_illegal} Likely Illegal</span>` : `<span class="verdict-badge verdict-high_priority">${l.n_high_priority} High Priority</span>`}
+          ${l.n_likely_illegal > 0 ? `<span class="verdict-badge verdict-likely_illegal">${l.n_likely_illegal} High-Confidence</span>` : `<span class="verdict-badge verdict-high_priority">${l.n_high_priority} Review</span>`}
         </div>
         <div class="chips-row" style="margin-top:8px;">
           ${l.councils.length >= 2 ? `<span class="chip purple">Cross-Council (${Math.round(l.max_span_km || 0)} km)</span>` : ""}
@@ -2868,9 +2760,9 @@
       : published + Number(st.excluded_low_or_refuted || 0);
     const steps = [
       ["Adverts scanned", Number(st.total_listings_audited || 0), "checked in latest run", "accent"],
-      ["Flagged by a check", flaggedTotal, "before confidence & register filters", "priority"],
-      ["Published", published, "High Priority or Likely Illegal", "illegal"],
-      ["Likely Illegal", Number(st.likely_illegal || 0), "50%+ on a legal finding, house or street settled", "illegal"],
+      ["Triggered initial check", flaggedTotal, "before confidence & register filters", "priority"],
+      ["Published leads", published, "High-Confidence or Review Leads", "illegal"],
+      ["High-Confidence Leads", Number(st.likely_illegal || 0), "50%+ score, door or whole street checked", "illegal"],
     ];
     const max = Math.log10(Math.max(10, steps[0][1]));
     el.innerHTML = steps.map(([label, n, sub, tone], i) => {
@@ -3346,7 +3238,7 @@
     }
 
     document.getElementById("calibration-audit-box").innerHTML = `
-      <div><strong>Active Audit (${fmtDate(cal.audit_date)}):</strong> ${counts.likely_illegal} Likely Illegal · ${counts.high_priority} High Priority (${props.length} alerts shown out of ${(stats.total_listings_audited || 0).toLocaleString("en-GB")} scraped listings; ${stats.excluded_low_or_refuted || 0} refuted, cleared, or low-confidence items excluded).</div>
+      <div><strong>Latest Run (${fmtDate(cal.audit_date)}):</strong> ${counts.likely_illegal} High-Confidence Leads · ${counts.high_priority} Review Leads (${props.length} published out of ${(stats.total_listings_audited || 0).toLocaleString("en-GB")} scanned adverts; ${stats.excluded_low_or_refuted || 0} held back).</div>
     `;
   }
 
@@ -3507,6 +3399,16 @@
   window.__resetAllFilters = () => {
     const btn = document.getElementById("btn-reset-filters");
     if (btn) btn.click();
+  };
+  window.__clearFilter = (key) => {
+    if (key === "tier") setActiveTier("ALL");
+    else if (key === "council") { state.council = "ALL"; document.getElementById("select-council").value = "ALL"; }
+    else if (key === "rule") { state.rule = "ALL"; document.getElementById("select-rule").value = "ALL"; }
+    else if (key === "svOnly") { state.svOnly = false; document.getElementById("chk-sv-only").checked = false; }
+    else if (key === "svCheckedOnly") { state.svCheckedOnly = false; document.getElementById("chk-sv-checked").checked = false; }
+    else if (key === "search") { state.search = ""; document.getElementById("input-search").value = ""; }
+    updateUrlParams(state.selectedId, state.selectedAgent);
+    renderPropertiesView();
   };
   window.__openCorrectionModal = (id) => {
     const p = (state.data.properties || []).find((x) => x.listing_id === id);
@@ -3686,11 +3588,11 @@
     if (canvasEl) {
       canvasEl.setAttribute(
         "aria-label",
-        `Scatter plot of ${scatter.points.length} flagged adverts: ${counts.likely_illegal} Likely Illegal, ${counts.high_priority} High Priority, ${counts.flagged} Flagged.`
+        `Scatter plot of ${scatter.points.length} flagged adverts: ${counts.likely_illegal} High-Confidence Leads, ${counts.high_priority} Review Leads, ${counts.flagged} Held Back.`
       );
     }
 
-    const tierNames = { likely_illegal: "Likely Illegal", high_priority: "High Priority", flagged: "Flagged" };
+    const tierNames = { likely_illegal: "High-Confidence Lead", high_priority: "Review Lead", flagged: "Held Back" };
     const summaryRows = ["likely_illegal", "high_priority", "flagged"].map((cls) => {
       const sub = scatter.points.filter((pt) => pt.cls === cls);
       if (!sub.length) return "";
@@ -3756,7 +3658,7 @@
       if (pt !== scatter.hover) { scatter.hover = pt; drawScatter(); }
       canvas.style.cursor = pt ? "pointer" : "crosshair";
       if (!pt) { tip.classList.add("hidden"); return; }
-      const tierText = { likely_illegal: "Likely Illegal", high_priority: "High Priority", flagged: "Flagged, not an alert" }[pt.cls];
+      const tierText = { likely_illegal: "High-Confidence Lead", high_priority: "Review Lead", flagged: "Held Back" }[pt.cls];
       tip.innerHTML = `<strong>${esc(pt.addr)}</strong><br>${esc(pt.council || "")} · ${esc(tierText)}<br>${esc(pt.label)}: correct property likelihood ${pct(pt.x)}, rule-breach likelihood ${pct(pt.y)}${pt.n > 1 ? `<br><em>${pt.n - 1} other advert${pt.n > 2 ? "s" : ""} at exactly this spot</em>` : ""}`;
       tip.classList.remove("hidden");
       const left = Math.min(mx + 12, canvas.clientWidth - tip.offsetWidth - 4);
@@ -4092,7 +3994,7 @@
         if (!matched) {
           const banner = document.getElementById("deep-link-banner");
           document.getElementById("deep-link-banner-text").textContent =
-            `Listing ${qListing} is not in the active High Priority / Likely Illegal feed (cleared, refuted, or low-confidence listings are removed). Showing active Likely Illegal alerts first.`;
+            `Listing ${qListing} is not in the published leads feed (cleared, refuted, or low-confidence listings are held back).`;
           banner.classList.remove("hidden");
         }
       }
