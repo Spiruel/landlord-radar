@@ -813,10 +813,14 @@
   function applyTheme(theme) {
     if (theme === "dark") {
       document.documentElement.setAttribute("data-theme", "dark");
-      themeBtn.textContent = "Light Theme";
+      themeBtn.textContent = "☀";
+      themeBtn.setAttribute("aria-label", "Switch to light theme");
+      themeBtn.title = "Switch to light theme";
     } else {
       document.documentElement.removeAttribute("data-theme");
-      themeBtn.textContent = "Dark Theme";
+      themeBtn.textContent = "☾";
+      themeBtn.setAttribute("aria-label", "Switch to dark theme");
+      themeBtn.title = "Switch to dark theme";
     }
     try { localStorage.setItem(THEME_KEY, theme); } catch {}
   }
@@ -1217,35 +1221,10 @@
   function renderFreshnessPill() {
     const auditIso = (state.data && state.data.stats && state.data.stats.calibration_summary && state.data.stats.calibration_summary.audit_date) || (state.data && state.data.generated_at) || null;
     if (!auditIso) return;
-    const days = daysBetween(auditIso);
     const activeCount = (state.data && state.data.properties && state.data.properties.length) || 0;
     const pill = document.getElementById("audit-freshness-pill");
-    const ago = days === 0 ? "today" : `${days}d ago`;
-    pill.textContent = `${activeCount} high-confidence alerts · Checked ${fmtDate(auditIso)} (${ago})`;
-  }
-
-  function renderContextTrustStrip() {
-    const textEl = document.getElementById("context-trust-text");
-    const auditBtn = document.getElementById("btn-jump-audits");
-    if (!textEl || !state.data) return;
-    const st = state.data.stats || {};
-    const cov = st.authority_coverage || {};
-    const scanned = Number(st.total_listings_audited || 0).toLocaleString("en-GB");
-    const indexed = cov.indexed_councils || ((state.data.registers || []).length);
-    const totalEw = cov.total_ew_authorities || 318;
-    const hmoPct = cov.active_effective_hmo_coverage_pct != null ? cov.active_effective_hmo_coverage_pct : cov.hmo_coverage_pct;
-    textEl.innerHTML = `Independent public audit of <strong>${scanned} OpenRent adverts</strong> across <strong>${indexed} of ${totalEw} councils</strong>${hmoPct != null ? ` (${hmoPct}% of England &amp; Wales HMOs)` : ""}.`;
-    if (auditBtn) {
-      window.LRApi.audits()
-        .then((s) => {
-          const fails = Number(s.failures || 0);
-          auditBtn.textContent = fails ? `⚠ Placebo tests: ${fails} failing` : "✓ Placebo tests: all gates passed";
-          auditBtn.classList.toggle("warn", fails > 0);
-        })
-        .catch(() => {
-          auditBtn.textContent = "View placebo tests →";
-        });
-    }
+    const shortDate = new Date(String(auditIso).slice(0, 10) + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+    pill.textContent = `${activeCount} alerts · Updated ${shortDate}`;
   }
 
   function updateMobileFilterBadge() {
@@ -2503,7 +2482,6 @@
 
     const monthly = Number(p.rent_pcm) || 0;
     const annualRro = monthly ? `£${Math.round(monthly * 24).toLocaleString("en-GB")}` : "up to 24 months' rent";
-    const activeRole = state.activeRoleTab || "tenant";
     const showAddressSection = Boolean(
       (addr.bullets && addr.bullets.length)
       || (addr.links && addr.links.length)
@@ -2513,28 +2491,45 @@
       || (addr.key !== "confirmed" && addr.key !== "street")
     );
 
-    const rolePanels = {
-      tenant: `
-        <div><strong>If you live here or are considering renting a room:</strong> Tenants in an unlicensed HMO can apply to the First-tier Tribunal for a <strong>Rent Repayment Order</strong> of up to 24 months' rent (up to about <strong>${esc(annualRro)}</strong> here).</div>
-        <div class="role-actions">
-          ${regLookup ? `<a class="btn btn-sm primary" href="${esc(regLookup.url)}" target="_blank" rel="noopener">Verify on ${esc(p.council)} Register ↗</a>` : ""}
-          <a class="btn btn-sm" href="https://england.shelter.org.uk/housing_advice/private_renting/houses_in_multiple_occupation_hmo" target="_blank" rel="noopener">Shelter HMO Guide ↗</a>
-        </div>
-      `,
-      officer: `
-        <div><strong>For ${esc(p.council)} housing enforcement:</strong> Under Renters' Rights Act 2025 investigatory powers (in force 27 Dec 2025), councils can require platforms to disclose exact landlord &amp; address details using OpenRent Ref <code>#${esc(numId)}</code>. Civil penalties reach up to £40,000 per offence.</div>
-        <div class="role-actions">
-          <button type="button" class="btn btn-sm primary" onclick="window.__copyCaseSummary(${jsArg(p.listing_id)})">Copy Officer Case Summary</button>
-          ${p.evidence_sha256 ? `<button type="button" class="btn btn-sm" onclick="window.__copyText(${jsArg(p.evidence_sha256)}, 'Evidence SHA-256 hash copied.')">Copy Archive Hash</button>` : ""}
-        </div>
-      `,
-      landlord: `
-        <div><strong>Landlord or managing agent?</strong> Findings reflect public register snapshots and may not show recently granted licences, pending duly made applications, or valid exemptions. See <em>What Would Make This Legal</em> in Full Check Notes below.</div>
-        <div class="role-actions">
-          <button type="button" class="btn btn-sm primary" onclick="window.__openCorrectionModal(${jsArg(p.listing_id)})">Report a Licence or Correction</button>
-        </div>
-      `,
-    };
+    const openrentCard = `
+      <a class="verify-link" href="${esc(openrentLink)}" target="_blank" rel="noopener">
+        <strong>OpenRent Advert #${esc(numId)} ↗</strong>
+        <span>See original advert, photos &amp; rent</span>
+      </a>`;
+    const registerCard = regLookup ? `
+      <a class="verify-link" href="${esc(regLookup.url)}" target="_blank" rel="noopener"${!regLookup.prefilled && regPostcode ? ` onclick="window.__openRegisterLookup(event, ${jsArg(regLookup.url)}, ${jsArg(regPostcode)}, ${jsArg(p.council)})"` : ""}>
+        <strong>${esc(p.council)} HMO Register${regPostcode ? ` (${esc(regPostcode)})` : ""} ↗</strong>
+        <span>${regLookup.prefilled
+          ? `Prefilled ${esc(regLookup.kind)} lookup for ${esc(regPostcode)}`
+          : (regPostcode
+            ? `Copies ${esc(regPostcode)} &amp; opens live register`
+            : `Check if licensed since ${fmtDate(p.register_snapshot_date || p.detected_at)}`)}</span>
+      </a>` : "";
+    const prsCard = `
+      <a class="verify-link" href="${esc(prsUrl)}" target="_blank" rel="noopener" onclick="window.__openPrsExemptions(event, ${jsArg(prsUrl)}, ${jsArg(fullPc)})">
+        <strong>EPC Exemptions Register${fullPc ? ` (${esc(fullPc)})` : ""} ↗</strong>
+        <span>${fullPc ? `Copies ${esc(fullPc)} &amp; opens GOV.UK search` : "Check if an F/G exemption was registered"}</span>
+      </a>`;
+    const svLinkCard = safeHttpUrl(p.streetview_url) ? `
+      <a class="verify-link" href="${esc(safeHttpUrl(p.streetview_url))}" target="_blank" rel="noopener">
+        <strong>Google Street View ↗</strong>
+        <span>Inspect the street &amp; building camera angle</span>
+      </a>` : "";
+
+    const topFinding = topFlag(p.calibrated_flags) || (p.calibrated_flags || [])[0] || null;
+    const isMeesPrimary = Boolean(topFinding && topFinding.kind === "mees_breach");
+    const epcSingleCard = hasExactCert
+      ? `<a class="verify-link" href="${esc(epcUrlSafe)}" target="_blank" rel="noopener"><strong>Exact EPC Certificate (${esc(p.epc_current_band ? "Band " + p.epc_current_band : p.epc_lmk_key)}) ↗</strong><span>${esc(p.epc_address || fullPc || "Certificate")}</span></a>`
+      : `<a class="verify-link" href="${esc(epcPostcodeUrl)}" target="_blank" rel="noopener"><strong>Search EPCs (${esc(fullPc || "GOV.UK")}) ↗</strong><span>${fullPc ? `Prefilled GOV.UK lookup for ${esc(fullPc)}` : "Search energy certificates on GOV.UK"}</span></a>`;
+
+    const primaryVerifyCards = isMeesPrimary
+      ? [openrentCard, epcSingleCard]
+      : (registerCard ? [openrentCard, registerCard] : [openrentCard, epcSingleCard]);
+    const secondaryVerifyCards = isMeesPrimary
+      ? [prsCard, registerCard, svLinkCard].filter(Boolean)
+      : [epcPrimaryHtml, prsCard, svLinkCard].filter(Boolean);
+    const regCopyBlock = registerCopyHtml(p, regLookup);
+    const hasSvPhotos = Boolean(svSectionHtml);
 
     panel.innerHTML = `
       <div class="dossier-header">
@@ -2557,61 +2552,49 @@
         <div class="proof-pills">${buildProofPills(p)}</div>
       </div>
 
-      ${showAddressSection ? addressSectionHtml(p) : ""}
-
-      <div class="section-block">
-        <span class="section-label">How This Was Worked Out</span>
-        ${activeRulesHtml}
-        ${streetSvgHtml}
-        ${landlordPriorHtml}
-        ${simHtml}
-        ${faHtml}
-        ${fttHtml}
-      </div>
-
       ${svSectionHtml}
 
       <div class="section-block">
         <span class="section-label">Check It Yourself</span>
-        <div class="verify-grid">
-          <a class="verify-link" href="${esc(openrentLink)}" target="_blank" rel="noopener">
-            <strong>OpenRent Advert #${esc(numId)} ↗</strong>
-            <span>See original advert, photos &amp; rent</span>
-          </a>
-          ${epcPrimaryHtml}
-          <a class="verify-link" href="${esc(prsUrl)}" target="_blank" rel="noopener" onclick="window.__openPrsExemptions(event, ${jsArg(prsUrl)}, ${jsArg(fullPc)})">
-            <strong>EPC Exemptions Register${fullPc ? ` (${esc(fullPc)})` : ""} ↗</strong>
-            <span>${fullPc ? `Copies ${esc(fullPc)} &amp; opens GOV.UK search` : "Check if an F/G exemption was registered"}</span>
-          </a>
-          ${regLookup ? `
-            <a class="verify-link" href="${esc(regLookup.url)}" target="_blank" rel="noopener"${!regLookup.prefilled && regPostcode ? ` onclick="window.__openRegisterLookup(event, ${jsArg(regLookup.url)}, ${jsArg(regPostcode)}, ${jsArg(p.council)})"` : ""}>
-              <strong>${esc(p.council)} HMO Register${regPostcode ? ` (${esc(regPostcode)})` : ""} ↗</strong>
-              <span>${regLookup.prefilled
-                ? `Prefilled ${esc(regLookup.kind)} lookup for ${esc(regPostcode)}`
-                : (regPostcode
-                  ? `Copies ${esc(regPostcode)} &amp; opens live register`
-                  : `Check if licensed since ${fmtDate(p.register_snapshot_date || p.detected_at)}`)}</span>
-            </a>
-          ` : ""}
-          ${safeHttpUrl(p.streetview_url) ? `
-            <a class="verify-link" href="${esc(safeHttpUrl(p.streetview_url))}" target="_blank" rel="noopener">
-              <strong>Google Street View ↗</strong>
-              <span>Inspect the street &amp; building camera angle</span>
-            </a>
-          ` : ""}
-        </div>
-        ${registerCopyHtml(p, regLookup)}
+        <div class="verify-grid">${primaryVerifyCards.join("")}</div>
+        ${(secondaryVerifyCards.length || regCopyBlock) ? `
+          <details class="method-breakdown">
+            <summary>More official records (EPC, exemptions, Street View &amp; register copy)</summary>
+            <div class="method-breakdown-body">
+              ${secondaryVerifyCards.length ? `<div class="verify-grid">${secondaryVerifyCards.join("")}</div>` : ""}
+              ${regCopyBlock}
+            </div>
+          </details>
+        ` : ""}
       </div>
 
       <div class="section-block">
         <span class="section-label">Next Steps</span>
-        <div class="role-tabs" role="tablist" aria-label="Choose your role">
-          <button type="button" role="tab" class="role-tab${activeRole === "tenant" ? " active" : ""}" aria-selected="${activeRole === "tenant" ? "true" : "false"}" onclick="window.__switchRoleTab('tenant', ${jsArg(p.listing_id)})">For Tenants</button>
-          <button type="button" role="tab" class="role-tab${activeRole === "officer" ? " active" : ""}" aria-selected="${activeRole === "officer" ? "true" : "false"}" onclick="window.__switchRoleTab('officer', ${jsArg(p.listing_id)})">For Council Officers</button>
-          <button type="button" role="tab" class="role-tab${activeRole === "landlord" ? " active" : ""}" aria-selected="${activeRole === "landlord" ? "true" : "false"}" onclick="window.__switchRoleTab('landlord', ${jsArg(p.listing_id)})">For Landlords</button>
+        <div class="next-steps-box">
+          <p><strong>For tenants:</strong> If you live in an unlicensed HMO, you can apply for a Rent Repayment Order of up to 24 months' rent (up to about <strong>${esc(annualRro)}</strong> here) — check the live council register above or see <a href="https://england.shelter.org.uk/housing_advice/private_renting/houses_in_multiple_occupation_hmo" target="_blank" rel="noopener">Shelter's HMO guide ↗</a>.</p>
+          <p><strong>For councils:</strong> Use OpenRent ref <code>#${esc(numId)}</code> under Renters' Rights Act 2025 investigatory powers to request exact landlord and address details (civil penalties up to £40,000).</p>
+          <div class="next-steps-footer">
+            <button type="button" class="btn btn-xs" onclick="window.__copyCaseSummary(${jsArg(p.listing_id)})">Copy council case summary</button>
+            <button type="button" class="next-steps-link" onclick="window.__openCorrectionModal(${jsArg(p.listing_id)})">Landlord or agent? Report a licence or correction</button>
+          </div>
         </div>
-        <div class="role-panel" role="tabpanel">${rolePanels[activeRole] || rolePanels.tenant}</div>
       </div>
+
+      <details class="expand-box"${hasSvPhotos ? "" : " open"}>
+        <summary>
+          <span>Why this was flagged</span>
+          <span class="chip">${esc(topFinding ? topFinding.label : "Details")}</span>
+        </summary>
+        <div class="expand-body">
+          ${showAddressSection ? addressSectionHtml(p) : ""}
+          ${activeRulesHtml}
+          ${streetSvgHtml}
+          ${landlordPriorHtml}
+          ${simHtml}
+          ${faHtml}
+          ${fttHtml}
+        </div>
+      </details>
 
       <details class="expand-box">
         <summary>
@@ -2803,7 +2786,24 @@
     window.LRApi.audits()
       .then((s) => {
         const meta = document.getElementById("aud-meta");
-        if (meta && s.generated) meta.textContent = `Latest run: ${fmtDate(s.generated.slice(0, 10))}, ${Number(s.n_adverts || 0).toLocaleString("en-GB")} adverts, ${s.failures ? `${s.failures} failing` : "all limits met"}.`;
+        const cards = s.cards || [];
+        const fails = Number(s.failures || 0);
+        const passed = cards.filter((c) => c.status === "pass").length;
+        const watched = cards.filter((c) => c.status === "watch").length;
+        if (meta && s.generated) meta.textContent = `Latest run: ${fmtDate(s.generated.slice(0, 10))}, ${Number(s.n_adverts || 0).toLocaleString("en-GB")} adverts, ${fails ? `${fails} failing` : "all limits met"}.`;
+        const sc = document.getElementById("audit-scorecard");
+        if (sc) {
+          sc.classList.toggle("has-fails", fails > 0);
+          sc.innerHTML = `
+            <div><strong>${fails ? `⚠ ${fails} publish-gate check${fails === 1 ? "" : "s"} failing` : "✓ All automated publish gates passed"}</strong>${s.generated ? ` · Checked ${fmtDate(s.generated.slice(0, 10))} across ${Number(s.n_adverts || 0).toLocaleString("en-GB")} adverts` : ""}</div>
+            <div class="audit-scorecard-stats">
+              <span class="chip fresh">${passed} passed</span>
+              ${watched ? `<span class="chip">${watched} watch</span>` : ""}
+              ${fails ? `<span class="chip stale-red">${fails} failed</span>` : ""}
+            </div>`;
+        }
+        const cntChip = document.getElementById("audit-count-chip");
+        if (cntChip) cntChip.textContent = `${cards.length} tests`;
         const status = { pass: ["Pass", "fresh"], watch: ["Watch", "aging"], fail: ["Fail", "stale-red"] };
         const tone = { accent: "var(--accent)", muted: "var(--muted-border)", illegal: "var(--illegal)", priority: "var(--priority)", ok: "var(--ok)" };
         const bars = (bs) => {
@@ -3313,6 +3313,23 @@
 
     const counts = { likely_illegal: 0, high_priority: 0 };
     props.forEach((p) => { counts[p.verdict_tier] = (counts[p.verdict_tier] || 0) + 1; });
+
+    const summaryEl = document.getElementById("method-summary");
+    if (summaryEl) {
+      summaryEl.innerHTML = `
+        <div class="method-step-card">
+          <strong>1. Read the advert</strong>
+          We check whether the bedrooms, sharing clues, and local scheme mean a licence (or Band E+ EPC) is legally required.
+        </div>
+        <div class="method-step-card">
+          <strong>2. Settle the street or door</strong>
+          We check every building on the street first, then use Street View or a visible house number in the advert photos — never guessing a door from a map pin.
+        </div>
+        <div class="method-step-card">
+          <strong>3. Check a current register</strong>
+          Missing-licence checks only run on council registers under 180 days old; incomplete registers lower confidence, and doubt always favours the landlord.
+        </div>`;
+    }
 
     document.getElementById("method-tree").innerHTML = buildDecisionTreeHtml();
     document.getElementById("method-diagrams").innerHTML = buildMethodDiagramsHtml();
@@ -3979,22 +3996,22 @@
   const tabletBackdrop = document.getElementById("tablet-dossier-backdrop");
   if (tabletBackdrop) tabletBackdrop.addEventListener("click", window.__closeTabletDossier);
 
-  const mobileMenuBtn = document.getElementById("btn-mobile-menu");
+  const helpMenuBtn = document.getElementById("btn-help-menu");
   const navActionsMenu = document.getElementById("nav-actions-menu");
-  if (mobileMenuBtn && navActionsMenu) {
-    mobileMenuBtn.addEventListener("click", (e) => {
+  if (helpMenuBtn && navActionsMenu) {
+    helpMenuBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       const open = navActionsMenu.classList.toggle("open");
-      mobileMenuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      helpMenuBtn.setAttribute("aria-expanded", open ? "true" : "false");
     });
     navActionsMenu.addEventListener("click", () => {
       navActionsMenu.classList.remove("open");
-      mobileMenuBtn.setAttribute("aria-expanded", "false");
+      helpMenuBtn.setAttribute("aria-expanded", "false");
     });
     document.addEventListener("click", (e) => {
-      if (!navActionsMenu.contains(e.target) && e.target !== mobileMenuBtn) {
+      if (!navActionsMenu.contains(e.target) && e.target !== helpMenuBtn) {
         navActionsMenu.classList.remove("open");
-        mobileMenuBtn.setAttribute("aria-expanded", "false");
+        helpMenuBtn.setAttribute("aria-expanded", "false");
       }
     });
   }
@@ -4007,19 +4024,6 @@
       toggleFiltersBtn.setAttribute("aria-expanded", open ? "true" : "false");
     });
   }
-
-  const jumpAuditsBtn = document.getElementById("btn-jump-audits");
-  if (jumpAuditsBtn) {
-    jumpAuditsBtn.addEventListener("click", () => {
-      switchView("about");
-      setTimeout(() => {
-        const el = document.getElementById("audit-cards");
-        if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 60);
-    });
-  }
-  const jumpCouncilsBtn = document.getElementById("btn-jump-councils");
-  if (jumpCouncilsBtn) jumpCouncilsBtn.addEventListener("click", () => switchView("councils"));
 
   const lightboxGlowToggle = document.getElementById("lightbox-glow-toggle");
   if (lightboxGlowToggle) {
@@ -4087,7 +4091,6 @@
       });
 
       renderFreshnessPill();
-      renderContextTrustStrip();
       renderTierCounts();
       populateSelects();
       populateMethodSection();

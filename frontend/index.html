@@ -26,22 +26,14 @@
       </nav>
 
       <div class="nav-actions-wrap">
-        <button type="button" id="btn-mobile-menu" class="btn btn-sm mobile-menu-btn" aria-expanded="false" aria-controls="nav-actions-menu">Menu ▾</button>
+        <button type="button" id="btn-help-menu" class="btn btn-sm" aria-expanded="false" aria-controls="nav-actions-menu">? Help ▾</button>
         <div class="nav-actions" id="nav-actions-menu">
           <button type="button" id="btn-open-tutorial" class="btn btn-sm">Quick Tour</button>
           <button type="button" id="btn-open-method" class="btn btn-sm">How This Was Worked Out</button>
-          <button type="button" id="btn-theme" class="btn btn-sm">Dark Theme</button>
         </div>
+        <button type="button" id="btn-theme" class="btn btn-sm btn-icon" aria-label="Switch to dark theme" title="Switch theme">☾</button>
       </div>
     </header>
-
-    <div id="context-trust-strip" class="context-trust-strip" role="region" aria-label="Coverage and verification summary">
-      <div class="context-trust-text" id="context-trust-text">Loading coverage and audit status…</div>
-      <div class="context-trust-links">
-        <button type="button" id="btn-jump-audits" class="trust-pill" title="Inspect automated placebo test results">Placebo tests: checking…</button>
-        <button type="button" id="btn-jump-councils" class="trust-link">Council coverage →</button>
-      </div>
-    </div>
 
     <div id="deep-link-banner" class="notice-banner hidden" role="status">
       <span id="deep-link-banner-text"></span>
@@ -210,6 +202,32 @@
       </div>
 
       <div class="sg-grid">
+        <article class="card-block sg-card sg-wide tldr-card">
+          <h3>In brief</h3>
+          <ul class="tldr-list">
+            <li><strong>What this is:</strong> An automated cross-check of public OpenRent adverts against official council HMO registers, GOV.UK energy certificates, and Google Street View.</li>
+            <li><strong>What it isn't:</strong> Legal proof of an offence — registers can lag behind recent applications, and every alert links directly to live official records so you can check for yourself.</li>
+            <li><strong>How we check it:</strong> We never accuse on a guessed door number, pause any council register over 180 days old, and run automated placebo tests before publishing.</li>
+          </ul>
+        </article>
+
+        <article class="card-block sg-card sg-wide">
+          <h3>Automated audit scorecard</h3>
+          <div id="audit-scorecard" class="audit-scorecard">Loading the latest test results…</div>
+          <details class="expand-box" style="margin-top:10px;">
+            <summary>
+              <span>Inspect individual placebo &amp; statistical tests</span>
+              <span class="chip" id="audit-count-chip">–</span>
+            </summary>
+            <div class="expand-body">
+              <div class="aud-intro">
+                <p>Every update runs these tests before anything is published. Most are <strong>placebo tests</strong>: the same check is run again on data where the true answer is known to be "nothing there" (flags shuffled between homes, made-up flags, random streets). If the real result looks no different from the placebo, the finding is noise or explained by a patchy register. <span id="aud-meta"></span></p>
+              </div>
+              <div id="audit-cards"><div class="loading-state">Loading the latest test results…</div></div>
+            </div>
+          </details>
+        </article>
+
         <article class="card-block sg-card">
           <h3>Scale of the problem</h3>
           <ul class="sg-stat-list">
@@ -274,15 +292,6 @@
           </ul>
         </article>
 
-        <article class="card-block sg-card sg-wide">
-          <h3>How we test the findings</h3>
-          <div class="aud-intro">
-            <p>Every update runs these tests before anything is published. Most are <strong>placebo tests</strong>: the same check is run again on data where the true answer is known to be "nothing there" (flags shuffled between homes, made-up flags, random streets), and the real result is compared with the placebo. If the real result looks no different from the placebo, the finding is noise or something else explains it, such as a patchy register or the street a home is on.</p>
-            <p>Each card asks one question, says how it was tested and what the latest run found, and gives the rule it is held to. <span class="chip stale">Stops publishing</span> means a failure blocks the update. <span class="chip aging">Watch</span> means the result is reported and shapes how the site words its findings, but doesn't block them. <span id="aud-meta"></span></p>
-          </div>
-          <div id="audit-cards"><div class="loading-state">Loading the latest test results…</div></div>
-        </article>
-
         <article class="card-block sg-card sg-wide" id="privacy-right-of-reply">
           <h3>Privacy Notice (UK GDPR)</h3>
           <ul class="sg-list">
@@ -337,11 +346,21 @@
           <h2 id="method-title">How This Was Worked Out</h2>
           <button type="button" id="btn-close-method" class="btn btn-sm" aria-label="Close methodology modal">Close</button>
         </div>
-        <p class="modal-note">Every alert keeps two questions apart: is it the right house, and is a rule broken if it is. No landlord is accused on a guessed door. Below: the decision steps, how each part is worked out, and which numbers are fitted from real outcomes and which are still set by hand.</p>
-        <div id="method-tree"></div>
-        <div id="method-diagrams" class="method-diagram-grid"></div>
-        <div id="method-model-metrics" class="calibration-box"></div>
+        <p class="modal-note">Every alert keeps two questions apart: is it the right house, and is a rule broken if it is. No landlord is accused on a guessed door.</p>
+        <div id="method-summary" class="method-steps-grid"></div>
         <div id="calibration-audit-box" class="calibration-box"></div>
+        <details class="expand-box" style="margin-top:10px;">
+          <summary><span>Full 8-stage decision tree</span><span></span></summary>
+          <div class="expand-body"><div id="method-tree"></div></div>
+        </details>
+        <details class="expand-box" style="margin-top:8px;">
+          <summary><span>Diagrams: street checks, Street View &amp; hand-set vs fitted numbers</span><span></span></summary>
+          <div class="expand-body"><div id="method-diagrams" class="method-diagram-grid"></div></div>
+        </details>
+        <details class="expand-box" style="margin-top:8px;">
+          <summary><span>Shadow HMO model validation &amp; statistical metrics</span><span></span></summary>
+          <div class="expand-body"><div id="method-model-metrics" class="calibration-box"></div></div>
+        </details>
       </div>
     </div>
 
