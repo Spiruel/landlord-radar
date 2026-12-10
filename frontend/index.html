@@ -26,6 +26,8 @@
       </nav>
 
       <div class="nav-actions">
+        <button type="button" id="btn-open-tutorial" class="btn btn-sm">Quick Tour</button>
+        <button type="button" id="btn-open-method" class="btn btn-sm">How This Was Worked Out</button>
         <button type="button" id="btn-theme" class="btn btn-sm btn-icon" aria-label="Switch to dark theme" title="Switch theme">☾</button>
       </div>
     </header>
@@ -211,20 +213,7 @@
         <article class="card-block sg-card sg-wide" id="about-methodology">
           <h3>How checks work</h3>
           <p>We never guess a door number from a map pin. Where evidence leaves room for a lawful let, the score moves in the landlord's favour.</p>
-          <div id="method-summary" class="method-steps-grid"></div>
-          <div id="calibration-audit-box" class="calibration-box"></div>
-          <details class="expand-box" style="margin-top:10px;">
-            <summary><span>Full 8-stage decision tree</span><span></span></summary>
-            <div class="expand-body"><div id="method-tree"></div></div>
-          </details>
-          <details class="expand-box" style="margin-top:8px;">
-            <summary><span>Diagrams: street checks, Street View &amp; fitted vs hand-set numbers</span><span></span></summary>
-            <div class="expand-body"><div id="method-diagrams" class="method-diagram-grid"></div></div>
-          </details>
-          <details class="expand-box" style="margin-top:8px;">
-            <summary><span>Shadow HMO model validation &amp; statistical metrics</span><span></span></summary>
-            <div class="expand-body"><div id="method-model-metrics" class="calibration-box"></div></div>
-          </details>
+          <button type="button" id="btn-about-open-method" class="btn btn-sm">Open How This Was Worked Out</button>
         </article>
 
         <article class="card-block sg-card sg-wide" id="about-tests">
@@ -313,6 +302,61 @@
       <button type="button" class="mobile-tab-btn" data-mobile="map">Map</button>
       <button type="button" class="mobile-tab-btn" data-mobile="dossier">Details</button>
     </nav>
+
+    <!-- QUICK TOUR -->
+    <div id="modal-tutorial" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tut-title">
+      <div class="modal-card tutorial-card">
+        <div class="tut-head">
+          <div>
+            <h2 id="tut-title">Welcome to Landlord Radar</h2>
+            <p id="tut-lead" class="tut-lead"></p>
+          </div>
+          <button type="button" id="btn-close-tutorial" class="btn btn-xs" title="Close (Esc)" aria-label="Close tutorial">✕</button>
+        </div>
+
+        <div id="tut-body" class="tut-body">
+          <div id="tut-graphic" class="tut-graphic"></div>
+          <div id="tut-items" class="tut-items"></div>
+        </div>
+
+        <div class="tut-footer">
+          <div class="tut-footer-left">
+            <button type="button" id="btn-tut-dont-show" class="btn btn-sm">Don't show again</button>
+            <button type="button" id="btn-tut-later" class="btn btn-sm btn-ghost">Remind me later</button>
+          </div>
+          <div class="tut-footer-right">
+            <span id="tut-counter" class="tut-counter">1 / 4</span>
+            <button type="button" id="btn-tut-prev" class="btn btn-sm" aria-label="Previous step">‹</button>
+            <button type="button" id="btn-tut-next" class="btn btn-sm primary" aria-label="Next step">Next ›</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- HOW THIS WAS WORKED OUT -->
+    <div id="modal-method" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="method-title">
+      <div class="modal-card modal-wide">
+        <div class="modal-head">
+          <h2 id="method-title">How This Was Worked Out</h2>
+          <button type="button" id="btn-close-method" class="btn btn-sm" aria-label="Close methodology">Close</button>
+        </div>
+        <p class="modal-note">Every lead keeps two questions apart: is it the right house, and is a rule broken if it is. No landlord is accused on a guessed door.</p>
+        <div id="method-summary" class="method-steps-grid"></div>
+        <div id="calibration-audit-box" class="calibration-box"></div>
+        <details class="expand-box" style="margin-top:10px;">
+          <summary><span>Full 8-stage decision tree</span><span></span></summary>
+          <div class="expand-body"><div id="method-tree"></div></div>
+        </details>
+        <details class="expand-box" style="margin-top:8px;">
+          <summary><span>Diagrams: street checks, Street View &amp; fitted vs hand-set numbers</span><span></span></summary>
+          <div class="expand-body"><div id="method-diagrams" class="method-diagram-grid"></div></div>
+        </details>
+        <details class="expand-box" style="margin-top:8px;">
+          <summary><span>Shadow HMO model validation &amp; statistical metrics</span><span></span></summary>
+          <div class="expand-body"><div id="method-model-metrics" class="calibration-box"></div></div>
+        </details>
+      </div>
+    </div>
 
     <!-- SCATTER PLOT MODAL -->
     <div id="modal-scatter" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="scatter-title">

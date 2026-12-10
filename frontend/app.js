@@ -2,6 +2,7 @@
   "use strict";
 
   const THEME_KEY = "lr_theme_v2";
+  const TUTORIAL_COOKIE = "lr_tutorial_dismissed";
 
   const ALLOWED_TIERS = new Set(["likely_illegal", "high_priority"]);
 
@@ -37,6 +38,14 @@
     councilSearch: "",
     councilSort: "name",
   };
+
+  function hasTutorialDismissed() {
+    return document.cookie.split(";").some((p) => p.trim().startsWith(`${TUTORIAL_COOKIE}=1`));
+  }
+
+  function setTutorialDismissed() {
+    document.cookie = `${TUTORIAL_COOKIE}=1; max-age=31536000; path=/; SameSite=Lax`;
+  }
 
   function esc(str) {
     return String(str == null ? "" : str)
@@ -907,6 +916,86 @@
     applyTheme(isDark ? "light" : "dark");
   });
 
+  // Step-through Tutorial Splash Screen (Landsat-style, clean vector graphics)
+  const TUTORIAL_SLIDES_BASE = [
+    {
+      title: "Welcome to Landlord Radar",
+      lead: "Inspect high-confidence and review leads for shared rentals across England and Wales using public council registers, energy certificates, and Street View.",
+      graphic: `
+        <div class="tut-schematic-row">
+          <div><strong>LANDLORD RADAR</strong><div class="card-sub">Public Register, EPC &amp; Street View Audit</div></div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <span class="verdict-badge verdict-likely_illegal">High-Confidence Lead</span>
+            <span class="verdict-badge verdict-high_priority">Review Lead</span>
+            <span class="chip sv-confirmed">✓ Street View matched</span>
+          </div>
+        </div>`,
+      items: [
+        ["Whole-street licence check", "Every building on the advertised street is checked against the council HMO register, so no single door number has to be guessed."],
+        ["Energy certificate cross-check", "Official EPC records are compared with the advert for band F/G cold homes and bedroom counts that exceed the certified layout."],
+        ["Street View frontage matching", "Where the advert shows the outside of the house, image matching compares it with Street View of the target door and a neighbouring control house."],
+        ["Two probabilities per finding", "Each finding says how sure we are it's the right house and how sure we are a rule is broken if it is. Only high-confidence and review leads are shown; the About page says which numbers have been checked against outcomes and which are still set by hand."],
+        ["Anonymous landlord aliases", "Landlord names are replaced with consistent anonymous aliases (such as altruistic-hat), so repeat operators can be traced without being named."],
+      ],
+    },
+    {
+      title: "1. Browse & Filter Leads",
+      lead: "Filter between high-confidence leads, review leads, homes matched on Street View, or specific councils.",
+      graphic: `
+        <div class="tut-schematic-row">
+          <span class="verdict-badge verdict-likely_illegal">High-Confidence Lead</span>
+          <span class="verdict-badge verdict-high_priority">Review Lead</span>
+          <span class="chip sv-confirmed">✓ Street View matched</span>
+          <span class="chip">Search street, postcode, landlord…</span>
+        </div>`,
+      items: [
+        ["Street View map sightlines", "Green map pins mark homes confirmed on Google Street View; red and amber pins mark high-confidence and review leads. Expand Street View on a property to inspect its camera sightline on the map."],
+        ["Privacy-safe landlord aliases", "Landlord names on the public site use consistent anonymous aliases (such as altruistic-hat)."],
+      ],
+    },
+    {
+      title: "2. How This Was Worked Out",
+      lead: "Because OpenRent hides exact door numbers, we check every building on the street first, so a finding doesn't rest on a guessed door.",
+      graphic: `
+        <div class="street-svg-strip" style="width:100%;">
+          <svg viewBox="0 0 420 58" aria-hidden="true">
+            ${[0, 1, 2, 3, 4, 5, 6].map((i) => {
+              const x = 14 + i * 56;
+              return `
+                <polygon points="${x + 18},4 ${x + 34},16 ${x + 2},16" fill="var(--illegal-bg)" stroke="var(--illegal)" stroke-width="1.5"/>
+                <rect x="${x + 5}" y="16" width="26" height="20" fill="var(--illegal-bg)" stroke="var(--illegal)" stroke-width="1.5"/>
+                <text x="${x + 18}" y="30" text-anchor="middle" font-size="11" font-weight="800" fill="var(--illegal)">✕</text>
+              `;
+            }).join("")}
+            <line x1="10" y1="48" x2="410" y2="48" stroke="var(--border-strong)" stroke-dasharray="4 3"/>
+          </svg>
+          <div class="street-svg-caption">If no house on the street holds a licence that could cover the let, the finding holds whichever door it is, without guessing a house number (provided the advert names the right street and our register copy is complete).</div>
+        </div>`,
+      items: [
+        ["Street-wide false-accusation safeguard", "If a house on the street could make the advert legal, confidence drops by how likely the advert is to be that house: licensed homes count several times as likely as the others, and a licence held in the advertiser's own name counts far more. Street View or a house number in the photos settles it."],
+        ["How we know the address", "Each property says how its address is known: confirmed by Street View or an EPC record, implied because every building on the street fails the same test, or not yet settled (shown with reduced confidence)."],
+        ["One home at a time", "Each home stands on its own evidence. A landlord's other homes can only lower a finding (clean homes elsewhere give a little benefit of the doubt), never raise it."],
+      ],
+    },
+    {
+      title: "3. Check Dates & Verify Yourself",
+      lead: "Licensing changes over time — always check the date a lead was made and verify against live official records.",
+      graphic: `
+        <div class="tut-schematic-row">
+          <span class="chip aging">Classified: __AUDIT_DATE__</span>
+          <span class="chip fresh">OpenRent ↗</span>
+          <span class="chip fresh">Official EPC ↗</span>
+          <span class="chip fresh">HMO Register ↗</span>
+        </div>`,
+      items: [
+        ["Decision & evidence dates", "Every property states the exact date it was classified alongside the council register export date."],
+        ["Elapsed-time caveat", "If days have passed since the snapshot date, a landlord may have gained a licence or EPC exemption since."],
+        ["Check it yourself", "Direct links open OpenRent, GOV.UK EPC records, PRS Exemptions, Google Street View, and the council HMO register."],
+      ],
+    },
+  ];
+
+
   const FEATURE_REPEAT_LANDLORDS_MIN = 50;
   function isRepeatLandlordsEnabled() {
     const list = ((state.data && state.data.landlords) || []).filter((l) => Number(l.n_properties || 0) >= 2);
@@ -918,6 +1007,52 @@
     const tab = document.querySelector('.nav-tab[data-view="landlords"]');
     if (tab) tab.classList.toggle("hidden", !enabled);
     if (!enabled && state.view === "landlords") switchView("properties");
+  }
+
+  function getTutorialSlides() {
+    const repeatOn = isRepeatLandlordsEnabled();
+    const auditIso = (state.data && state.data.stats && state.data.stats.calibration_summary && state.data.stats.calibration_summary.audit_date)
+      || (state.data && state.data.generated_at) || "";
+    const auditLabel = auditIso ? fmtDate(auditIso) : "latest check";
+    const baseSlides = TUTORIAL_SLIDES_BASE.map((sl) => (
+      sl.graphic && sl.graphic.includes("__AUDIT_DATE__")
+        ? { ...sl, graphic: sl.graphic.replace("__AUDIT_DATE__", esc(auditLabel)) }
+        : sl
+    ));
+    return [
+      ...baseSlides,
+      repeatOn
+        ? {
+            title: "4. Repeat Landlords & Council Coverage",
+            lead: "Spot anonymised operators running multiple flagged homes and inspect register freshness across all 318 housing authorities in England & Wales.",
+            graphic: `
+              <div class="tut-schematic-row">
+                <span class="chip purple">Multi-Property Landlords</span>
+                <span class="chip fresh">318 E&amp;W Authorities</span>
+                <span class="chip aging">180-Day Freshness Limit</span>
+              </div>`,
+            items: [
+              ["Repeat Landlords tab", "Find anonymised landlord aliases linked to 2+ leads and trace them on the map."],
+              ["Council Registers tab", "See every indexed council HMO register, its live snapshot age, and national coverage weighted by expected HMOs across 318 authorities."],
+              ["Right of reply & corrections", "Landlords, agents, or officers can report a valid licence reference or correction from any property view."],
+            ],
+          }
+        : {
+            title: "4. Council Coverage & About",
+            lead: "Check council register freshness, national HMO coverage, and how findings are verified.",
+            graphic: `
+              <div class="tut-schematic-row">
+                <span class="chip fresh">318 E&amp;W Authorities</span>
+                <span class="chip aging">180-Day Freshness Limit</span>
+                <span class="chip fresh">Verified Public Sources</span>
+              </div>`,
+            items: [
+              ["Council Registers tab", "See every indexed council HMO register, its live snapshot age, and national coverage weighted by expected HMOs across 318 authorities."],
+              ["About tab", "See the scale and cost of unlicensed HMOs, guidance for councils, and the screening checks behind every lead."],
+              ["Right of reply & corrections", "Landlords, agents, or officers can report a valid licence reference or correction from any property view."],
+            ],
+          },
+    ];
   }
 
   function getModalFocusables(modalEl) {
@@ -960,12 +1095,72 @@
     }
   });
 
+  function renderTutorialStep() {
+    const slides = getTutorialSlides();
+    const slide = slides[state.tutStep];
+    document.getElementById("tut-title").textContent = slide.title;
+    document.getElementById("tut-lead").textContent = slide.lead;
+    document.getElementById("tut-graphic").innerHTML = slide.graphic;
+    document.getElementById("tut-items").innerHTML = slide.items
+      .map(([lbl, det]) => `<div class="tut-item"><strong>${esc(lbl)}</strong><span>${esc(det)}</span></div>`)
+      .join("");
+    document.getElementById("tut-counter").textContent = `${state.tutStep + 1} / ${slides.length}`;
+    document.getElementById("btn-tut-prev").disabled = state.tutStep === 0;
+    const nextBtn = document.getElementById("btn-tut-next");
+    nextBtn.textContent = state.tutStep === slides.length - 1 ? "Finish" : "Next ›";
+  }
+
+  function openTutorial() {
+    state.tutStep = 0;
+    renderTutorialStep();
+    openModal("modal-tutorial");
+  }
+
+  function closeTutorial(persistDismiss) {
+    if (persistDismiss) setTutorialDismissed();
+    closeModal("modal-tutorial");
+  }
+
+  document.getElementById("btn-open-tutorial").addEventListener("click", openTutorial);
+  document.getElementById("btn-close-tutorial").addEventListener("click", () => closeTutorial(false));
+  document.getElementById("btn-tut-later").addEventListener("click", () => closeTutorial(false));
+  document.getElementById("btn-tut-dont-show").addEventListener("click", () => closeTutorial(true));
+  document.getElementById("modal-tutorial").addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) closeTutorial(false);
+  });
+  document.getElementById("btn-tut-prev").addEventListener("click", () => {
+    if (state.tutStep > 0) {
+      state.tutStep -= 1;
+      renderTutorialStep();
+    }
+  });
+  document.getElementById("btn-tut-next").addEventListener("click", () => {
+    const slides = getTutorialSlides();
+    if (state.tutStep >= slides.length - 1) {
+      closeTutorial(true);
+    } else {
+      state.tutStep += 1;
+      renderTutorialStep();
+    }
+  });
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       closeModal("modal-lightbox");
+      closeModal("modal-method");
       closeModal("modal-report");
       closeModal("modal-scatter");
       closeModal("modal-register");
+      closeTutorial(false);
+      return;
+    }
+    const tutOpen = document.getElementById("modal-tutorial").classList.contains("open");
+    if (!tutOpen) return;
+    if (e.key === "ArrowRight" && state.tutStep < getTutorialSlides().length - 1) {
+      state.tutStep += 1;
+      renderTutorialStep();
+    } else if (e.key === "ArrowLeft" && state.tutStep > 0) {
+      state.tutStep -= 1;
+      renderTutorialStep();
     }
   });
 
@@ -1612,7 +1807,7 @@
             <div class="card-title">${esc(dispAddr)}</div>
             <div class="card-sub">${esc(p.council)} · ${esc(p.full_postcode || p.determined_postcode || p.postcode_outward || "")}</div>
           </div>
-          <span class="verdict-badge verdict-${tier}" title="${esc(tierLabel)}"><span aria-hidden="true">${tier === "likely_illegal" ? "●" : "▲"}</span> ${esc(tierLabel)}</span>
+          <span class="verdict-badge verdict-${tier}" title="${esc(tierLabel)}">${esc(tierLabel)}</span>
         </div>
         <div class="card-issue-line"><strong>${esc(primaryIssueLabel)}</strong>${extraFlagCount ? ` (+${extraFlagCount})` : ""}${bedRentBits ? ` · ${esc(bedRentBits)}` : ""}</div>
         <div class="card-proof-row">
@@ -2426,7 +2621,7 @@
 
       <div class="verdict-callout tier-${tier}">
         <div class="verdict-callout-top">
-          <span><span aria-hidden="true">${tier === "likely_illegal" ? "●" : "▲"}</span> ${esc(tierLabel)}</span>
+          <span>${esc(tierLabel)}</span>
         </div>
         <p>${esc(buildDossierTakeaway(p))}</p>
         <div class="assessment-disclaimer">Automated screening lead from public records, not a confirmed offence. Check live official records below.</div>
@@ -3908,6 +4103,13 @@
   document.getElementById("input-landlord-search").addEventListener("input", renderLandlordsView);
   document.getElementById("chk-multi-council").addEventListener("change", renderLandlordsView);
 
+  document.getElementById("btn-open-method").addEventListener("click", () => openModal("modal-method"));
+  document.getElementById("btn-close-method").addEventListener("click", () => closeModal("modal-method"));
+  document.getElementById("modal-method").addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) closeModal("modal-method");
+  });
+  const aboutMethodBtn = document.getElementById("btn-about-open-method");
+  if (aboutMethodBtn) aboutMethodBtn.addEventListener("click", () => openModal("modal-method"));
   document.getElementById("btn-close-report").addEventListener("click", () => closeModal("modal-report"));
   document.getElementById("modal-report").addEventListener("click", (e) => {
     if (e.target === e.currentTarget) closeModal("modal-report");
@@ -4018,6 +4220,10 @@
         renderDossier(matched);
       }
       renderPropertiesView();
+
+      if (!hasTutorialDismissed()) {
+        openTutorial();
+      }
     })
     .catch((err) => {
       document.getElementById("property-list").innerHTML = `<div class="loading-state">Failed to load audit data (${esc(err.message)}).</div>`;
