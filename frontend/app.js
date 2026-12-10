@@ -1,7 +1,6 @@
 (function () {
   "use strict";
 
-  const WATCHLIST_KEY = "lr_saved_watchlist_v2";
   const THEME_KEY = "lr_theme_v2";
   const TUTORIAL_COOKIE = "lr_tutorial_dismissed";
 
@@ -32,30 +31,13 @@
     sortBy: "illegal_first",
     svOnly: false,
     svCheckedOnly: false,
-    savedOnly: false,
     selectedId: null,
     selectedAgent: null,
-    savedSet: loadSavedSet(),
     tutStep: 0,
     activeRoleTab: "tenant",
     councilSearch: "",
     councilSort: "name",
   };
-
-  function loadSavedSet() {
-    try {
-      const raw = localStorage.getItem(WATCHLIST_KEY);
-      return raw ? new Set(JSON.parse(raw).map(String)) : new Set();
-    } catch {
-      return new Set();
-    }
-  }
-
-  function saveWatchlist() {
-    try {
-      localStorage.setItem(WATCHLIST_KEY, JSON.stringify(Array.from(state.savedSet)));
-    } catch {}
-  }
 
   function hasTutorialDismissed() {
     return document.cookie.split(";").some((p) => p.trim().startsWith(`${TUTORIAL_COOKIE}=1`));
@@ -1178,7 +1160,6 @@
       }
       if (!ignoreSv && state.svOnly && !isSvMatched(p)) return false;
       if (!ignoreSv && state.svCheckedOnly && !svWasCompared(p)) return false;
-      if (state.savedOnly && !state.savedSet.has(p.listing_id)) return false;
       if (q) {
         const svAddr = p.sv_refutation_fixed ? "" : ((p.sv_verification && p.sv_verification.sv_reverse_address) || "");
         const hay = `${p.address} ${p.determined_address || ""} ${p.full_postcode || ""} ${p.determined_postcode || ""} ${svAddr} ${p.agent_name} ${p.council} ${p.listing_id}`.toLowerCase();
@@ -1277,7 +1258,6 @@
     if (state.rule !== "ALL") active += 1;
     if (state.svOnly) active += 1;
     if (state.svCheckedOnly) active += 1;
-    if (state.savedOnly && state.tier !== "flagged") active += 1;
     if (state.sortBy !== "illegal_first") active += 1;
     btn.textContent = active ? `Filters (${active})` : "Filters";
     btn.classList.toggle("active", active > 0);
@@ -1618,8 +1598,6 @@
   }
 
   function renderPropertiesView({ preserveFocusId = null } = {}) {
-    const savedWrap = document.querySelector(".saved-toggle-saved");
-    if (savedWrap) savedWrap.classList.toggle("hidden", state.tier === "flagged");
     if (state.tier === "flagged") {
       renderSvToggleCounts();
       renderHeldBackView();
@@ -1729,7 +1707,6 @@
             ? `<span class="chip sv-checked" title="OpenRent exterior photo compared against Google Street View; no single house matched above threshold.">Street View checked</span>`
             : `<span class="chip ${ab.cls}" title="${esc(ab.text || "")}">${esc(ab.label)}</span>`));
 
-      const isSavedCard = state.savedSet.has(p.listing_id);
       const bedRentBits = [
         p.bedrooms ? `${p.bedrooms} beds` : "Room let",
         p.rent_pcm ? `£${Math.round(p.rent_pcm)}/mo` : null,
@@ -1746,7 +1723,6 @@
         <div class="card-issue-line"><strong>${esc(primaryIssueLabel)}</strong>${extraFlagCount ? ` (+${extraFlagCount})` : ""}${bedRentBits ? ` · ${esc(bedRentBits)}` : ""}</div>
         <div class="card-proof-row">
           ${primaryProofHtml}
-          ${isSavedCard ? `<span class="chip aging">★ Saved</span>` : ""}
         </div>
       `;
 
@@ -2316,7 +2292,6 @@
     const tier = p.verdict_tier || "high_priority";
     const tierLabel = TIER_PLAIN_LABELS[tier] || p.verdict_label;
     const dispAddr = p.determined_address || p.address;
-    const isSaved = state.savedSet.has(p.listing_id);
     const numId = String(p.listing_id || "").replace(/^openrent-/, "");
     const openrentLink = openrentUrl(p);
     const catalog = (state.data && state.data.rule_catalog) || {};
@@ -2551,8 +2526,6 @@
           <div class="dossier-subtitle">${esc(p.council)} · Postcode <strong>${esc(fullPc || p.determined_postcode || p.postcode_outward || "N/A")}</strong> · ${p.bedrooms || "?"} beds · ${monthly ? "£" + Math.round(monthly) + "/mo" : "Rent N/A"} · <a href="${esc(openrentLink)}" target="_blank" rel="noopener">OpenRent #${esc(numId)} ↗</a></div>
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0;">
-          <button type="button" class="btn btn-sm ${isSaved ? "active" : ""}" onclick="window.__toggleSave(${jsArg(p.listing_id)})">${isSaved ? "★ Saved" : "☆ Save"}</button>
-          <button type="button" class="btn btn-sm" onclick="window.__copyShareLink(${jsArg(p.listing_id)})">Share</button>
           <button type="button" class="btn btn-sm dossier-close-tablet" onclick="window.__closeTabletDossier()" aria-label="Close property details">✕</button>
         </div>
       </div>
@@ -3415,20 +3388,6 @@
 
   window.__selectProp = (id, fly) => selectProperty(id, fly, true);
   window.__copyText = (txt, okMsg) => copyText(txt, okMsg || "Copied to clipboard.");
-  window.__toggleSave = (id) => {
-    if (state.savedSet.has(id)) state.savedSet.delete(id);
-    else state.savedSet.add(id);
-    saveWatchlist();
-    const p = (state.data.properties || []).find((x) => x.listing_id === id);
-    if (p && state.selectedId === id) renderDossier(p);
-    renderPropertiesView();
-  };
-  window.__copyShareLink = (id) => {
-    const p = (state.data.properties || []).find((x) => x.listing_id === id);
-    if (!p) return;
-    updateUrlParams(p.listing_id, p.agent_name);
-    copyText(window.location.href, "Share link copied to clipboard");
-  };
   window.__openPrsExemptions = (_e, _url, fullPc) => {
     if (fullPc) {
       copyText(fullPc, `Copied postcode "${fullPc}" — paste into GOV.UK PRS Exemptions search`);
@@ -3986,7 +3945,6 @@
   document.getElementById("select-sort").addEventListener("change", (e) => { state.sortBy = e.target.value; updateUrlParams(state.selectedId, state.selectedAgent); renderPropertiesView(); });
   document.getElementById("chk-sv-only").addEventListener("change", (e) => { state.svOnly = e.target.checked; updateUrlParams(state.selectedId, state.selectedAgent); renderPropertiesView(); });
   document.getElementById("chk-sv-checked").addEventListener("change", (e) => { state.svCheckedOnly = e.target.checked; updateUrlParams(state.selectedId, state.selectedAgent); renderPropertiesView(); });
-  document.getElementById("chk-saved-only").addEventListener("change", (e) => { state.savedOnly = e.target.checked; renderPropertiesView(); });
 
   const councilSearchEl = document.getElementById("input-council-search");
   if (councilSearchEl) {
@@ -4034,7 +3992,6 @@
     state.sortBy = "illegal_first";
     state.svOnly = false;
     state.svCheckedOnly = false;
-    state.savedOnly = false;
     setActiveTier("ALL");
     document.getElementById("input-search").value = "";
     document.getElementById("select-council").value = "ALL";
@@ -4042,7 +3999,6 @@
     document.getElementById("select-sort").value = "illegal_first";
     document.getElementById("chk-sv-only").checked = false;
     document.getElementById("chk-sv-checked").checked = false;
-    document.getElementById("chk-saved-only").checked = false;
     updateUrlParams(state.selectedId, state.selectedAgent);
     renderPropertiesView();
   });
