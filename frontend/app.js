@@ -18,8 +18,8 @@
   };
 
   const TIER_PLAIN_LABELS = {
-    likely_illegal: "Likely Illegal",
-    high_priority: "High Priority",
+    likely_illegal: "High-Confidence Lead",
+    high_priority: "Review Lead",
   };
 
   const state = {
@@ -194,8 +194,110 @@
 
   function evidenceStrengthLabel(p) {
     const tier = p.verdict_tier || "high_priority";
-    if (tier === "likely_illegal") return "Strong Evidence";
-    return "Needs Council Check";
+    if (tier === "likely_illegal") return "High-Confidence Lead";
+    return "Review Lead";
+  }
+
+  function buildThreePartAssessmentHtml(p, addr, topFinding) {
+    const council = p.council || "the council";
+    const regSnap = p.register_snapshot_date ? fmtDate(p.register_snapshot_date) : null;
+    const kind = topFinding ? topFinding.kind : null;
+
+    // 1. Property identification
+    let idTag = "Automated inference";
+    let idTagCls = "";
+    let idVal = addr.headline || addr.label || "Street-level location only";
+    let idSub = addr.summary || "";
+    if (isSvMatched(p)) {
+      idTag = confirmBasis(p) === "number" ? "Observed door number" : "Observed photo match";
+      idTagCls = "observed";
+    } else if (p.street_alternative_status === "stronger_match") {
+      idTag = "Whole-street check";
+      idTagCls = "observed";
+    } else if (addr.key === "advert-number" || addr.key === "epc") {
+      idTag = "Observed record";
+      idTagCls = "observed";
+    }
+
+    // 2. Licensing / rule requirement
+    let reqTag = "Automated inference";
+    let reqTagCls = "";
+    let reqVal = topFinding ? topFinding.label : "Housing compliance check triggered";
+    let reqSub = "";
+    if (kind === "no_licence_mandatory") {
+      reqVal = "Mandatory HMO licence appears to apply";
+      reqSub = `Advertised as a ${p.bedrooms ? `${p.bedrooms}-bedroom ` : ""}shared let; England-wide threshold is 5+ occupants in 2+ households.`;
+    } else if (kind === "no_licence_additional") {
+      reqVal = `Additional HMO licence appears to apply (${council})`;
+      reqSub = `Advertised as a ${p.bedrooms ? `${p.bedrooms}-bedroom ` : ""}shared let within an additional licensing area.`;
+    } else if (kind === "no_licence_selective") {
+      reqVal = `Selective licence appears to apply (${council})`;
+      reqSub = "Located in a designated selective licensing area for private rentals.";
+    } else if (kind === "mees_breach") {
+      reqTag = "Observed EPC record";
+      reqTagCls = "observed";
+      reqVal = `Energy rating below legal minimum (Band ${p.epc_current_band || "F/G"})`;
+      reqSub = "Private rentals must meet at least EPC Band E unless a valid exemption is registered.";
+    } else if (kind === "lapsed_licence") {
+      reqTag = "Observed register record";
+      reqTagCls = "observed";
+      reqVal = "Previous HMO licence appears expired";
+      reqSub = "Letting an HMO after licence expiry without a pending renewal requires a new licence.";
+    } else if (kind === "over_occupancy") {
+      reqVal = "Advertised bedrooms exceed licence cap";
+      reqSub = `Advert lists ${p.bedrooms || "more"} bedrooms than permitted on the council licence.`;
+    }
+
+    // 3. Council register / official record result
+    let regTag = "Missing record";
+    let regTagCls = "";
+    let regVal = "No matching licence found in indexed copy";
+    let regSub = regSnap
+      ? `Checked ${council}'s register snapshot dated ${regSnap}. Recently granted or pending applications will not appear here.`
+      : `Checked available ${council} records.`;
+    if (kind === "mees_breach") {
+      regVal = "No registered PRS exemption found";
+      regSub = "Checked against the GOV.UK PRS Exemptions Register; verify live status below.";
+    } else if (kind === "lapsed_licence") {
+      regTag = "Observed record";
+      regTagCls = "observed";
+      regVal = "Expired licence recorded, no renewal logged";
+      regSub = regSnap ? `In ${council}'s register snapshot dated ${regSnap}.` : "";
+    } else if (kind === "over_occupancy") {
+      regTag = "Observed record";
+      regTagCls = "observed";
+      regVal = "Existing licence permits fewer occupants";
+      regSub = regSnap ? `In ${council}'s register snapshot dated ${regSnap}.` : "";
+    }
+
+    return `
+      <div class="assessment-grid" aria-label="Three-part factual assessment">
+        <div class="assessment-item">
+          <div class="assessment-item-head">
+            <span class="assessment-item-label">1. Property identification</span>
+            <span class="epistemic-tag ${idTagCls}">${esc(idTag)}</span>
+          </div>
+          <div class="assessment-item-val">${esc(idVal)}</div>
+          ${idSub ? `<div class="assessment-item-sub">${esc(idSub)}</div>` : ""}
+        </div>
+        <div class="assessment-item">
+          <div class="assessment-item-head">
+            <span class="assessment-item-label">2. Licensing &amp; rule requirement</span>
+            <span class="epistemic-tag ${reqTagCls}">${esc(reqTag)}</span>
+          </div>
+          <div class="assessment-item-val">${esc(reqVal)}</div>
+          ${reqSub ? `<div class="assessment-item-sub">${esc(reqSub)}</div>` : ""}
+        </div>
+        <div class="assessment-item">
+          <div class="assessment-item-head">
+            <span class="assessment-item-label">3. Council register result</span>
+            <span class="epistemic-tag ${regTagCls}">${esc(regTag)}</span>
+          </div>
+          <div class="assessment-item-val">${esc(regVal)}</div>
+          ${regSub ? `<div class="assessment-item-sub">${esc(regSub)}</div>` : ""}
+        </div>
+      </div>
+    `;
   }
 
   function buildProofPills(p) {
@@ -1011,72 +1113,12 @@
     }
   });
 
-  function renderTutorialStep() {
-    const slides = getTutorialSlides();
-    const slide = slides[state.tutStep];
-    document.getElementById("tut-title").textContent = slide.title;
-    document.getElementById("tut-lead").textContent = slide.lead;
-    document.getElementById("tut-graphic").innerHTML = slide.graphic;
-    document.getElementById("tut-items").innerHTML = slide.items
-      .map(([lbl, det]) => `<div class="tut-item"><strong>${esc(lbl)}</strong><span>${esc(det)}</span></div>`)
-      .join("");
-    document.getElementById("tut-counter").textContent = `${state.tutStep + 1} / ${slides.length}`;
-    document.getElementById("btn-tut-prev").disabled = state.tutStep === 0;
-    const nextBtn = document.getElementById("btn-tut-next");
-    nextBtn.textContent = state.tutStep === slides.length - 1 ? "Finish" : "Next ›";
-  }
-
-  function openTutorial() {
-    state.tutStep = 0;
-    renderTutorialStep();
-    openModal("modal-tutorial");
-  }
-
-  function closeTutorial(persistDismiss) {
-    if (persistDismiss) setTutorialDismissed();
-    closeModal("modal-tutorial");
-  }
-
-  document.getElementById("btn-open-tutorial").addEventListener("click", openTutorial);
-  document.getElementById("btn-close-tutorial").addEventListener("click", () => closeTutorial(false));
-  document.getElementById("btn-tut-later").addEventListener("click", () => closeTutorial(false));
-  document.getElementById("btn-tut-dont-show").addEventListener("click", () => closeTutorial(true));
-  document.getElementById("modal-tutorial").addEventListener("click", (e) => {
-    if (e.target === e.currentTarget) closeTutorial(false);
-  });
-  document.getElementById("btn-tut-prev").addEventListener("click", () => {
-    if (state.tutStep > 0) {
-      state.tutStep -= 1;
-      renderTutorialStep();
-    }
-  });
-  document.getElementById("btn-tut-next").addEventListener("click", () => {
-    const slides = getTutorialSlides();
-    if (state.tutStep >= slides.length - 1) {
-      closeTutorial(true);
-    } else {
-      state.tutStep += 1;
-      renderTutorialStep();
-    }
-  });
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       closeModal("modal-lightbox");
-      closeModal("modal-method");
       closeModal("modal-report");
       closeModal("modal-scatter");
       closeModal("modal-register");
-      closeTutorial(false);
-      return;
-    }
-    const tutOpen = document.getElementById("modal-tutorial").classList.contains("open");
-    if (!tutOpen) return;
-    if (e.key === "ArrowRight" && state.tutStep < getTutorialSlides().length - 1) {
-      state.tutStep += 1;
-      renderTutorialStep();
-    } else if (e.key === "ArrowLeft" && state.tutStep > 0) {
-      state.tutStep -= 1;
-      renderTutorialStep();
     }
   });
 
@@ -1660,8 +1702,7 @@
           `<div style="font-size:12px;line-height:1.4;">
             <strong>${esc(dispAddr)}</strong><br>
             <span>${esc(tierLabel)}${basisHint} · ${esc(p.council)}</span><br>
-            <span>Estimated breach likelihood: ${pct(p.p_calibrated)}</span><br>
-            <a href="#" onclick="event.preventDefault();window.__selectProp(${jsArg(p.listing_id)},false);">Open details →</a>
+            <a href="#" onclick="event.preventDefault();window.__selectProp(${jsArg(p.listing_id)},false);">Inspect property →</a>
           </div>`
         );
         marker.on("click", () => selectProperty(p.listing_id, false, true));
@@ -1752,50 +1793,39 @@
     const sv = p.sv_verification;
     if (!svWasCompared(p) && !(sv && (sv.door_run || sv.door_number_img_rel))) return "";
 
-    const svDateStr = sv.verified_at ? `${fmtDate(sv.verified_at)} (${daysBetween(sv.verified_at)}d ago)` : null;
     const svAddr = sv.sv_reverse_address || "Target Street Frontage";
     const statusMap = {
       confirmed_match: ["✓ Door Confirmed", "sv-confirmed"],
-      ambiguous_terrace: ["Similar Terrace Houses", "aging"],
-      refuted_wrong_uprn: ["Candidate Door Ruled Out", "aging"],
+      ambiguous_terrace: ["Similar Terrace", "aging"],
+      refuted_wrong_uprn: ["Suggested Door Ruled Out", "aging"],
       ray_confirmed_no_exterior_photo: ["Indoor Photos Only", "missing"],
       no_streetview_coverage: ["No Street View Coverage", "missing"],
     };
     const [badgeTxt, badgeCls] = statusMap[sv.status] || [titleCaseStreet(String(sv.status || "checked").replace(/_/g, " ")), "aging"];
 
-    // Show the three photos whenever the comparison ran with all of them (confirmed,
-    // ruled out, or look-alike terrace), so every Street View pill on the card has the
-    // photos and numbers behind it here.
     const simPct = (v) => (v != null ? `${Math.round(v * 100)}%` : null);
-    const showPhotos = Boolean(sv.openrent_img_rel && sv.sv_target_img_rel && sv.sv_contrast_img_rel);
+    const showPair = Boolean(sv.openrent_img_rel && sv.sv_target_img_rel);
     const isRuledOut = sv.status === "refuted_wrong_uprn";
     const isLookAlike = sv.status === "ambiguous_terrace";
     const neighbour = sv.contrast_address || "a neighbouring house";
     const targetCap = isSvConfirmed(p)
-      ? (confirmBasis(p) === "number" ? `2. Matched by house number: Street View of ${svAddr}` : `2. Matched house: Street View of ${svAddr}`)
-      : (isRuledOut ? `2. Ruled out: Street View of ${svAddr}` : `2. Suggested house: Street View of ${svAddr}`);
-    const targetDetail = isSvConfirmed(p)
-      ? "Google Street View of the house we matched the advert to."
-      : (isRuledOut
-        ? "Google Street View of the house first suggested for this advert. It doesn't match the advert photo, so it is not treated as this house."
-        : "Google Street View of the house first suggested for this advert.");
-    const imgs = showPhotos ? [
+      ? `Street View: ${svAddr}`
+      : (isRuledOut ? `Ruled out: ${svAddr}` : `Suggested: ${svAddr}`);
+
+    const primaryImgs = showPair ? [
       {
         src: `./${sv.openrent_img_rel}`,
-        cap: "1. Photo from the advert",
-        detail: "Exterior photo taken from the OpenRent advert.",
+        cap: "Advert photo",
+        detail: "Exterior photo from the OpenRent advert.",
         glow: sv.match_regions ? `./${sv.match_regions.advert}` : null,
       },
       {
-        glow: sv.match_regions ? `./${sv.match_regions.target}` : null,
         src: `./${sv.sv_target_img_rel}`,
         cap: targetCap,
-        detail: targetDetail,
-      },
-      {
-        src: `./${sv.sv_contrast_img_rel}`,
-        cap: `3. Neighbouring house: ${sv.contrast_address || "same street"}`,
-        detail: "A neighbouring house on the same street, used for comparison.",
+        detail: isSvConfirmed(p)
+          ? `Google Street View of ${svAddr}.`
+          : (isRuledOut ? `Street View of ${svAddr} (did not match the advert photo).` : `Google Street View of ${svAddr}.`),
+        glow: sv.match_regions ? `./${sv.match_regions.target}` : null,
       },
     ] : [];
 
@@ -1804,51 +1834,50 @@
     const sweep = sv.sweep_summary && sv.sweep_summary.houses_checked > 1 ? sv.sweep_summary : null;
     let plainOutcome = "";
     let techContrastLine = "";
-    if (showPhotos && isSvConfirmed(p) && confirmBasis(p) === "number") {
-      plainOutcome = `The advert's photos show door number <strong>${esc(sv.door_number_read)}</strong>, matching ${esc(svAddr)} on Google Street View.`;
+    if (showPair && isSvConfirmed(p) && confirmBasis(p) === "number") {
+      plainOutcome = `Door number <strong>${esc(sv.door_number_read)}</strong> was read from the advert photos and checked against Google Street View of <strong>${esc(svAddr)}</strong>.`;
       const photoLeads = sv.contrast_margin != null && sv.contrast_margin > 0;
-      techContrastLine = `This match rests on the house number, not the photo comparison: the advert's photos show the number <strong>${esc(sv.door_number_read)}</strong>, which fits ${esc(svAddr)} on the advertised street. `
+      techContrastLine = `Matched by house number <strong>${esc(sv.door_number_read)}</strong> on the advertised street. `
         + (photoLeads
-          ? `The photo comparison agrees: the advert photo is ${tSim} similar to Street View of ${esc(svAddr)}, against ${cSim} for the most similar neighbour, ${esc(neighbour)}.`
-          : `On the photo alone this house can't be told from its neighbours: the advert photo is ${tSim} similar to Street View of ${esc(svAddr)} and ${cSim} similar to ${esc(neighbour)}, which is common on streets of look-alike houses. The photo doesn't contradict the number (we drop a number match if the photo is under 55% similar, or more than 15 points behind a neighbour), so the match stands.`);
-    } else if (showPhotos && isSvConfirmed(p)) {
-      plainOutcome = `The advert's exterior photo matches Google Street View of ${esc(svAddr)} more closely than neighbouring houses.`;
+          ? `Photo comparison agrees (${tSim} similar to ${esc(svAddr)} vs ${cSim} for ${esc(neighbour)}).`
+          : `On look-alike terraces the photo alone can't separate neighbours (${tSim} vs ${cSim} for ${esc(neighbour)}), but it does not contradict door ${esc(sv.door_number_read)}.`);
+    } else if (showPair && isSvConfirmed(p)) {
+      plainOutcome = `The advert's exterior photo matches Google Street View of <strong>${esc(svAddr)}</strong> more closely than neighbouring houses.`;
       techContrastLine = tSim && cSim
-        ? `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)}, versus ${cSim} for the most similar neighbouring house on the same street.`
-        : "The advert photo matches Street View of this house more closely than a neighbouring house on the same street.";
-    } else if (showPhotos && isRuledOut) {
-      plainOutcome = `The advert's photo does not match ${esc(svAddr)}, so that suggested address was ruled out and the location stays at street level.`;
-      const looksMoreLikeNeighbour = sv.contrast_margin != null && sv.contrast_margin < -0.02;
-      techContrastLine = looksMoreLikeNeighbour
-        ? `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)}, the house first suggested for this advert, and ${cSim} similar to ${esc(neighbour)}. It looks more like the neighbour than the suggested house, so ${esc(svAddr)} is ruled out.`
-        : `The advert photo is only ${tSim} similar to Street View of ${esc(svAddr)}, the house first suggested for this advert (${cSim} for ${esc(neighbour)}). A photo has to be at least 55% similar before we even consider it a possible match, and at least 82% with a lead of at least 20 points over the most similar other house to confirm it, so ${esc(svAddr)} is ruled out.`;
-      if (sweep) {
-        const bSim = simPct(sweep.best_similarity) || cSim;
-        const sSim = simPct(sweep.second_similarity);
-        techContrastLine += ` We also compared the advert photo against ${sweep.houses_checked} candidate houses along the street${sweep.expanded_street ? " (expanding beyond the map pin)" : ""} and none matched clearly enough to confirm${bSim ? ` (closest was ${bSim}${sSim ? ` vs ${sSim} for the next closest` : ""})` : ""}, so we don't name another house and the location stays at street level.`;
-      } else {
-        techContrastLine += " We don't name another house instead, so the location stays at street level.";
-      }
-    } else if (showPhotos && isLookAlike) {
-      plainOutcome = "Houses along this terrace look too similar in Street View to confirm one exact door, so the location stays at street level.";
-      techContrastLine = sweep
-        ? `We compared the advert photo against ${sweep.houses_checked} candidate houses along the street${sweep.expanded_street ? " (expanding beyond the map pin)" : ""} (${tSim} for ${esc(svAddr)} vs ${cSim} for ${esc(neighbour)}). To confirm a house we need at least 82% similarity and a lead of at least 20 points over the next closest house, so this isn't enough to say which house it is. The location stays at street level.`
-        : `The advert photo is ${tSim} similar to Street View of ${esc(svAddr)} and ${cSim} similar to ${esc(neighbour)}. To confirm a house we need at least 82% similarity and a lead of at least 20 points over the neighbour, so this isn't enough to say which house it is. The location stays at street level.`;
+        ? `Photo similarity: ${tSim} for ${esc(svAddr)} vs ${cSim} for the closest neighbour (${esc(neighbour)}).`
+        : "";
+    } else if (showPair && isRuledOut) {
+      plainOutcome = `The advert photo does not match <strong>${esc(svAddr)}</strong>, so that door was ruled out and the location stays at street level.`;
+      techContrastLine = tSim && cSim
+        ? `Photo similarity was ${tSim} for ${esc(svAddr)} vs ${cSim} for ${esc(neighbour)}${sweep ? ` (${sweep.houses_checked} houses checked along the street)` : ""}.`
+        : "";
+    } else if (showPair && isLookAlike) {
+      plainOutcome = "Houses on this terrace look too similar in Street View to confirm one door, so the location stays at street level.";
+      techContrastLine = tSim && cSim
+        ? `Photo similarity: ${tSim} for ${esc(svAddr)} vs ${cSim} for ${esc(neighbour)}${sweep ? ` (${sweep.houses_checked} houses checked)` : ""}.`
+        : "";
+    } else if (sv.door_number_img_rel) {
+      plainOutcome = `Door number <strong>${esc(sv.door_number_read || "")}</strong> was read from the advert photo.`;
     }
+
+    const imgCard = (im) => `
+      <div class="sv-img-card" tabindex="0" role="button" aria-label="${esc(im.cap)}" onclick="window.__openLightbox(${jsArg(im.src)},${jsArg(im.cap + " — " + im.detail)})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
+        <img src="${esc(im.src)}" alt="${esc(im.cap)}" loading="lazy">
+        <div class="sv-img-cap"><span>${esc(im.cap)}</span><span>⤢</span></div>
+      </div>`;
+
     const glowToggle = sv.match_regions
-      ? `<label class="sv-glow-toggle"><input type="checkbox"${isRuledOut ? "" : " checked"} onchange="this.closest('.expand-body').classList.toggle('sv-glow-off', !this.checked)"> Show matching regions</label>`
+      ? `<label class="sv-glow-toggle"><input type="checkbox"${isRuledOut ? "" : " checked"} onchange="this.closest('.expand-body').classList.toggle('sv-glow-off', !this.checked)"> Highlight matched regions</label>`
       : "";
-    const glowExplainHtml = sv.match_regions
-      ? `<p class="method-reconcile">The glow marks the regions of the advert photo and of Street View that the image model (DINOv2) finds alike, and each number marks the same feature in both photos (enlarge a photo to read the numbers). Sky and clouds are detected and left out, and only matches that fit one consistent change of viewpoint between the two photos are shown. This explains the image model's part of the similarity score; the score also weighs colour, window layout and other measures.${isRuledOut ? " Here the house was ruled out, so the glow shows only features that look alike, such as windows, not that it is the same house; it starts switched off." : ""}</p>`
+    const comparePayload = primaryImgs.length ? esc(JSON.stringify(primaryImgs)) : "";
+    const compareBtn = primaryImgs.length === 2
+      ? `<button type="button" class="btn btn-xs" onclick="window.__openCompareLightbox(this.dataset.imgs, ${jsArg(svAddr)})" data-imgs="${comparePayload}">Compare full size ⤢</button>`
       : "";
-    const comparePayload = imgs.length ? esc(JSON.stringify(imgs.map((im) => ({ src: im.src, cap: im.cap, detail: im.detail, glow: im.glow || null })))) : "";
-    const compareBtn = imgs.length >= 2
-      ? `<button type="button" class="btn btn-xs" onclick="window.__openCompareLightbox(this.dataset.imgs, ${jsArg(svAddr)})" data-imgs="${comparePayload}">Compare side-by-side ⤢</button>`
-      : "";
-    const galleryHtml = imgs.length
-      ? `<p class="sv-compare-explainer">${plainOutcome} Click a photo or use Compare side-by-side to inspect full size.</p>
+
+    const galleryHtml = primaryImgs.length
+      ? `<p class="sv-compare-explainer">${plainOutcome}</p>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">${glowToggle}${compareBtn}</div>
-        <div class="sv-compare-grid${imgs.length >= 3 ? " sv-compare-has-neighbour" : ""}">${imgs.map((im) => `
+        <div class="sv-compare-grid">${primaryImgs.map((im) => `
           <div class="sv-img-card" tabindex="0" role="button" aria-label="${esc(im.cap)}" data-imgs="${comparePayload}" onclick="window.__openCompareLightbox(this.dataset.imgs, ${jsArg(svAddr)})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
             <div class="sv-img-frame">
               <img src="${esc(im.src)}" alt="${esc(im.cap)}" loading="lazy">
@@ -1857,63 +1886,64 @@
             <div class="sv-img-cap"><span>${esc(im.cap)}</span><span>⤢</span></div>
           </div>
         `).join("")}</div>`
-      : "";
+      : (sv.door_number_img_rel
+        ? `<p class="sv-compare-explainer">${plainOutcome}</p>
+           <div class="sv-compare-grid">${imgCard({
+             src: `./${sv.door_number_img_rel}`,
+             cap: `Advert photo showing door ${sv.door_number_read || ""}`.trim(),
+             detail: "Photo from the OpenRent advert where the house number was read.",
+           })}</div>`
+        : "");
 
-    const imgCard = (im) => `
-          <div class="sv-img-card" tabindex="0" role="button" aria-label="${esc(im.cap)}" onclick="window.__openLightbox(${jsArg(im.src)},${jsArg(im.cap + " — " + im.detail)})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
-            <img src="${esc(im.src)}" alt="${esc(im.cap)}" loading="lazy">
-            <div class="sv-img-cap"><span>${esc(im.cap)}</span><span>⤢</span></div>
-          </div>`;
-
-    // The house number read in the advert's own photo.
-    const numberHtml = sv.door_number_img_rel ? `
-      <div class="sv-evidence-block">
-        <p class="sv-compare-explainer"><strong>House number in the advert:</strong> the number <strong>${esc(sv.door_number_read || "")}</strong> was read in this advert photo, and a house with that number on the advertised street is ${sv.match_source === "door_number" || sv.match_source === "pin_target"
-          ? `<strong>${esc(svAddr)}</strong>, on the advertised street. ${sv.contrast_margin != null && sv.contrast_margin > 0
-            ? "The Street View photo comparison also favours this house over its neighbours."
-            : "The Street View photo comparison can't tell it from its neighbours, but doesn't contradict it (see below)."}`
-          : "on the advertised street."}</p>
-        <div class="sv-compare-grid">${imgCard({
-          src: `./${sv.door_number_img_rel}`,
-          cap: `Advert photo showing ${sv.door_number_read || "the number"}`,
-          detail: "Photo from the OpenRent advert. The house number was read from it automatically.",
-        })}</div>
-      </div>` : "";
-
-    // Street View narrowed the advert photo to a short run of next-door houses.
+    // Extra reference photos (only inside the collapsed drawer — never duplicating the advert photo).
+    const extraPhotos = [];
+    if (showPair && sv.door_number_img_rel && sv.door_number_img_rel !== sv.openrent_img_rel) {
+      extraPhotos.push({
+        src: `./${sv.door_number_img_rel}`,
+        cap: `Door number ${sv.door_number_read || ""} photo`.trim(),
+        detail: "Advert photo where the house number was read.",
+      });
+    }
+    if (showPair && sv.sv_contrast_img_rel) {
+      extraPhotos.push({
+        src: `./${sv.sv_contrast_img_rel}`,
+        cap: `Neighbour control: ${sv.contrast_address || "same street"}`,
+        detail: "Neighbouring house on the same street used as a visual control.",
+      });
+    }
     const run = sv.door_run;
     const runHouses = run ? (run.houses || []).filter((h) => h.img_rel) : [];
-    const runHtml = run && runHouses.length ? `
-      <div class="sv-evidence-block">
-        <p class="sv-compare-explainer"><strong>Houses Street View narrowed it to:</strong> ${esc(run.note || "")} Below are the advert photo and Street View of each of these houses.</p>
-        <div class="sv-compare-grid">${[
-          sv.openrent_img_rel ? imgCard({ src: `./${sv.openrent_img_rel}`, cap: "Photo from the advert", detail: "Exterior photo taken from the OpenRent advert." }) : "",
-          ...runHouses.map((h) => imgCard({
-            src: `./${h.img_rel}`,
-            cap: `${h.address || "Door " + h.door}${h.posterior != null ? ` (${Math.round(h.posterior * 100)}% of photo match)` : ""}`,
-            detail: `Google Street View of ${h.address || "door " + h.door}, one of the houses the advert photo most resembles.`,
-          })),
-        ].join("")}</div>
-      </div>` : "";
+    runHouses.forEach((h) => {
+      extraPhotos.push({
+        src: `./${h.img_rel}`,
+        cap: `${h.address || "Door " + h.door}${h.posterior != null ? ` (${Math.round(h.posterior * 100)}%)` : ""}`,
+        detail: `Google Street View of ${h.address || "door " + h.door}.`,
+      });
+    });
+    const extraPhotosHtml = extraPhotos.length
+      ? `<div class="sv-evidence-block">
+          <div class="report-subhead">Neighbour &amp; reference photos</div>
+          <div class="sv-compare-grid">${extraPhotos.map(imgCard).join("")}</div>
+        </div>`
+      : "";
 
-    // The houses the advert photo could show around a confirmed match, and their shares.
     const frame = sv.view_set && (sv.view_set.houses || []).length > 1 ? sv.view_set.houses : null;
     const roleTxt = { match: "Matched house", lower: "Next door", higher: "Next door", next: "Next door" };
     const houseName = (h) => h.address
-      ? `${esc(h.address)}${h.door_inferred ? ' <span class="sv-frame-role">(number worked out from the map: no EPC record)</span>' : ""}`
-      : "Unnumbered house (on the map, no address record)";
+      ? `${esc(h.address)}${h.door_inferred ? ' <span class="sv-frame-role">(inferred)</span>' : ""}`
+      : "Unnumbered house";
     const licTxt = (h) => h.licensed === true ? "Licensed" : h.licensed === false ? "None found" : "Can't check";
     const frameHtml = frame ? `
       <div class="sv-evidence-block">
-        <p class="sv-compare-explainer"><strong>Houses the photo could show:</strong> An outside photo often includes the house next door, so we check every neighbouring door visible in the frame.</p>
+        <div class="report-subhead">Adjacent doors in the same Street View frame</div>
         <table class="sv-frame-table">
-          <thead><tr><th>House</th><th>Chance photo shows this house</th><th>Council licence</th><th>EPC band</th></tr></thead>
+          <thead><tr><th>House</th><th>Share</th><th>Licence</th><th>EPC</th></tr></thead>
           <tbody>${frame.map((h) => `
             <tr${h.role === "match" ? ' class="sv-frame-match"' : ""}>
-              <td>${houseName(h)}<br><span class="sv-frame-role">${roleTxt[h.role] || ""}</span></td>
+              <td>${houseName(h)} <span class="sv-frame-role">(${roleTxt[h.role] || ""})</span></td>
               <td>${Math.round((h.share || 0) * 100)}%</td>
               <td>${licTxt(h)}</td>
-              <td>${esc(h.epc_band || "No EPC")}</td>
+              <td>${esc(h.epc_band || "–")}</td>
             </tr>`).join("")}
           </tbody>
         </table>
@@ -1926,51 +1956,34 @@
       ? `${pct(sv.p_identity_before)} → ${pct(sv.p_identity_after)}`
       : "N/A";
 
-    const metricsHtml = `
+    const metricsHtml = svWasCompared(p) ? `
       <div class="sv-metrics-row">
-        <div class="sv-metric-pill"><span>Target Frontage</span><strong>${esc(svAddr)}</strong></div>
-        <div class="sv-metric-pill"><span>Camera Ray Offset</span><strong>${sv.ray_lateral_offset_m != null ? sv.ray_lateral_offset_m + " m" : "Street ray"}</strong></div>
-        <div class="sv-metric-pill"><span>Frontage Match</span><strong>${sv.target_similarity != null ? (sv.target_similarity * 100).toFixed(1) + "%" : (sv.has_exterior_photo ? "N/A" : "Interior only")}</strong></div>
+        <div class="sv-metric-pill"><span>Frontage Match</span><strong>${sv.target_similarity != null ? (sv.target_similarity * 100).toFixed(1) + "%" : "N/A"}</strong></div>
         <div class="sv-metric-pill"><span>Margin vs Neighbour</span><strong>${marginStr}</strong></div>
         ${sweep ? `<div class="sv-metric-pill"><span>Houses Checked</span><strong>${sweep.houses_checked}</strong></div>` : ""}
         <div class="sv-metric-pill"><span>House Confidence</span><strong>${idDelta}</strong></div>
-      </div>
-    `;
+      </div>` : "";
 
-    const runShown = Boolean(sv.door_run && (sv.door_run.houses || []).some((h) => h.img_rel));
-    const summaryNote = sv.status === "refuted_wrong_uprn" && runShown
-      ? `<div class="sv-summary-box"><strong>No single house matched:</strong> the photo didn't match the first house suggested for this advert, but Street View narrowed it to the next-door houses shown above. We don't name one of them, so the location stays at street level (<strong>${esc(dispAddr)}</strong>).</div>`
-      : sv.status === "refuted_wrong_uprn"
-      ? `<div class="sv-summary-box"><strong>Candidate door ruled out:</strong> Street View ruled out the first candidate door${sv.has_exterior_photo ? " by photo" : " from the advert's own Street View view"}${sweep ? ` and compared ${sweep.houses_checked} candidate houses along the street without a clear match` : ""}, so the location stays at street level (<strong>${esc(dispAddr)}</strong>). ${(p.flag_kinds || []).some((k) => k.startsWith("no_licence_"))
-          ? (p.street_alternative_status === "stronger_match"
-              ? "The licence alert still stands because no building on this street holds a matching HMO licence."
-              : "The street-level licence alert still stands at reduced confidence because some homes on this street hold a licence.")
-          : "The remaining alert is about the advert itself, so it doesn't depend on which house it is."}</div>`
-      : "";
     const techDetailsBody = [
-      svWasCompared(p) ? metricsHtml : "",
+      extraPhotosHtml,
+      frameHtml,
       techContrastLine ? `<p class="method-reconcile">${techContrastLine}</p>` : "",
-      glowExplainHtml,
+      metricsHtml,
       sv.evidence_summary ? `<div class="sv-tech-log"><div>${sv.evidence_summary.split(" | ").map((x) => esc(x)).join("<br>")}</div></div>` : "",
     ].filter(Boolean).join("");
     const svTechDrawer = techDetailsBody
-      ? `<details class="method-breakdown"><summary>Image matching scores &amp; technical details</summary><div class="method-breakdown-body">${techDetailsBody}</div></details>`
+      ? `<details class="method-breakdown"><summary>Neighbour comparison, adjacent doors &amp; scores</summary><div class="method-breakdown-body">${techDetailsBody}</div></details>`
       : "";
 
     return `
       <details class="expand-box sv-section-card ${sv.status === "confirmed_match" ? "sv-confirmed" : ""}"${isSvConfirmed(p) ? " open" : ""}>
         <summary>
-          <span>Street View &amp; Computer Vision Frontage Verification${svDateStr ? " · " + fmtDate(sv.verified_at) : ""}</span>
+          <span>Street View Check${sv.verified_at ? " · " + fmtDate(sv.verified_at) : ""}</span>
           <span class="chip ${badgeCls}">${esc(badgeTxt)}</span>
         </summary>
         <div class="expand-body${sv.match_regions && isRuledOut ? " sv-glow-off" : ""}">
-          ${numberHtml}
           ${galleryHtml}
-          ${frameHtml}
-          ${runHtml}
-          ${summaryNote}
           ${svTechDrawer}
-          ${safeHttpUrl(p.streetview_url) ? `<div><a class="btn btn-sm" href="${esc(safeHttpUrl(p.streetview_url))}" target="_blank" rel="noopener">Open Google Street View ↗</a></div>` : ""}
         </div>
       </details>
     `;
@@ -2535,7 +2548,7 @@
       <div class="dossier-header">
         <div>
           <h2>${esc(dispAddr)}</h2>
-          <div class="dossier-subtitle">${esc(p.council)} · Postcode <strong>${esc(fullPc || p.determined_postcode || p.postcode_outward || "N/A")}</strong> · ${p.bedrooms || "?"} beds · ${monthly ? "£" + Math.round(monthly) + "/mo" : "Rent N/A"} · Alias <strong>${esc(p.agent_name)}</strong></div>
+          <div class="dossier-subtitle">${esc(p.council)} · Postcode <strong>${esc(fullPc || p.determined_postcode || p.postcode_outward || "N/A")}</strong> · ${p.bedrooms || "?"} beds · ${monthly ? "£" + Math.round(monthly) + "/mo" : "Rent N/A"} · <a href="${esc(openrentLink)}" target="_blank" rel="noopener">OpenRent #${esc(numId)} ↗</a></div>
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0;">
           <button type="button" class="btn btn-sm ${isSaved ? "active" : ""}" onclick="window.__toggleSave(${jsArg(p.listing_id)})">${isSaved ? "★ Saved" : "☆ Save"}</button>
@@ -2546,17 +2559,24 @@
 
       <div class="verdict-callout tier-${tier}">
         <div class="verdict-callout-top">
-          <span>${esc(evidenceStrengthLabel(p))} · ${esc(tierLabel)}</span>
+          <span>${esc(tierLabel)}</span>
         </div>
         <p>${esc(buildDossierTakeaway(p))}</p>
-        <div class="proof-pills">${buildProofPills(p)}</div>
+        <div class="assessment-disclaimer">Automated screening assessment from public records — not a confirmed legal finding. Verify live records below.</div>
       </div>
+
+      ${buildThreePartAssessmentHtml(p, addr, topFinding)}
 
       ${svSectionHtml}
 
       <div class="section-block">
-        <span class="section-label">Check It Yourself</span>
+        <span class="section-label">Verify the Evidence</span>
         <div class="verify-grid">${primaryVerifyCards.join("")}</div>
+        <div class="dossier-dates-row">
+          ${p.advert_last_seen ? `<span>Advert seen: <strong>${esc(fmtDate(p.advert_last_seen))}</strong></span>` : ""}
+          <span>Register copy: <strong>${p.register_snapshot_date ? esc(fmtDate(p.register_snapshot_date)) : "None"}</strong></span>
+          <span>Checked: <strong>${esc(fmtDate(p.detected_at))}</strong></span>
+        </div>
         ${(secondaryVerifyCards.length || regCopyBlock) ? `
           <details class="method-breakdown">
             <summary>More official records (EPC, exemptions, Street View &amp; register copy)</summary>
@@ -2573,16 +2593,12 @@
         <div class="next-steps-box">
           <p><strong>For tenants:</strong> If you live in an unlicensed HMO, you can apply for a Rent Repayment Order of up to 24 months' rent (up to about <strong>${esc(annualRro)}</strong> here) — check the live council register above or see <a href="https://england.shelter.org.uk/housing_advice/private_renting/houses_in_multiple_occupation_hmo" target="_blank" rel="noopener">Shelter's HMO guide ↗</a>.</p>
           <p><strong>For councils:</strong> Use OpenRent ref <code>#${esc(numId)}</code> under Renters' Rights Act 2025 investigatory powers to request exact landlord and address details (civil penalties up to £40,000).</p>
-          <div class="next-steps-footer">
-            <button type="button" class="btn btn-xs" onclick="window.__copyCaseSummary(${jsArg(p.listing_id)})">Copy council case summary</button>
-            <button type="button" class="next-steps-link" onclick="window.__openCorrectionModal(${jsArg(p.listing_id)})">Landlord or agent? Report a licence or correction</button>
-          </div>
         </div>
       </div>
 
-      <details class="expand-box"${hasSvPhotos ? "" : " open"}>
+      <details class="expand-box">
         <summary>
-          <span>Why this was flagged</span>
+          <span>Supporting rule &amp; address evidence</span>
           <span class="chip">${esc(topFinding ? topFinding.label : "Details")}</span>
         </summary>
         <div class="expand-body">
@@ -2598,14 +2614,23 @@
 
       <details class="expand-box">
         <summary>
-          <span>Full Check Notes &amp; Legal Defences</span>
+          <span>What would make this compliant</span>
           <span></span>
         </summary>
         <div class="expand-body">
-          <span class="section-label">What Would Make This Legal</span>
           ${legalDefencesHtml}
+        </div>
+      </details>
+
+      <details class="expand-box">
+        <summary>
+          <span>Model estimates, dates &amp; technical logs</span>
+          <span></span>
+        </summary>
+        <div class="expand-body">
+          <p class="method-reconcile">Screening scores combine property-identification estimates with hand-set rule weights that have not yet been calibrated against council enforcement outcomes.</p>
           ${mlBoxHtml}
-          <span class="section-label">When This Was Checked</span>
+          <span class="section-label">Evidence Dates</span>
           <div class="freshness-box">
             <div class="freshness-grid">
               ${evidenceDateLines.map(([label, val]) => `<div><div class="freshness-label">${esc(label)}</div><div class="freshness-val">${esc(val)}</div></div>`).join("")}
@@ -2618,7 +2643,7 @@
               <div class="method-breakdown-body">
                 ${p.evasion_signals && p.evasion_signals.length ? `<div><strong>Hidden-HMO clues (${p.evasion_score}/100${p.shadow_hmo_role === "not_counted" ? ", not counted" : ""}):</strong><ul class="ev-list">${p.evasion_signals.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""}
                 ${evListHtml ? `<div><strong>Automated check log:</strong><ul class="ev-list">${evListHtml}</ul></div>` : ""}
-                <div style="font-size:0.75rem;color:var(--text-2);">ID: <code>${esc(p.listing_id)}</code> · Coords: ${p.lat}, ${p.lng} · Pin accuracy: ±${p.uncertainty_radius_m || "?"}m${p.evidence_sha256 ? ` · Evidence SHA-256: <code title="${esc(p.evidence_sha256)}">${esc(String(p.evidence_sha256).slice(0, 12))}</code> <button type="button" class="btn btn-xs btn-copy-inline" onclick="window.__copyText(${jsArg(p.evidence_sha256)}, 'Full SHA-256 hash copied.')">Copy hash</button>${p.evidence_archived_at ? ` (archived ${esc(fmtDate(p.evidence_archived_at))})` : ""}` : ""}</div>
+                <div style="font-size:0.75rem;color:var(--text-2);">ID: <code>${esc(p.listing_id)}</code> · Alias: <strong>${esc(p.agent_name)}</strong> · Coords: ${p.lat}, ${p.lng} · Pin accuracy: ±${p.uncertainty_radius_m || "?"}m${p.evidence_sha256 ? ` · Evidence SHA-256: <code title="${esc(p.evidence_sha256)}">${esc(String(p.evidence_sha256).slice(0, 12))}</code> <button type="button" class="btn btn-xs btn-copy-inline" onclick="window.__copyText(${jsArg(p.evidence_sha256)}, 'Full SHA-256 hash copied.')">Copy hash</button>${p.evidence_archived_at ? ` (archived ${esc(fmtDate(p.evidence_archived_at))})` : ""}` : ""}</div>
               </div>
             </details>
           ` : ""}
@@ -2786,24 +2811,8 @@
     window.LRApi.audits()
       .then((s) => {
         const meta = document.getElementById("aud-meta");
-        const cards = s.cards || [];
         const fails = Number(s.failures || 0);
-        const passed = cards.filter((c) => c.status === "pass").length;
-        const watched = cards.filter((c) => c.status === "watch").length;
-        if (meta && s.generated) meta.textContent = `Latest run: ${fmtDate(s.generated.slice(0, 10))}, ${Number(s.n_adverts || 0).toLocaleString("en-GB")} adverts, ${fails ? `${fails} failing` : "all limits met"}.`;
-        const sc = document.getElementById("audit-scorecard");
-        if (sc) {
-          sc.classList.toggle("has-fails", fails > 0);
-          sc.innerHTML = `
-            <div><strong>${fails ? `⚠ ${fails} publish-gate check${fails === 1 ? "" : "s"} failing` : "✓ All automated publish gates passed"}</strong>${s.generated ? ` · Checked ${fmtDate(s.generated.slice(0, 10))} across ${Number(s.n_adverts || 0).toLocaleString("en-GB")} adverts` : ""}</div>
-            <div class="audit-scorecard-stats">
-              <span class="chip fresh">${passed} passed</span>
-              ${watched ? `<span class="chip">${watched} watch</span>` : ""}
-              ${fails ? `<span class="chip stale-red">${fails} failed</span>` : ""}
-            </div>`;
-        }
-        const cntChip = document.getElementById("audit-count-chip");
-        if (cntChip) cntChip.textContent = `${cards.length} tests`;
+        if (meta && s.generated) meta.textContent = `Latest run: ${fmtDate(s.generated.slice(0, 10))} (${Number(s.n_adverts || 0).toLocaleString("en-GB")} adverts${fails ? `, ${fails} failing` : ""}).`;
         const status = { pass: ["Pass", "fresh"], watch: ["Watch", "aging"], fail: ["Fail", "stale-red"] };
         const tone = { accent: "var(--accent)", muted: "var(--muted-border)", illegal: "var(--illegal)", priority: "var(--priority)", ok: "var(--ok)" };
         const bars = (bs) => {
@@ -2834,8 +2843,13 @@
               "The rule-breached scores come from a few fixed values set by hand for each kind of evidence in the advert"
             );
             return `<div class="sg-test">
-              <div class="sg-test-head"><h4>${esc(c.title)}</h4><span class="aud-chips">${c.gate ? '<span class="chip stale">Stops publishing</span>' : ""}<span class="chip ${cls}">${st}</span></span></div>
-              <p class="aud-q">${esc(c.question)}</p>
+              <div class="sg-test-head">
+                <div>
+                  <div class="aud-test-kicker">${esc(c.title)}</div>
+                  <h4>${esc(c.question)}</h4>
+                </div>
+                <span class="aud-chips">${c.gate ? '<span class="chip stale">Stops publishing</span>' : ""}<span class="chip ${cls}">${st}</span></span>
+              </div>
               ${bars(c.bars || [])}${items(c.items || [])}
               <p class="sg-test-result"><strong>Found:</strong> ${esc(resTxt)}</p>
               <details class="aud-how"><summary>How it's tested</summary><p class="sg-test-how">${esc(c.how)}</p><p class="sg-test-how"><strong>Rule:</strong> ${esc(c.rule)}</p></details>
@@ -3342,8 +3356,8 @@
     if (shadow.status === "trained_and_evaluated") {
       metricsEl.innerHTML = `
         <div><strong>Shadow HMO model: agreement with the rule-based verdicts (${shadow.n_labelled} adverts the rules decided, across ${shadow.n_unique_landlord_groups} landlord groups, each landlord kept to one fold):</strong></div>
-        <div style="margin:4px 0 6px;">Its labels are the rules' own verdicts, not confirmed breaches, so these scores show how well it reproduces the rules, not how often it is right.</div>
-        <div style="margin:4px 0 6px;">The Shadow HMO pattern never adds to other evidence and never triggers a public alert on its own unless standard rule checks could not settle the listing (unresolved house, stale/missing register, or missing household-size wording) and the model scores the advert at ${pct(shadow.operating_threshold)} or more. Where the usual checks already decide a property, it is shown only as a cue and not counted. The model reads only the advert's wording, price and terms; place names and postcodes are removed first.</div>
+        <div style="margin:4px 0 6px;">Trained strictly on HMO-to-HMO comparisons (unlicensed HMO findings vs. other shared/multi-let listings in active-register councils, excluding selective-only and cold-home flags), with council-balanced weighting, fold-local corpus stats, and rule-proxy features removed (no bedroom/rent-per-bed ratios, house/flat type, student/sharer/family tokens, or declared EPC bands). Its labels are still the rules' own verdicts rather than confirmed council outcomes.</div>
+        <div style="margin:4px 0 6px;">The Shadow HMO pattern never adds to other evidence and never triggers a public alert on its own unless standard rule checks could not settle the listing and the model scores at ${pct(shadow.operating_threshold)} or more. Place names and postcodes are scrubbed first.</div>
         <div class="model-bench-grid">
           <div class="sv-metric-pill"><span>Agreement PR-AUC (grouped)</span><strong>${gcv.pr_auc} (vs ${base.pr_auc} baseline)</strong></div>
           <div class="sv-metric-pill"><span>Agreement ROC-AUC (grouped)</span><strong>${gcv.roc_auc} (vs ${base.roc_auc} baseline)</strong></div>
@@ -3706,7 +3720,7 @@
       </details>
     `;
     document.getElementById("scatter-legend").innerHTML = [
-      ["likely_illegal", "Likely Illegal"], ["high_priority", "High Priority"], ["flagged", "Flagged (not an alert)"],
+      ["likely_illegal", "High-Confidence Lead"], ["high_priority", "Review Lead"], ["flagged", "Held Back (not a lead)"],
     ].map(([k, l]) => `<span><i style="background:${SCATTER_COLOURS[k]}"></i>${l} (${counts[k].toLocaleString("en-GB")})</span>`).join("");
 
     const canvasEl = document.getElementById("scatter-canvas");
@@ -3996,26 +4010,6 @@
   const tabletBackdrop = document.getElementById("tablet-dossier-backdrop");
   if (tabletBackdrop) tabletBackdrop.addEventListener("click", window.__closeTabletDossier);
 
-  const helpMenuBtn = document.getElementById("btn-help-menu");
-  const navActionsMenu = document.getElementById("nav-actions-menu");
-  if (helpMenuBtn && navActionsMenu) {
-    helpMenuBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const open = navActionsMenu.classList.toggle("open");
-      helpMenuBtn.setAttribute("aria-expanded", open ? "true" : "false");
-    });
-    navActionsMenu.addEventListener("click", () => {
-      navActionsMenu.classList.remove("open");
-      helpMenuBtn.setAttribute("aria-expanded", "false");
-    });
-    document.addEventListener("click", (e) => {
-      if (!navActionsMenu.contains(e.target) && e.target !== helpMenuBtn) {
-        navActionsMenu.classList.remove("open");
-        helpMenuBtn.setAttribute("aria-expanded", "false");
-      }
-    });
-  }
-
   const toggleFiltersBtn = document.getElementById("btn-toggle-filters");
   const filtersBoxEl = document.getElementById("filters-box");
   if (toggleFiltersBtn && filtersBoxEl) {
@@ -4056,8 +4050,6 @@
   document.getElementById("input-landlord-search").addEventListener("input", renderLandlordsView);
   document.getElementById("chk-multi-council").addEventListener("change", renderLandlordsView);
 
-  document.getElementById("btn-open-method").addEventListener("click", () => openModal("modal-method"));
-  document.getElementById("btn-close-method").addEventListener("click", () => closeModal("modal-method"));
   document.getElementById("btn-close-report").addEventListener("click", () => closeModal("modal-report"));
   document.getElementById("modal-report").addEventListener("click", (e) => {
     if (e.target === e.currentTarget) closeModal("modal-report");
@@ -4065,9 +4057,6 @@
   document.getElementById("btn-close-lightbox").addEventListener("click", () => closeModal("modal-lightbox"));
   document.getElementById("modal-lightbox").addEventListener("click", (e) => {
     if (e.target === e.currentTarget) closeModal("modal-lightbox");
-  });
-  document.getElementById("modal-method").addEventListener("click", (e) => {
-    if (e.target === e.currentTarget) closeModal("modal-method");
   });
   document.getElementById("btn-copy-report").addEventListener("click", () => {
     const txt = document.getElementById("report-textarea").value;
@@ -4171,10 +4160,6 @@
         renderDossier(matched);
       }
       renderPropertiesView();
-
-      if (!hasTutorialDismissed()) {
-        openTutorial();
-      }
     })
     .catch((err) => {
       document.getElementById("property-list").innerHTML = `<div class="loading-state">Failed to load audit data (${esc(err.message)}).</div>`;

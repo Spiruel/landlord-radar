@@ -16,11 +16,41 @@ from landlord_radar.shadow_model import (
 
 
 def test_scrub_hmo_definition_terms_removes_leaky_tokens() -> None:
-    raw = "6 bedroom HMO shared house fully licensed mandatory licence sharers"
+    raw = "6 bedroom HMO shared house fully licensed mandatory licence sharers students per room pppw flatshare family home no sharers"
     scrubbed = scrub_hmo_definition_terms(raw)
     low = scrubbed.lower()
-    for leaky in ("hmo", "shared house", "licensed", "licence", "sharers", "6 bedroom"):
+    for leaky in ("hmo", "shared house", "licensed", "licence", "sharers", "6 bedroom", "student", "per room", "pppw", "flatshare", "family home"):
         assert leaky not in low
+
+
+def test_extract_shadow_features_excludes_leaky_rule_proxies() -> None:
+    df = pd.DataFrame([{
+        "url": "https://www.openrent.co.uk/property-to-rent/manchester/house-m14/123456",
+        "title": "Property on Oak Road, M14",
+        "price": "£600.00",
+        "location": "Oak Road, M14",
+        "bedrooms": 5,
+        "bathrooms": 1,
+        "property_type": "House",
+        "description": "Students welcome, bills included, weekly cleaner",
+        "features": json.dumps(["Deposit: £200.00", "EPC Rating: F"]),
+        "epc_rating": "F",
+        "landlord_name": "Alice B.",
+        "lat": 53.45,
+        "lng": -2.22,
+    }])
+    X_num, _, _ = extract_shadow_features(df)
+    for forbidden in (
+        "rent_per_bed_vs_outward_median",
+        "beds_per_bathroom",
+        "is_flat",
+        "is_house",
+        "has_student",
+        "epc_declared_band_ord",
+        "simultaneous_room_count",
+        "has_simultaneous_room_cluster",
+    ):
+        assert forbidden not in X_num.columns
 
 
 def test_parse_listing_features_json_extracts_operational_fields() -> None:
@@ -130,11 +160,49 @@ def test_grouped_cv_shadow_model_trains_and_discovers_unindexed() -> None:
     )
     rep = artifacts.eval_report
     assert rep["status"] == "trained_and_evaluated"
+    assert rep["cohort"] == "hmo_only_no_selective_or_mees"
+    assert rep["fold_local_corpus_stats"] is True
+    assert rep["council_balanced_weights"] is True
     assert rep["grouped_cv"]["roc_auc"] > 0.85
     assert rep["grouped_cv"]["pr_auc"] > 0.70
     assert rep["leave_one_council_out"]["pr_auc"] is not None
     assert "openrent-9999999" in artifacts.prob_by_listing_id
     assert artifacts.prob_by_listing_id["openrent-9999999"] > 0.50
+
+
+def test_selective_and_mees_only_flags_are_excluded_from_hmo_positives() -> None:
+    rows = []
+    labelled = []
+    for i in range(50):
+        lid_num = 8000000 + i
+        lid = f"openrent-{lid_num}"
+        rows.append({
+            "url": f"https://www.openrent.co.uk/property-to-rent/newham/house-e6/{lid_num}",
+            "title": f"House on Road {i}, E6",
+            "price": "£1500.00",
+            "location": f"Road {i}, E6",
+            "bedrooms": 3,
+            "bathrooms": 1,
+            "property_type": "House",
+            "description": "Nice house with garden",
+            "features": json.dumps(["Deposit: £1500.00"]),
+            "epc_rating": "F",
+            "landlord_name": f"Landlord {i}",
+            "lat": 51.53 + i * 0.0005,
+            "lng": 0.05 + i * 0.0005,
+        })
+        labelled.append({
+            "listing_id": lid,
+            "council": "Newham",
+            "postcode_outward": "E6",
+            "street_key": f"road {i}",
+            "verdict_tier": "likely_illegal",
+            "p_statutory": 0.85,
+            "flag_kinds": ["no_licence_selective"] if i % 2 == 0 else ["mees_breach"],
+        })
+    art = train_evaluate_and_score_shadow_model(pd.DataFrame(rows), labelled, active_councils={"Newham"})
+    assert art.eval_report["status"] == "insufficient_positives"
+    assert art.eval_report["n_pos"] == 0
 
 
 def test_scrub_location_terms_removes_the_adverts_own_place_names() -> None:

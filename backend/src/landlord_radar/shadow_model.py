@@ -1,12 +1,15 @@
-"""Zero-leakage trained Shadow HMO & illegal-let predictor with grouped CV and LOCO evaluation.
+"""Zero-leakage trained Shadow HMO predictor with grouped CV and LOCO evaluation.
 
 Trains calibrated classifiers strictly on operational, tenancy, pricing, spatial, and
-leak-scrubbed text features *beyond* what determines whether a property is an HMO
-(no licence register indicators, no `is_hmo` flag, no >=5 bedroom rules, and HMO/
-licensing tokens scrubbed before TF-IDF). Evaluates using:
-1. Landlord-grouped stratified K-fold cross-validation (`StratifiedGroupKFold`)
-2. Leave-One-Council-Out cross-validation (`LeaveOneGroupOut`)
-against the legacy 4-rule heuristic baseline.
+leak-scrubbed text features *beyond* what determines whether a property is an HMO:
+- HMO-vs-HMO cohort only (Part 2 HMO licensing positives vs. other HMO-cohort listings;
+  selective-only and MEES cold-home flags excluded).
+- No licence register indicators, no bedroom/rent-per-bed ratios, no house/flat type,
+  no declared EPC band, no simultaneous-room sibling counts, and HMO/sharer/student/
+  family/licensing tokens scrubbed before TF-IDF.
+- Corpus statistics (outward rent medians, agent counts, spatial density) fitted
+  strictly inside each CV training fold.
+- Council-balanced sample weights so one high-volume council cannot dominate positives.
 """
 
 from __future__ import annotations
@@ -34,34 +37,41 @@ from scipy import sparse
 from .constants import REGISTER_MAX_AGE_DAYS
 from .normalise import normalise_address
 from .openrent import extract_listing_id, parse_price
-from .room_aggregation import aggregate_simultaneous_room_ads
 from .schema import Listing
 from .triage import compute_shadow_hmo_evasion_score
 
-# Tokens directly encoding the target definition ("HMO", licensing, bedroom-count gates)
-# MUST be stripped from title + description before NLP vectorisation to avoid target leakage.
+# Tokens directly encoding the target definition ("HMO", licensing, bedroom-count gates,
+# sharer/student/family household markers, and per-room phrasing) MUST be stripped from
+# title + description before NLP vectorisation to avoid target leakage.
 _LEAK_SCRUB_RE = re.compile(
     r"\b(?:"
     r"hmos?|licen[cs][a-z]*|unlicen[cs][a-z]*|"
-    r"shared\s+(?:house|home|flat|property|accommodation)|house\s+share|"
+    r"shared\s+(?:house|home|flat|property|accommodation)|house[-\s]?share|flat[-\s]?share|room[-\s]?share|"
     r"room\s+in\s+a\s+shared|sharers?|multi[-\s]?let|"
     r"mandatory\s+licen[a-z]*|additional\s+licen[a-z]*|selective\s+licen[a-z]*|"
-    r"article\s*4|\d+\s*-?\s*bed(?:room)?s?"
+    r"article\s*4|\d+\s*-?\s*bed(?:room)?s?|"
+    r"students?|academic\s+year|"
+    r"per\s+room|pppw|per\s+person(?:\s+per\s+week)?|rent\s+per\s+person|"
+    r"family\s+home|single\s+family|ideal\s+for\s+a\s+family|family\s+only|"
+    r"no\s+sharers|not\s+suitable\s+for\s+sharers"
     r")\b",
+    re.IGNORECASE,
+)
+
+_HMO_COHORT_TEXT_RE = re.compile(
+    r"\b(?:hmo|house[-\s]?share|flat[-\s]?share|room\s+in\s+a\s+shared|shared\s+(?:house|home|accommodation)|sharers?|students?|per\s+room|pppw|en[-\s]?suite\s+room)\b",
     re.IGNORECASE,
 )
 
 _OUTWARD_RE = re.compile(r"\b([A-Z]{1,2}\d[A-Z\d]?)\b")
 _GBP_RE = re.compile(r"£\s*([\d,]+(?:\.\d+)?)")
 _MONTHS_RE = re.compile(r"(\d+)\s*month", re.IGNORECASE)
-_BAND_MAP = {"A": 7.0, "B": 6.0, "C": 5.0, "D": 4.0, "E": 3.0, "F": 2.0, "G": 1.0}
 
 _TEXT_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("has_bills_included", re.compile(r"\b(all\s+bills\s+included|bills\s+included|inc\.?\s+bills)\b", re.I)),
     ("has_cleaner", re.compile(r"\b(cleaner|cleaning\s+included|weekly\s+clean|fortnightly\s+clean)\b", re.I)),
     ("has_ensuite", re.compile(r"\b(en[-\s]?suite)\b", re.I)),
     ("has_wifi", re.compile(r"\b(wifi|wi-fi|broadband|fibre)\b", re.I)),
-    ("has_student", re.compile(r"\b(students?|academic\s+year)\b", re.I)),
     ("has_professional", re.compile(r"\b(professionals?|working\s+tenants?)\b", re.I)),
     ("has_short_let", re.compile(r"\b(short\s+let|flexible\s+stay|weekly\s+rent)\b", re.I)),
     ("has_lock_door", re.compile(r"\b(lock(?:able)?\s+(?:bedroom\s+)?door|key\s+lock|thumb\s+turn)\b", re.I)),
@@ -187,10 +197,54 @@ def parse_listing_features_json(features_raw: Any) -> dict[str, float]:
             out["available_immediately"] = 1.0
         elif "epc not required" in low:
             out["epc_not_required"] = 1.0
-        elif low.startswith("epc rating:"):
-            band = item.split(":", 1)[1].strip().upper()[:1]
-            out["epc_declared_band_ord"] = _BAND_MAP.get(band, 0.0)
     return out
+
+
+def _is_hmo_cohort_row(row: dict[str, Any]) -> bool:
+    """Return True if a listing plausibly belongs to the HMO/shared-house cohort.
+
+    Used to build HMO-vs-HMO negatives so the model learns operational differences
+    between unlicensed and licensed/other HMOs rather than houses vs. 1-bed flats.
+    """
+    ptype = str(row.get("property_type") or "").lower()
+    if "studio" in ptype:
+        return False
+    beds_raw = row.get("bedrooms")
+    beds = float(beds_raw) if (beds_raw is not None and pd.notna(beds_raw)) else 0.0
+    if beds >= 3.0 and "flat" not in ptype and "apartment" not in ptype:
+        return True
+    blob = f"{row.get('title') or ''} {row.get('url') or ''} {row.get('description') or ''}"
+    return bool(_HMO_COHORT_TEXT_RE.search(blob))
+
+
+def _compute_balanced_weights(y: np.ndarray, councils: np.ndarray | None = None) -> np.ndarray:
+    """Compute class- and council-balanced sample weights.
+
+    Within each class, inverse-square-root council weighting prevents one dominant
+    council (e.g. Barking & Dagenham) from overwhelming all other councils while
+    avoiding extreme variance from tiny 1-sample councils.
+    """
+    n = len(y)
+    if n == 0:
+        return np.ones(0, dtype=np.float64)
+    w = np.ones(n, dtype=np.float64)
+    if councils is not None and len(councils) == n:
+        for cls in (0, 1):
+            cls_mask = y == cls
+            if not np.any(cls_mask):
+                continue
+            counts = Counter(str(c) for c in councils[cls_mask])
+            for idx in np.where(cls_mask)[0]:
+                c_cnt = counts[str(councils[idx])]
+                w[idx] = 1.0 / math.sqrt(max(1.0, float(c_cnt)))
+            # Normalise mean weight within each class to 1.0 before class balancing
+            mean_cls = float(np.mean(w[cls_mask]))
+            if mean_cls > 0:
+                w[cls_mask] /= mean_cls
+    pos_frac = float(np.mean(y == 1))
+    pos_scale = (1.0 - pos_frac) / max(pos_frac, 1e-3)
+    w = np.where(y == 1, w * pos_scale, w)
+    return w
 
 
 def compute_corpus_statistics(df: pd.DataFrame) -> dict[str, Any]:
@@ -263,9 +317,7 @@ def extract_shadow_features(
     """Build numeric/structural DataFrame and leak-scrubbed text list for every row in `df`."""
     stats = corpus_stats if corpus_stats is not None else compute_corpus_statistics(df)
     global_rent_med = stats["global_rent_med"]
-    global_rpb_med = stats["global_rpb_med"]
     outward_rent_med = stats["outward_rent_med"]
-    outward_rpb_med = stats["outward_rpb_med"]
     agent_listings = stats["agent_listings"]
     agent_outwards = stats["agent_outwards"]
     grid_counts = stats["grid_counts"]
@@ -273,18 +325,13 @@ def extract_shadow_features(
     records: list[dict[str, float]] = []
     scrubbed_texts: list[str] = []
 
-    sim_agg = aggregate_simultaneous_room_ads(df, window_days=45, grid_decimals=4, min_rooms=3)
-    sim_counts = [int(x or 0) for x in sim_agg["simultaneous_room_count"].tolist()]
-
-    for row_idx, row in enumerate(df.to_dict("records")):
+    for row in df.to_dict("records"):
         ow = _extract_outward(row.get("url"), row.get("location"))
         fdict = parse_listing_features_json(row.get("features"))
         rent = parse_price(row.get("price"))
         feat_rent = fdict["feature_rent_pcm"]
         eff_rent = rent if rent is not None else (feat_rent if not math.isnan(feat_rent) else global_rent_med)
 
-        beds_raw = row.get("bedrooms")
-        beds = float(beds_raw) if (beds_raw is not None and pd.notna(beds_raw) and float(beds_raw) > 0) else 1.0
         baths_raw = row.get("bathrooms")
         baths = float(baths_raw) if (baths_raw is not None and pd.notna(baths_raw) and float(baths_raw) > 0) else 1.0
 
@@ -301,18 +348,11 @@ def extract_shadow_features(
         )
 
         ow_rent = outward_rent_med.get(ow, global_rent_med)
-        ow_rpb = outward_rpb_med.get(ow, global_rpb_med)
-        rpb = eff_rent / max(beds, 1.0)
 
         min_ten = fdict["min_tenancy_months"]
         min_ten_missing = 1.0 if math.isnan(min_ten) else 0.0
         eff_min_ten = min_ten if not math.isnan(min_ten) else 6.0
 
-        epc_ord = fdict["epc_declared_band_ord"]
-        if epc_ord == 0.0 and row.get("epc_rating"):
-            epc_ord = _BAND_MAP.get(str(row["epc_rating"]).strip().upper()[:1], 0.0)
-
-        ptype = str(row.get("property_type") or "").lower()
         lat = row.get("lat")
         lng = row.get("lng")
         if lat is not None and lng is not None and pd.notna(lat) and pd.notna(lng):
@@ -344,7 +384,6 @@ def extract_shadow_features(
             "log_rent_pcm": math.log1p(max(0.0, eff_rent)),
             "price_vs_feature_rent_ratio": min(3.0, max(0.05, float(price_ratio))),
             "rent_vs_outward_median": min(4.0, max(0.05, float(eff_rent / max(ow_rent, 1.0)))),
-            "rent_per_bed_vs_outward_median": min(4.0, max(0.05, float(rpb / max(ow_rpb, 1.0)))),
             "deposit_weeks": min(10.0, max(0.0, float(dep_weeks))),
             "deposit_to_rent_ratio": min(2.5, max(0.0, float(dep_ratio))),
             "deposit_missing": dep_missing,
@@ -358,11 +397,7 @@ def extract_shadow_features(
             "furnishing_unfurnished": fdict["furnishing_unfurnished"],
             "available_immediately": fdict["available_immediately"],
             "epc_not_required": fdict["epc_not_required"],
-            "epc_declared_band_ord": epc_ord,
             "bathrooms": min(12.0, baths),
-            "beds_per_bathroom": min(10.0, beds / max(baths, 1.0)),
-            "is_flat": 1.0 if "flat" in ptype or "studio" in ptype else 0.0,
-            "is_house": 1.0 if "house" in ptype or "terraced" in ptype or "semi" in ptype or "detached" in ptype else 0.0,
             "local_listing_density_250m": math.log1p(density_250m),
             "log_agent_corpus_listings": math.log1p(n_agent),
             "agent_outward_count": min(30.0, n_agent_ow),
@@ -372,8 +407,6 @@ def extract_shadow_features(
             "title_len": float(len(scrub_title)),
             "upper_ratio": min(1.0, upper_ratio),
             "digit_ratio": min(1.0, digit_ratio),
-            "simultaneous_room_count": min(20.0, float(sim_counts[row_idx])),
-            "has_simultaneous_room_cluster": 1.0 if sim_counts[row_idx] >= 3 else 0.0,
         }
         for fname, pat in _TEXT_PATTERNS:
             feat_row[fname] = 1.0 if pat.search(full_scrub) else 0.0
@@ -407,7 +440,6 @@ def compute_precision_at_k(y_true: np.ndarray, y_score: np.ndarray, k: int) -> f
 
 
 _FEATURE_PLAIN_DESCRIPTIONS: dict[str, tuple[str, bool]] = {
-    "rent_per_bed_vs_outward_median": ("Room-equivalent rent well below local postcode median", False),
     "rent_vs_outward_median": ("Whole-advert rent distorts vs local postcode median", False),
     "price_vs_feature_rent_ratio": ("Advertised rent differs from stated Rent PCM field", False),
     "deposit_weeks": ("Short/low deposit (< 2–4 weeks of rent)", False),
@@ -415,19 +447,15 @@ _FEATURE_PLAIN_DESCRIPTIONS: dict[str, tuple[str, bool]] = {
     "is_over_cap_deposit": ("Deposit above 5-week Tenant Fees Act norm", True),
     "epc_not_required": ("Listing claims 'EPC Not Required'", True),
     "is_short_tenancy": ("Short minimum tenancy preference (<= 6 months)", True),
-    "beds_per_bathroom": ("High bedrooms-to-bathrooms ratio", True),
     "has_cleaner": ("Advertises communal/weekly cleaner service", True),
-    "has_bills_included": ("Bills-included room-let pricing pattern", True),
+    "has_bills_included": ("Bills-included pricing pattern", True),
     "has_ensuite": ("En-suite / subdivided room phrasing", True),
     "has_lock_door": ("Individual bedroom lock phrasing", True),
-    "has_student": ("Student multi-let target audience", True),
     "has_wifi": ("Included communal broadband/WiFi", True),
     "log_agent_corpus_listings": ("Operates a larger multi-listing portfolio", True),
     "agent_outward_count": ("Advertises across multiple postcode districts", True),
-    "local_listing_density_250m": ("Located in high-density HMO corridor", True),
+    "local_listing_density_250m": ("Located in high-density rental corridor", True),
     "furnishing_furnished": ("Furnished let operational profile", True),
-    "simultaneous_room_count": ("Multiple simultaneous room ads at same building pin", True),
-    "has_simultaneous_room_cluster": ("Co-occurring single-room adverts by same operator", True),
 }
 
 
@@ -445,6 +473,7 @@ def _fit_and_predict_fold(
     y_train: np.ndarray,
     X_num_val: pd.DataFrame,
     texts_val: list[str],
+    sample_weight: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, LogisticRegression, StandardScaler, TfidfVectorizer, np.ndarray]:
     scaler = StandardScaler()
     num_tr = scaler.fit_transform(X_num_train.to_numpy(dtype=np.float64))
@@ -463,8 +492,9 @@ def _fit_and_predict_fold(
     X_tr_lr = sparse.hstack([sparse.csr_matrix(num_tr), tf_tr], format="csr")
     X_va_lr = sparse.hstack([sparse.csr_matrix(num_va), tf_va], format="csr")
 
-    lr = LogisticRegression(C=0.45, class_weight="balanced", max_iter=1000, random_state=42)
-    lr.fit(X_tr_lr, y_train)
+    w_tr = sample_weight if sample_weight is not None else _compute_balanced_weights(y_train)
+    lr = LogisticRegression(C=0.45, max_iter=1000, random_state=42)
+    lr.fit(X_tr_lr, y_train, sample_weight=w_tr)
     p_lr = lr.predict_proba(X_va_lr)[:, 1]
 
     n_svd = min(20, max(2, tf_tr.shape[1] - 1), max(2, tf_tr.shape[0] - 2))
@@ -478,8 +508,6 @@ def _fit_and_predict_fold(
         X_tr_hgb = num_tr
         X_va_hgb = num_va
 
-    pos_frac = float(np.mean(y_train))
-    sample_w = np.where(y_train == 1, (1.0 - pos_frac) / max(pos_frac, 1e-3), 1.0)
     hgb = HistGradientBoostingClassifier(
         max_depth=4,
         learning_rate=0.05,
@@ -487,7 +515,7 @@ def _fit_and_predict_fold(
         min_samples_leaf=max(5, min(20, len(y_train) // 12)),
         random_state=42,
     )
-    hgb.fit(X_tr_hgb, y_train, sample_weight=sample_w)
+    hgb.fit(X_tr_hgb, y_train, sample_weight=w_tr)
     p_hgb = hgb.predict_proba(X_va_hgb)[:, 1]
 
     p_blend = 0.55 * p_lr + 0.45 * p_hgb
@@ -544,14 +572,6 @@ def _explain_lr_contributions(
             label, _ = desc_info
             if col == "deposit_weeks" and not math.isnan(raw_row.get("deposit_weeks", math.nan)):
                 label = f"Deposit ratio: {raw_row['deposit_weeks']:.1f} weeks of rent"
-            elif col == "rent_per_bed_vs_outward_median":
-                ratio = float(raw_row.get("rent_per_bed_vs_outward_median", 1.0))
-                if ratio < 0.85:
-                    label = f"Rent/bed {(1.0 - ratio) * 100:.0f}% below outward postcode median"
-                else:
-                    label = f"Rent/bed pattern differs ({ratio:.2f}x local median)"
-            elif col == "beds_per_bathroom":
-                label = f"High bedroom-to-bathroom crowding ({raw_row.get('beds_per_bathroom', 1.0):.1f} beds/bath)"
             explanations.append((val, label))
 
     vocab_rev = {idx: term for term, idx in vec.vocabulary_.items()}
@@ -587,17 +607,21 @@ def train_evaluate_and_score_shadow_model(
     df["listing_id"] = df["url"].map(extract_listing_id)
     df = df.drop_duplicates(subset=["listing_id"], keep="last").reset_index(drop=True)
 
-    X_num_all, texts_all, _ = extract_shadow_features(df)
-    num_cols = list(X_num_all.columns)
-
     by_lid = {str(p["listing_id"]): p for p in labelled_records}
 
-    # Build labelled mask restricted to active-register councils (verified check ground truth)
+    # Build HMO-vs-HMO labelled cohort restricted to active-register councils:
+    # Positives are strictly Part 2 HMO licensing breaches (selective-only and MEES
+    # cold-home flags are excluded because they have different data-generating processes).
+    _HMO_POSITIVE_KINDS = (
+        "no_licence_mandatory",
+        "no_licence_additional",
+        "lapsed_licence",
+        "over_occupancy",
+    )
     label_rows: list[int] = []
     y_vals: list[int] = []
     groups_landlord: list[str] = []
     groups_council: list[str] = []
-    heur_list: list[float] = []
 
     for idx, row in enumerate(df.to_dict("records")):
         lid = str(row["listing_id"])
@@ -618,30 +642,23 @@ def train_evaluate_and_score_shadow_model(
             tier = str(rec.get("verdict_tier") or "")
             p_stat = float(rec.get("p_statutory") or 0.0)
             flag_kinds = rec.get("flag_kinds") or []
-            has_stat = any(
-                k in ("no_licence_mandatory", "no_licence_additional", "no_licence_selective", "mees_breach", "lapsed_licence", "over_occupancy")
-                for k in flag_kinds
-            )
-            has_hmo_or_mees = any(
-                k in ("no_licence_mandatory", "no_licence_additional", "mees_breach", "lapsed_licence", "over_occupancy")
-                for k in flag_kinds
-            )
+            has_hmo_flag = any(k in _HMO_POSITIVE_KINDS for k in flag_kinds)
             reg_age = rec.get("register_age_days")
             active_reg = reg_age is None or int(reg_age) <= REGISTER_MAX_AGE_DAYS
             max_hmo_score = max(
                 (
                     float(r.get("score") or 0.0)
                     for r in (rec.get("reasons_parsed") or [])
-                    if r.get("kind") in ("no_licence_mandatory", "no_licence_additional", "mees_breach")
+                    if r.get("kind") in ("no_licence_mandatory", "no_licence_additional")
                 ),
                 default=0.0,
             )
             if (
-                (tier in ("likely_illegal", "high_priority") and has_stat and p_stat >= 0.55)
-                or (has_stat and p_stat >= 0.70)
+                (tier in ("likely_illegal", "high_priority") and has_hmo_flag and p_stat >= 0.55)
+                or (has_hmo_flag and p_stat >= 0.70)
                 or (
                     active_reg
-                    and has_hmo_or_mees
+                    and has_hmo_flag
                     and council_clean != "Sheffield"
                     and rec.get("street_alternative_status") != "weaker_match"
                     and max_hmo_score >= 0.30
@@ -653,8 +670,6 @@ def train_evaluate_and_score_shadow_model(
             else:
                 continue
         else:
-            # Unflagged audited rows from covered postcodes -> negative (compliant / no statutory flag raised)
-            # Only sample rows whose outward matches an active council already observed in labelled_records.
             continue
 
         label_rows.append(idx)
@@ -662,8 +677,8 @@ def train_evaluate_and_score_shadow_model(
         groups_landlord.append(grp_l)
         groups_council.append(council_clean)
 
-    # Also add audited compliant listings from covered active councils present in hmo_properties.db
-    # (match outward code to active council via known outward -> council map from labelled_records)
+    # Add unflagged HMO-cohort listings from covered active councils as negatives so the
+    # model learns unlicensed-HMO vs. other-HMO patterns rather than houses vs. 1-bed flats.
     ow_to_active_council: dict[str, str] = {}
     for p in labelled_records:
         ow = str(p.get("postcode_outward") or "").strip().upper()
@@ -672,7 +687,8 @@ def train_evaluate_and_score_shadow_model(
             ow_to_active_council.setdefault(ow, c_raw)
 
     flagged_ids = set(by_lid.keys())
-    neg_candidates: list[tuple[int, str, str]] = []
+    hmo_neg_candidates: list[tuple[int, str, str]] = []
+    fallback_neg_candidates: list[tuple[int, str, str]] = []
     for idx, row in enumerate(df.to_dict("records")):
         lid = str(row["listing_id"])
         if lid in flagged_ids:
@@ -683,7 +699,12 @@ def train_evaluate_and_score_shadow_model(
             continue
         agent_raw = re.sub(r"\s+", " ", _clean_str(row.get("landlord_name")))
         grp_l = agent_raw.lower() if (agent_raw and agent_raw != "Unattributed Agent") else f"row:{lid}"
-        neg_candidates.append((idx, grp_l, ac))
+        if _is_hmo_cohort_row(row):
+            hmo_neg_candidates.append((idx, grp_l, ac))
+        else:
+            fallback_neg_candidates.append((idx, grp_l, ac))
+
+    neg_candidates = hmo_neg_candidates if len(hmo_neg_candidates) >= 10 else (hmo_neg_candidates + fallback_neg_candidates)
 
     # Deterministic stride subsample of negatives to avoid drowning positives while keeping realistic prevalence
     if len(neg_candidates) > 1800:
@@ -700,14 +721,12 @@ def train_evaluate_and_score_shadow_model(
         return ShadowModelArtifacts(eval_report={"status": "insufficient_positives", "n_pos": sum(y_vals), "n_total": len(y_vals)})
 
     df_lab = df.iloc[label_rows].reset_index(drop=True)
-    X_lab_num = X_num_all.iloc[label_rows].reset_index(drop=True)
-    texts_lab = [texts_all[i] for i in label_rows]
     y_arr = np.asarray(y_vals, dtype=np.int32)
     grp_l_arr = np.asarray(groups_landlord)
     grp_c_arr = np.asarray(groups_council)
     heur_probs = _heuristic_scores_for_df(df_lab)
 
-    # 1. Landlord-Grouped Stratified K-Fold CV (zero landlord overlap across folds)
+    # 1. Landlord-Grouped Stratified K-Fold CV (zero landlord overlap; fold-local corpus stats)
     n_unique_pos_groups = len(set(grp_l_arr[y_arr == 1]))
     n_splits = min(5, max(2, n_unique_pos_groups))
     sgkf = StratifiedGroupKFold(n_splits=n_splits)
@@ -717,18 +736,23 @@ def train_evaluate_and_score_shadow_model(
     oof_blend = np.zeros(len(y_arr), dtype=np.float64)
     fold_of = np.full(len(y_arr), -1, dtype=np.int64)
 
-    for fold_no, (tr_idx, va_idx) in enumerate(sgkf.split(X_lab_num, y_arr, grp_l_arr)):
+    for fold_no, (tr_idx, va_idx) in enumerate(sgkf.split(df_lab, y_arr, grp_l_arr)):
         if len(np.unique(y_arr[tr_idx])) < 2:
             continue
         fold_of[va_idx] = fold_no
         # Zero landlord leakage verified by construction
         assert set(grp_l_arr[tr_idx]).isdisjoint(set(grp_l_arr[va_idx]))
+        fold_stats = compute_corpus_statistics(df_lab.iloc[tr_idx])
+        X_tr_fold, texts_tr_fold, _ = extract_shadow_features(df_lab.iloc[tr_idx], corpus_stats=fold_stats)
+        X_va_fold, texts_va_fold, _ = extract_shadow_features(df_lab.iloc[va_idx], corpus_stats=fold_stats)
+        w_tr = _compute_balanced_weights(y_arr[tr_idx], grp_c_arr[tr_idx])
         p_lr, p_hgb, p_blend, _, _, _, _ = _fit_and_predict_fold(
-            X_lab_num.iloc[tr_idx],
-            [texts_lab[i] for i in tr_idx],
+            X_tr_fold,
+            texts_tr_fold,
             y_arr[tr_idx],
-            X_lab_num.iloc[va_idx],
-            [texts_lab[i] for i in va_idx],
+            X_va_fold,
+            texts_va_fold,
+            sample_weight=w_tr,
         )
         oof_lr[va_idx] = p_lr
         oof_hgb[va_idx] = p_hgb
@@ -739,9 +763,6 @@ def train_evaluate_and_score_shadow_model(
     oof_logits = np.log(oof_clipped / (1.0 - oof_clipped)).reshape(-1, 1)
     platt = LogisticRegression(C=1.0, max_iter=500)
     platt.fit(oof_logits, y_arr)  # for scoring unlabelled listings
-    # The reported calibration (Brier, ECE) and the labelled listings' own scores use a
-    # Platt fitted without their fold: fitting it on every out-of-fold score and then
-    # scoring those same rows would make the calibration look better than it is.
     oof_cal = platt.predict_proba(oof_logits)[:, 1]
     for f in np.unique(fold_of[fold_of >= 0]):
         held, rest = fold_of == f, (fold_of >= 0) & (fold_of != f)
@@ -749,25 +770,28 @@ def train_evaluate_and_score_shadow_model(
             continue
         pf = LogisticRegression(C=1.0, max_iter=500).fit(oof_logits[rest], y_arr[rest])
         oof_cal[held] = pf.predict_proba(oof_logits[held])[:, 1]
-    # Labelled listings are scored out-of-fold: the final model has seen their labels,
-    # so its in-sample score would just echo the verdict it was trained on.
     oof_by_lid = {
         str(df_lab.iloc[i]["listing_id"]): round(float(oof_cal[i]), 4) for i in range(len(oof_cal))
     }
 
-    # 2. Leave-One-Council-Out CV across councils having both positives & negatives
+    # 2. Leave-One-Council-Out CV across councils having both positives & negatives (fold-local stats)
     logo = LeaveOneGroupOut()
     loco_probs = np.full(len(y_arr), np.nan, dtype=np.float64)
     per_council_loco: list[dict[str, Any]] = []
-    for tr_idx, va_idx in logo.split(X_lab_num, y_arr, grp_c_arr):
+    for tr_idx, va_idx in logo.split(df_lab, y_arr, grp_c_arr):
         if len(np.unique(y_arr[va_idx])) < 2 or len(np.unique(y_arr[tr_idx])) < 2:
             continue
+        fold_stats = compute_corpus_statistics(df_lab.iloc[tr_idx])
+        X_tr_fold, texts_tr_fold, _ = extract_shadow_features(df_lab.iloc[tr_idx], corpus_stats=fold_stats)
+        X_va_fold, texts_va_fold, _ = extract_shadow_features(df_lab.iloc[va_idx], corpus_stats=fold_stats)
+        w_tr = _compute_balanced_weights(y_arr[tr_idx], grp_c_arr[tr_idx])
         _, _, p_bl, _, _, _, _ = _fit_and_predict_fold(
-            X_lab_num.iloc[tr_idx],
-            [texts_lab[i] for i in tr_idx],
+            X_tr_fold,
+            texts_tr_fold,
             y_arr[tr_idx],
-            X_lab_num.iloc[va_idx],
-            [texts_lab[i] for i in va_idx],
+            X_va_fold,
+            texts_va_fold,
+            sample_weight=w_tr,
         )
         loco_probs[va_idx] = p_bl
         c_name = str(grp_c_arr[va_idx[0]])
@@ -797,9 +821,15 @@ def train_evaluate_and_score_shadow_model(
                 operating_thresh = max(0.65, float(thr))
                 break
 
-    # Fit final model on ALL labelled rows to extract global top weights + score entire corpus
+    # Fit final model on ALL labelled rows (stats fitted on labelled set, council-balanced weights)
+    final_stats = compute_corpus_statistics(df_lab)
+    X_lab_num, texts_lab, _ = extract_shadow_features(df_lab, corpus_stats=final_stats)
+    X_num_all, texts_all, _ = extract_shadow_features(df, corpus_stats=final_stats)
+    num_cols = list(X_lab_num.columns)
+    w_full = _compute_balanced_weights(y_arr, grp_c_arr)
+
     _, _, _, final_lr, final_scaler, final_vec, _ = _fit_and_predict_fold(
-        X_lab_num, texts_lab, y_arr, X_lab_num, texts_lab
+        X_lab_num, texts_lab, y_arr, X_lab_num, texts_lab, sample_weight=w_full
     )
     num_all_scaled = final_scaler.transform(X_num_all.to_numpy(dtype=np.float64))
     tf_all = final_vec.transform(texts_all)
@@ -819,12 +849,10 @@ def train_evaluate_and_score_shadow_model(
         X_lab_hgb = num_lab_scaled
         X_all_hgb = num_all_scaled
 
-    pos_frac_full = float(np.mean(y_arr))
-    sample_w_full = np.where(y_arr == 1, (1.0 - pos_frac_full) / max(pos_frac_full, 1e-3), 1.0)
     final_hgb = HistGradientBoostingClassifier(
         max_depth=4, learning_rate=0.05, max_iter=150, min_samples_leaf=20, random_state=42
     )
-    final_hgb.fit(X_lab_hgb, y_arr, sample_weight=sample_w_full)
+    final_hgb.fit(X_lab_hgb, y_arr, sample_weight=w_full)
     raw_p_hgb_all = final_hgb.predict_proba(X_all_hgb)[:, 1]
 
     raw_blend_all = np.clip(0.55 * raw_p_lr_all + 0.45 * raw_p_hgb_all, 1e-4, 1.0 - 1e-4)
@@ -894,6 +922,9 @@ def train_evaluate_and_score_shadow_model(
     eval_report = {
         "status": "trained_and_evaluated",
         "model_family": "Platt-calibrated HistGradientBoosting + Leak-Scrubbed Logistic Regression + TF-IDF",
+        "cohort": "hmo_only_no_selective_or_mees",
+        "fold_local_corpus_stats": True,
+        "council_balanced_weights": True,
         "validation_protocols": ["5-fold Landlord-Grouped Stratified CV", "Leave-One-Council-Out CV"],
         "n_corpus": int(len(df)),
         "n_labelled": int(len(y_arr)),

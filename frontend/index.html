@@ -25,12 +25,7 @@
         <button type="button" class="nav-tab" data-view="about">About</button>
       </nav>
 
-      <div class="nav-actions-wrap">
-        <button type="button" id="btn-help-menu" class="btn btn-sm" aria-expanded="false" aria-controls="nav-actions-menu">? Help ▾</button>
-        <div class="nav-actions" id="nav-actions-menu">
-          <button type="button" id="btn-open-tutorial" class="btn btn-sm">Quick Tour</button>
-          <button type="button" id="btn-open-method" class="btn btn-sm">How This Was Worked Out</button>
-        </div>
+      <div class="nav-actions">
         <button type="button" id="btn-theme" class="btn btn-sm btn-icon" aria-label="Switch to dark theme" title="Switch theme">☾</button>
       </div>
     </header>
@@ -44,25 +39,25 @@
     <div id="main-content" tabindex="-1"></div>
     <main id="view-properties" class="workspace" data-mobile-tab="list">
       <aside class="panel-list">
-        <div class="tier-bar tier-bar-3" id="tier-bar" role="group" aria-label="Filter by alert tier">
+        <div class="tier-bar tier-bar-3" id="tier-bar" role="group" aria-label="Filter by assessment status">
           <button type="button" class="tier-pill active" data-tier="ALL" aria-pressed="true">
-            <span>All Alerts</span>
+            <span>All Leads</span>
             <strong id="cnt-all">–</strong>
           </button>
           <button type="button" class="tier-pill tier-illegal" data-tier="likely_illegal" aria-pressed="false">
-            <span>Likely Illegal</span>
+            <span>High-Confidence</span>
             <strong id="cnt-illegal">–</strong>
           </button>
           <button type="button" class="tier-pill tier-priority" data-tier="high_priority" aria-pressed="false">
-            <span>High Priority</span>
+            <span>Review Leads</span>
             <strong id="cnt-priority">–</strong>
           </button>
-          <button type="button" class="tier-pill tier-flagged" data-tier="flagged" aria-pressed="false" title="Properties that tripped a rule but were held back from public alerts: low confidence, suggested house ruled out by Street View, or duplicate adverts">
-            <span>Flagged</span>
+          <button type="button" class="tier-pill tier-flagged" data-tier="flagged" aria-pressed="false" title="Listings that triggered an initial check but were held back: low confidence, suggested door ruled out by Street View, or duplicate advert">
+            <span>Held Back</span>
             <strong id="cnt-flagged">–</strong>
           </button>
-          <button type="button" class="tier-stat tier-stat-btn" id="btn-scanned" title="Every advert checked in the latest run. Click for a scatter chart of the flagged listings" aria-label="Open scatter chart of flagged adverts">
-            <span>Adverts Scanned</span>
+          <button type="button" class="tier-stat tier-stat-btn" id="btn-scanned" title="All adverts checked in the latest run. Click to view the property-match vs rule-estimate plot" aria-label="Open scatter plot of flagged adverts">
+            <span>Scanned</span>
             <strong id="cnt-scanned">–</strong>
           </button>
         </div>
@@ -126,8 +121,8 @@
           <div id="map" role="region" aria-label="Interactive map of flagged properties"></div>
           <button type="button" id="btn-toggle-list" class="map-collapse-btn" aria-pressed="false" title="Toggle property list sidebar">‹ Hide list</button>
           <div class="map-legend">
-            <span class="leg-item"><i class="dot dot-illegal"></i> Likely Illegal</span>
-            <span class="leg-item"><i class="dot dot-priority"></i> High Priority</span>
+            <span class="leg-item"><i class="dot dot-illegal"></i> High-Confidence Lead</span>
+            <span class="leg-item"><i class="dot dot-priority"></i> Review Lead</span>
             <span class="leg-item"><i class="dot dot-sv"></i> Street View Confirmed</span>
             <span class="leg-item leg-item-ray hidden" id="leg-item-ray"><i class="ray-swatch"></i> SV Camera Sightline</span>
           </div>
@@ -136,8 +131,8 @@
         <div id="tablet-dossier-backdrop" class="tablet-dossier-backdrop hidden" aria-hidden="true"></div>
         <article id="dossier-panel" class="dossier-panel">
           <div class="dossier-empty">
-            <h3>Pick a property to inspect</h3>
-            <p>Only High Priority and Likely Illegal properties are shown; cleared, refuted, and low-confidence listings are excluded.</p>
+            <h3>Select a property to inspect</h3>
+            <p>Only high-confidence and review leads are shown; cleared, refuted, and low-confidence listings are held back.</p>
           </div>
         </article>
       </section>
@@ -196,39 +191,90 @@
     <section id="view-about" class="subview hidden">
       <div class="subview-header">
         <div>
-          <h2>About Landlord Radar</h2>
-          <p class="subview-sub">Unlicensed HMOs in England and Wales, what councils can do, and how findings are checked. <span id="sg-updated"></span></p>
+          <h2>About &amp; Methodology</h2>
+          <p class="subview-sub">How listings are checked, statistical validation, national context, and privacy. <span id="sg-updated"></span></p>
         </div>
+        <nav class="about-toc" aria-label="About sections">
+          <a href="#about-overview">Overview</a>
+          <a href="#about-methodology">Methodology</a>
+          <a href="#about-tests">Placebo Tests</a>
+          <a href="#about-context">National Context</a>
+          <a href="#privacy-right-of-reply">Privacy</a>
+        </nav>
       </div>
 
       <div class="sg-grid">
-        <article class="card-block sg-card sg-wide tldr-card">
-          <h3>In brief</h3>
+        <article class="card-block sg-card sg-wide tldr-card" id="about-overview">
+          <h3>Overview</h3>
           <ul class="tldr-list">
-            <li><strong>What this is:</strong> An automated cross-check of public OpenRent adverts against official council HMO registers, GOV.UK energy certificates, and Google Street View.</li>
-            <li><strong>What it isn't:</strong> Legal proof of an offence — registers can lag behind recent applications, and every alert links directly to live official records so you can check for yourself.</li>
-            <li><strong>How we check it:</strong> We never accuse on a guessed door number, pause any council register over 180 days old, and run automated placebo tests before publishing.</li>
+            <li><strong>What this tool does:</strong> Cross-checks publicly advertised OpenRent listings against statutory council HMO registers, GOV.UK Energy Performance Certificates, GOV.UK PRS Exemptions, and Google Street View.</li>
+            <li><strong>What it is not:</strong> A confirmed legal finding. Council registers can lag behind recent licence applications or exemptions, and every property links directly to official records so you can verify live status.</li>
+            <li><strong>How uncertainty is handled:</strong> Property identification, licensing requirements, and register results are kept separate. No property is accused on a guessed door number, registers older than 180 days are paused automatically, and automated placebo tests run before every update.</li>
           </ul>
         </article>
 
-        <article class="card-block sg-card sg-wide">
-          <h3>Automated audit scorecard</h3>
-          <div id="audit-scorecard" class="audit-scorecard">Loading the latest test results…</div>
+        <article class="card-block sg-card sg-wide" id="about-methodology">
+          <h3>How checks work</h3>
+          <p>Every assessment keeps two questions apart: whether the correct property has been identified, and whether a statutory rule appears to apply if it has. Doubt favours the landlord at every step.</p>
+          <div id="method-summary" class="method-steps-grid"></div>
+          <div id="calibration-audit-box" class="calibration-box"></div>
           <details class="expand-box" style="margin-top:10px;">
-            <summary>
-              <span>Inspect individual placebo &amp; statistical tests</span>
-              <span class="chip" id="audit-count-chip">–</span>
-            </summary>
-            <div class="expand-body">
-              <div class="aud-intro">
-                <p>Every update runs these tests before anything is published. Most are <strong>placebo tests</strong>: the same check is run again on data where the true answer is known to be "nothing there" (flags shuffled between homes, made-up flags, random streets). If the real result looks no different from the placebo, the finding is noise or explained by a patchy register. <span id="aud-meta"></span></p>
-              </div>
-              <div id="audit-cards"><div class="loading-state">Loading the latest test results…</div></div>
-            </div>
+            <summary><span>Full 8-stage decision tree</span><span></span></summary>
+            <div class="expand-body"><div id="method-tree"></div></div>
+          </details>
+          <details class="expand-box" style="margin-top:8px;">
+            <summary><span>Diagrams: street checks, Street View &amp; fitted vs hand-set numbers</span><span></span></summary>
+            <div class="expand-body"><div id="method-diagrams" class="method-diagram-grid"></div></div>
+          </details>
+          <details class="expand-box" style="margin-top:8px;">
+            <summary><span>Shadow HMO model validation &amp; statistical metrics</span><span></span></summary>
+            <div class="expand-body"><div id="method-model-metrics" class="calibration-box"></div></div>
           </details>
         </article>
 
+        <article class="card-block sg-card sg-wide" id="about-tests">
+          <h3>Placebo &amp; statistical tests</h3>
+          <div class="aud-intro">
+            <ul class="tldr-list">
+              <li><strong>What is a placebo test?</strong> We run the same check on shuffled or made-up data where nothing is wrong. If real results look no different from the placebo, the signal is noise.</li>
+              <li><strong>What happens if a test fails?</strong> <span class="chip stale">Stops publishing</span> blocks the update; <span class="chip">Watch</span> is reported and shapes how findings are worded. <span id="aud-meta"></span></li>
+            </ul>
+          </div>
+          <div id="audit-cards"><div class="loading-state">Loading the latest test results…</div></div>
+        </article>
+
+        <article class="card-block sg-card sg-wide">
+          <h3>Screening funnel</h3>
+          <div id="sg-funnel" class="sg-funnel"></div>
+          <div id="sg-sources" class="sg-note" style="margin-top:8px;"></div>
+        </article>
+
         <article class="card-block sg-card">
+          <h3>Assessment tiers &amp; thresholds</h3>
+          <p class="method-formula">ranking score = property identification × rule estimate × register currency</p>
+          <ul class="sg-list">
+            <li><code>High-Confidence Lead</code> — a statutory check (missing licence on a register under 180 days old, or a property-level EPC record) at 50%+ on the ranking score, with either a confirmed Street View / door-number match or zero compliant buildings on the street. Advert wording alone never reaches this tier.</li>
+            <li><code>Review Lead</code> — a statutory check above 28% (the England baseline share of unlicensed mandatory HMOs), or a supporting indicator at 60%+ on a property 85%+ identified, backed by another check.</li>
+            <li>Everything else is held back: <em>Needs Verification</em>, cleared, refuted by Street View, or paused for a missing or out-of-date register.</li>
+            <li>Rule-requirement estimates are set by hand per type of advert evidence and have not yet been calibrated against council enforcement outcomes; treat them as screening estimates rather than calibrated probabilities.</li>
+          </ul>
+        </article>
+
+        <article class="card-block sg-card">
+          <h3>Safeguards before publishing</h3>
+          <ul class="sg-list sg-list-short">
+            <li>Checked strictly against the property's own council register and local licensing scheme.</li>
+            <li>Register completeness is measured against MHCLG statutory returns (f10a) and monthly issue-date continuity; incomplete registers scale down estimates.</li>
+            <li>Missing-licence checks pause automatically once a register snapshot is over 180 days old.</li>
+            <li>Map pins only guide Street View lookups and never assign a house number on their own.</li>
+            <li>When an advert names only the street, every building on it that could hold the let is weighed; licensed homes count several times as likely to be the advert, and a licence in the advertiser's own name counts far more.</li>
+            <li>Separate lets by different landlords on one street at the same time cannot all be in its licensed homes: at least the difference must be unlicensed.</li>
+            <li>Registered EPC exemptions and duly made licence applications clear affected flags.</li>
+            <li>Landlord names are replaced with anonymous aliases on public views.</li>
+          </ul>
+        </article>
+
+        <article class="card-block sg-card" id="about-context">
           <h3>Scale of the problem</h3>
           <ul class="sg-stat-list">
             <li><strong>~477,300 HMOs</strong> in England (458,855) and Wales (18,490). <span class="sg-src"><a href="https://www.gov.uk/government/statistical-data-sets/local-authority-housing-statistics-data-returns-for-2024-to-2025" target="_blank" rel="noopener">MHCLG LAHS 2024–25</a> · <a href="https://statswales.gov.wales/" target="_blank" rel="noopener">StatsWales 2024–25</a></span></li>
@@ -260,38 +306,6 @@
           </ul>
         </article>
 
-        <article class="card-block sg-card sg-wide">
-          <h3>Screening funnel</h3>
-          <div id="sg-funnel" class="sg-funnel"></div>
-          <div id="sg-sources" class="sg-note" style="margin-top:8px;"></div>
-        </article>
-
-        <article class="card-block sg-card">
-          <h3>How alerts are graded</h3>
-          <p class="method-formula">certainty = right property × licence needed × current register</p>
-          <ul class="sg-list">
-            <li><code>Likely Illegal</code> — a legal finding about the home (a missing licence on a register under 180 days old, or a finding from the house's own records) at 50%+, with a Street View house match or no home on the street that could make the let legal. Advert wording alone never reaches this tier.</li>
-            <li><code>High Priority</code> — a legal finding above 28% (the share of licensable HMOs in England that are unlicensed), or a supporting finding at 60%+ about a house we are 85%+ sure of, backed by at least one other finding.</li>
-            <li>Everything else is not published: <em>Needs Verification</em> (20%+ with an active finding, kept for officers to check), cleared, refuted, or paused for a missing or out-of-date register.</li>
-            <li>Missing data lowers the score; listings are treated as compliant unless public records show otherwise.</li>
-            <li>The "rule broken" scores are set by hand per kind of evidence and haven't yet been checked against council outcomes; the test cards below show what has been checked.</li>
-          </ul>
-        </article>
-
-        <article class="card-block sg-card">
-          <h3>Checks before publishing</h3>
-          <ul class="sg-list sg-list-short">
-            <li>Checked strictly against the property's own council register and local licensing scheme.</li>
-            <li>Register completeness is measured against MHCLG statutory returns (f10a) and monthly issue-date continuity; incomplete registers scale down confidence.</li>
-            <li>Missing-licence alerts pause automatically once a register snapshot is over 180 days old.</li>
-            <li>Map pins only guide Street View lookups and never assign a house number on their own.</li>
-            <li>When an advert names only the street, every home on it that could hold the let is weighed; licensed homes count several times as likely to be the advert (a weight fitted from adverts whose house is known), and a licence in the advertiser's own name counts far more.</li>
-            <li>Separate lets by different landlords on one street at the same time can't all be in its licensed homes: at least the difference must be unlicensed.</li>
-            <li>Registered EPC exemptions and duly made licence applications clear affected flags.</li>
-            <li>Landlord names are replaced with anonymous aliases on public views.</li>
-          </ul>
-        </article>
-
         <article class="card-block sg-card sg-wide" id="privacy-right-of-reply">
           <h3>Privacy Notice (UK GDPR)</h3>
           <ul class="sg-list">
@@ -308,61 +322,6 @@
       <button type="button" class="mobile-tab-btn" data-mobile="map">Map</button>
       <button type="button" class="mobile-tab-btn" data-mobile="dossier">Details</button>
     </nav>
-
-    <!-- FIRST-VISIT STEP-THROUGH TUTORIAL SPLASH (Landsat-style) -->
-    <div id="modal-tutorial" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tut-title">
-      <div class="modal-card tutorial-card">
-        <div class="tut-head">
-          <div>
-            <h2 id="tut-title">Welcome to Landlord Radar</h2>
-            <p id="tut-lead" class="tut-lead"></p>
-          </div>
-          <button type="button" id="btn-close-tutorial" class="btn btn-xs" title="Close (Esc)" aria-label="Close tutorial">✕</button>
-        </div>
-
-        <div id="tut-body" class="tut-body">
-          <div id="tut-graphic" class="tut-graphic"></div>
-          <div id="tut-items" class="tut-items"></div>
-        </div>
-
-        <div class="tut-footer">
-          <div class="tut-footer-left">
-            <button type="button" id="btn-tut-dont-show" class="btn btn-sm">Don't show again</button>
-            <button type="button" id="btn-tut-later" class="btn btn-sm btn-ghost">Remind me later</button>
-          </div>
-          <div class="tut-footer-right">
-            <span id="tut-counter" class="tut-counter">1 / 4</span>
-            <button type="button" id="btn-tut-prev" class="btn btn-sm" aria-label="Previous step">‹</button>
-            <button type="button" id="btn-tut-next" class="btn btn-sm primary" aria-label="Next step">Next ›</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- HOW THIS WAS WORKED OUT MODAL (Native SVG Diagrams & Model Validation) -->
-    <div id="modal-method" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="method-title">
-      <div class="modal-card modal-wide">
-        <div class="modal-head">
-          <h2 id="method-title">How This Was Worked Out</h2>
-          <button type="button" id="btn-close-method" class="btn btn-sm" aria-label="Close methodology modal">Close</button>
-        </div>
-        <p class="modal-note">Every alert keeps two questions apart: is it the right house, and is a rule broken if it is. No landlord is accused on a guessed door.</p>
-        <div id="method-summary" class="method-steps-grid"></div>
-        <div id="calibration-audit-box" class="calibration-box"></div>
-        <details class="expand-box" style="margin-top:10px;">
-          <summary><span>Full 8-stage decision tree</span><span></span></summary>
-          <div class="expand-body"><div id="method-tree"></div></div>
-        </details>
-        <details class="expand-box" style="margin-top:8px;">
-          <summary><span>Diagrams: street checks, Street View &amp; hand-set vs fitted numbers</span><span></span></summary>
-          <div class="expand-body"><div id="method-diagrams" class="method-diagram-grid"></div></div>
-        </details>
-        <details class="expand-box" style="margin-top:8px;">
-          <summary><span>Shadow HMO model validation &amp; statistical metrics</span><span></span></summary>
-          <div class="expand-body"><div id="method-model-metrics" class="calibration-box"></div></div>
-        </details>
-      </div>
-    </div>
 
     <!-- SCATTER PLOT MODAL -->
     <div id="modal-scatter" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="scatter-title">
