@@ -25,12 +25,23 @@
         <button type="button" class="nav-tab" data-view="about">About</button>
       </nav>
 
-      <div class="nav-actions">
-        <button type="button" id="btn-open-tutorial" class="btn btn-sm">Quick Tour</button>
-        <button type="button" id="btn-open-method" class="btn btn-sm">How This Was Worked Out</button>
-        <button type="button" id="btn-theme" class="btn btn-sm">Dark Theme</button>
+      <div class="nav-actions-wrap">
+        <button type="button" id="btn-mobile-menu" class="btn btn-sm mobile-menu-btn" aria-expanded="false" aria-controls="nav-actions-menu">Menu ▾</button>
+        <div class="nav-actions" id="nav-actions-menu">
+          <button type="button" id="btn-open-tutorial" class="btn btn-sm">Quick Tour</button>
+          <button type="button" id="btn-open-method" class="btn btn-sm">How This Was Worked Out</button>
+          <button type="button" id="btn-theme" class="btn btn-sm">Dark Theme</button>
+        </div>
       </div>
     </header>
+
+    <div id="context-trust-strip" class="context-trust-strip" role="region" aria-label="Coverage and verification summary">
+      <div class="context-trust-text" id="context-trust-text">Loading coverage and audit status…</div>
+      <div class="context-trust-links">
+        <button type="button" id="btn-jump-audits" class="trust-pill" title="Inspect automated placebo test results">Placebo tests: checking…</button>
+        <button type="button" id="btn-jump-councils" class="trust-link">Council coverage →</button>
+      </div>
+    </div>
 
     <div id="deep-link-banner" class="notice-banner hidden" role="status">
       <span id="deep-link-banner-text"></span>
@@ -64,46 +75,51 @@
           </button>
         </div>
 
-        <div class="filters-box">
-          <input
-            type="search"
-            id="input-search"
-            class="input-ctrl"
-            placeholder="Search street, postcode, landlord, or listing ID…"
-            aria-label="Search properties"
-          >
-          <div class="filter-row">
-            <select id="select-council" class="select-ctrl" aria-label="Filter by council">
-              <option value="ALL">All Councils</option>
-            </select>
-            <select id="select-rule" class="select-ctrl" aria-label="Filter by issue">
-              <option value="ALL">All Issues</option>
-            </select>
-            <select id="select-sort" class="select-ctrl" aria-label="Sort properties">
-              <option value="illegal_first">Sort: Illegal First</option>
-              <option value="sv_first">Sort: Street View Matches First</option>
-              <option value="freshest">Sort: Freshest Register</option>
-              <option value="rent_desc">Sort: Highest Rent</option>
-              <option value="bedrooms_desc">Sort: Most Bedrooms</option>
-              <option value="portfolio_desc">Sort: Largest Portfolio</option>
-            </select>
+        <div class="filters-box" id="filters-box">
+          <div class="search-row">
+            <input
+              type="search"
+              id="input-search"
+              class="input-ctrl"
+              placeholder="Check a street, postcode, council, or OpenRent link/ID…"
+              aria-label="Check a street, postcode, council, or OpenRent listing"
+            >
+            <button type="button" id="btn-toggle-filters" class="btn btn-sm mobile-filters-btn" aria-expanded="false" aria-controls="filters-collapsible">Filters</button>
           </div>
-          <div class="list-meta-row">
-            <span id="filtered-count" class="muted-count" aria-live="polite">0 properties</span>
-            <div class="list-meta-actions">
-              <label class="saved-toggle" title="Show only homes whose house Street View confirmed: the advert's outside photo matched it clearly better than the houses next door">
-                <input type="checkbox" id="chk-sv-only" aria-label="Filter to Street View confirmed houses only">
-                <span id="lbl-sv-only">Confirmed house</span>
-              </label>
-              <label class="saved-toggle" title="Show only homes where a Street View check ran: for alerts, the advert's outside photo was compared; for flagged adverts that aren't alerts, any check, by photo or from the advert's own Street View view">
-                <input type="checkbox" id="chk-sv-checked" aria-label="Filter to properties where a Street View check ran">
-                <span id="lbl-sv-checked">Street View checked</span>
-              </label>
-              <label class="saved-toggle saved-toggle-saved">
-                <input type="checkbox" id="chk-saved-only">
-                <span>Saved (★)</span>
-              </label>
-              <button type="button" id="btn-reset-filters" class="btn btn-xs">Reset</button>
+          <div class="filters-collapsible" id="filters-collapsible">
+            <div class="filter-row">
+              <select id="select-council" class="select-ctrl" aria-label="Filter by council">
+                <option value="ALL">All Councils</option>
+              </select>
+              <select id="select-rule" class="select-ctrl" aria-label="Filter by issue">
+                <option value="ALL">All Issues</option>
+              </select>
+              <select id="select-sort" class="select-ctrl" aria-label="Sort properties">
+                <option value="illegal_first">Sort: Strongest First</option>
+                <option value="sv_first">Sort: Street View Matches First</option>
+                <option value="freshest">Sort: Freshest Register</option>
+                <option value="rent_desc">Sort: Highest Rent</option>
+                <option value="bedrooms_desc">Sort: Most Bedrooms</option>
+                <option value="portfolio_desc">Sort: Largest Portfolio</option>
+              </select>
+            </div>
+            <div class="list-meta-row">
+              <span id="filtered-count" class="muted-count" aria-live="polite">0 properties</span>
+              <div class="list-meta-actions">
+                <label class="saved-toggle" title="Show only homes whose house Street View confirmed: the advert's outside photo matched it clearly better than the houses next door">
+                  <input type="checkbox" id="chk-sv-only" aria-label="Filter to Street View confirmed houses only">
+                  <span id="lbl-sv-only">Confirmed house</span>
+                </label>
+                <label class="saved-toggle" title="Show only homes where a Street View check ran: for alerts, the advert's outside photo was compared; for flagged adverts that aren't alerts, any check, by photo or from the advert's own Street View view">
+                  <input type="checkbox" id="chk-sv-checked" aria-label="Filter to properties where a Street View check ran">
+                  <span id="lbl-sv-checked">Street View checked</span>
+                </label>
+                <label class="saved-toggle saved-toggle-saved" id="wrap-saved-only">
+                  <input type="checkbox" id="chk-saved-only">
+                  <span>Saved (★)</span>
+                </label>
+                <button type="button" id="btn-reset-filters" class="btn btn-xs">Reset</button>
+              </div>
             </div>
           </div>
         </div>
@@ -116,14 +132,16 @@
       <section class="stage-right">
         <div class="map-wrap" id="map-wrap">
           <div id="map" role="region" aria-label="Interactive map of flagged properties"></div>
+          <button type="button" id="btn-toggle-list" class="map-collapse-btn" aria-pressed="false" title="Toggle property list sidebar">‹ Hide list</button>
           <div class="map-legend">
             <span class="leg-item"><i class="dot dot-illegal"></i> Likely Illegal</span>
             <span class="leg-item"><i class="dot dot-priority"></i> High Priority</span>
             <span class="leg-item"><i class="dot dot-sv"></i> Street View Confirmed</span>
-            <span class="leg-item"><i class="ray-swatch"></i> SV Camera Sightline</span>
+            <span class="leg-item leg-item-ray hidden" id="leg-item-ray"><i class="ray-swatch"></i> SV Camera Sightline</span>
           </div>
         </div>
 
+        <div id="tablet-dossier-backdrop" class="tablet-dossier-backdrop hidden" aria-hidden="true"></div>
         <article id="dossier-panel" class="dossier-panel">
           <div class="dossier-empty">
             <h3>Pick a property to inspect</h3>
@@ -164,7 +182,19 @@
       <div id="coverage-banner" class="coverage-card"></div>
       <div>
         <div class="card-block">
-          <h3>Indexed Council HMO Registers</h3>
+          <div class="registers-head-row">
+            <h3>Indexed Council HMO Registers</h3>
+            <div class="registers-toolbar">
+              <input type="search" id="input-council-search" class="input-ctrl" placeholder="Filter councils…" aria-label="Filter indexed councils">
+              <select id="select-council-sort" class="select-ctrl" aria-label="Sort indexed councils">
+                <option value="name">Sort: A–Z</option>
+                <option value="freshest">Sort: Freshest Register</option>
+                <option value="licences_desc">Sort: Most HMO Licences</option>
+                <option value="completeness_desc">Sort: Highest Completeness</option>
+                <option value="scraped_desc">Sort: Most Scraped Adverts</option>
+              </select>
+            </div>
+          </div>
           <div id="registers-list" class="stack-list"></div>
         </div>
       </div>
@@ -378,14 +408,20 @@
       <div class="modal-card lightbox-card">
         <div class="modal-head">
           <h3 id="lightbox-title">Street View Image Preview</h3>
-          <button type="button" id="btn-close-lightbox" class="btn btn-sm" aria-label="Close image preview">✕ Close</button>
+          <div class="lightbox-head-actions">
+            <label id="lightbox-glow-wrap" class="sv-glow-toggle hidden">
+              <input type="checkbox" id="lightbox-glow-toggle" checked> Show matching regions
+            </label>
+            <button type="button" id="btn-close-lightbox" class="btn btn-sm" aria-label="Close image preview">✕ Close</button>
+          </div>
         </div>
-        <div class="lightbox-frame">
+        <div class="lightbox-frame" id="lightbox-single">
           <span class="lightbox-stack">
             <img id="lightbox-img" src="" alt="Street View comparison visual">
             <img id="lightbox-glow" class="lightbox-glow" alt="" aria-hidden="true" hidden>
           </span>
         </div>
+        <div class="lightbox-compare hidden" id="lightbox-compare"></div>
         <p id="lightbox-caption" class="lightbox-caption"></p>
       </div>
     </div>

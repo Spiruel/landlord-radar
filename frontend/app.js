@@ -37,6 +37,9 @@
     selectedAgent: null,
     savedSet: loadSavedSet(),
     tutStep: 0,
+    activeRoleTab: "tenant",
+    councilSearch: "",
+    councilSort: "name",
   };
 
   function loadSavedSet() {
@@ -176,6 +179,47 @@
       .replace(/\s*No renewal appears in our copy of the register\.?/gi, "")
       .replace(/\s*Official government records show an F or G energy certificate and no matching exemption\.?/gi, "")
       .trim();
+  }
+
+  function normalizeSearchQuery(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "";
+    // Allow pasting full OpenRent URLs such as https://www.openrent.co.uk/.../3120645
+    const urlMatch = /openrent\.co\.uk\/[^\s]*?\/(\d{5,9})(?:[/?#]|$)/i.exec(s);
+    if (urlMatch) return `openrent-${urlMatch[1]}`;
+    const numOnly = /^#?(\d{6,9})$/.exec(s);
+    if (numOnly) return `openrent-${numOnly[1]}`;
+    return s.toLowerCase();
+  }
+
+  function evidenceStrengthLabel(p) {
+    const tier = p.verdict_tier || "high_priority";
+    if (tier === "likely_illegal") return "Strong Evidence";
+    return "Needs Council Check";
+  }
+
+  function buildProofPills(p) {
+    const pills = [];
+    if (isSvMatched(p)) {
+      const door = confirmBasis(p) === "number" && p.sv_verification && p.sv_verification.door_number_read
+        ? `Door #${p.sv_verification.door_number_read} confirmed`
+        : "Street View matched";
+      pills.push(`<span class="chip sv-confirmed">✓ ${esc(door)}</span>`);
+    } else if (p.street_alternative_status === "stronger_match") {
+      const counts = parseStreetCounts(p.street_alternative_note || "");
+      pills.push(`<span class="chip fresh">✓ Whole street checked (${counts.n ? `${counts.n} homes, ` : ""}0 licences)</span>`);
+    } else if (svWasCompared(p)) {
+      pills.push(`<span class="chip sv-checked">Street View checked</span>`);
+    } else {
+      const ab = addressBasis(p);
+      pills.push(`<span class="chip ${ab.cls}">${esc(ab.label)}</span>`);
+    }
+    if (p.register_snapshot_date) {
+      const regDays = daysBetween(p.register_snapshot_date);
+      const regCls = p.register_status || "fresh";
+      pills.push(`<span class="chip ${regCls}">Register ${regDays != null ? `${regDays}d old` : fmtDate(p.register_snapshot_date)}</span>`);
+    }
+    return pills.join("");
   }
 
   function buildDossierTakeaway(p) {
@@ -497,7 +541,6 @@
           <polygon points="14,0 28,12 0,12" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>
           <rect x="3" y="12" width="22" height="19" rx="1.5" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>
           <text x="14" y="9" text-anchor="middle" font-size="10" font-weight="800" fill="${stroke}">${mark}</text>
-          <text x="14" y="42" text-anchor="middle" font-size="9" fill="var(--text-2)">#${(i + 1) * 2}</text>
         </g>
       `;
     }
@@ -1050,16 +1093,18 @@
   // while its Street View section in the dossier is expanded.
   function syncSvRay() {
     svRayLayer.clearLayers();
-    if (!state.selectedId || !markerById[state.selectedId]) return;
+    const rayLeg = document.getElementById("leg-item-ray");
+    const hideRayLeg = () => { if (rayLeg) rayLeg.classList.add("hidden"); };
+    if (!state.selectedId || !markerById[state.selectedId]) { hideRayLeg(); return; }
     const details = document.querySelector("#dossier-panel .sv-section-card");
-    if (!details || !details.open) return;
+    if (!details || !details.open) { hideRayLeg(); return; }
     const p = ((state.data && state.data.properties) || []).find((x) => x.listing_id === state.selectedId);
     const sv = p && p.sv_verification;
-    if (!sv) return;
+    if (!sv) { hideRayLeg(); return; }
     const svLat = sv.openrent_sv_lat != null ? sv.openrent_sv_lat : sv.sv_lat;
     const svLng = sv.openrent_sv_lng != null ? sv.openrent_sv_lng : sv.sv_lng;
     const svHeading = sv.openrent_sv_heading != null ? sv.openrent_sv_heading : sv.sv_heading;
-    if (svLat == null || svLng == null || svHeading == null) return;
+    if (svLat == null || svLng == null || svHeading == null) { hideRayLeg(); return; }
     const hdgRad = (svHeading * Math.PI) / 180.0;
     const rayLenDeg = 0.00024;
     const endLat = svLat + Math.cos(hdgRad) * rayLenDeg;
@@ -1067,13 +1112,14 @@
     L.polyline([[svLat, svLng], [endLat, endLng]], { color: "#047857", weight: 3.2, opacity: 0.9 })
       .bindTooltip(`Street View Camera Angle (${Math.round(svHeading)}° → ${sv.sv_reverse_address || "Target"})`, { sticky: true })
       .addTo(svRayLayer);
+    if (rayLeg) rayLeg.classList.remove("hidden");
   }
 
   // `ignoreSv` leaves out the two Street View toggles, so their counts can say how many
   // of the properties the other filters show each toggle would keep.
   function getFilteredProperties({ ignoreSv = false, sorted = true } = {}) {
     const props = (state.data && state.data.properties) || [];
-    const q = state.search.trim().toLowerCase();
+    const q = normalizeSearchQuery(state.search);
 
     const filtered = props.filter((p) => {
       if (state.tier !== "ALL" && p.verdict_tier !== state.tier) return false;
@@ -1178,6 +1224,108 @@
     pill.textContent = `${activeCount} high-confidence alerts · Checked ${fmtDate(auditIso)} (${ago})`;
   }
 
+  function renderContextTrustStrip() {
+    const textEl = document.getElementById("context-trust-text");
+    const auditBtn = document.getElementById("btn-jump-audits");
+    if (!textEl || !state.data) return;
+    const st = state.data.stats || {};
+    const cov = st.authority_coverage || {};
+    const scanned = Number(st.total_listings_audited || 0).toLocaleString("en-GB");
+    const indexed = cov.indexed_councils || ((state.data.registers || []).length);
+    const totalEw = cov.total_ew_authorities || 318;
+    const hmoPct = cov.active_effective_hmo_coverage_pct != null ? cov.active_effective_hmo_coverage_pct : cov.hmo_coverage_pct;
+    textEl.innerHTML = `Independent public audit of <strong>${scanned} OpenRent adverts</strong> across <strong>${indexed} of ${totalEw} councils</strong>${hmoPct != null ? ` (${hmoPct}% of England &amp; Wales HMOs)` : ""}.`;
+    if (auditBtn) {
+      window.LRApi.audits()
+        .then((s) => {
+          const fails = Number(s.failures || 0);
+          auditBtn.textContent = fails ? `⚠ Placebo tests: ${fails} failing` : "✓ Placebo tests: all gates passed";
+          auditBtn.classList.toggle("warn", fails > 0);
+        })
+        .catch(() => {
+          auditBtn.textContent = "View placebo tests →";
+        });
+    }
+  }
+
+  function updateMobileFilterBadge() {
+    const btn = document.getElementById("btn-toggle-filters");
+    if (!btn) return;
+    let active = 0;
+    if (state.council !== "ALL") active += 1;
+    if (state.rule !== "ALL") active += 1;
+    if (state.svOnly) active += 1;
+    if (state.svCheckedOnly) active += 1;
+    if (state.savedOnly && state.tier !== "flagged") active += 1;
+    if (state.sortBy !== "illegal_first") active += 1;
+    btn.textContent = active ? `Filters (${active})` : "Filters";
+    btn.classList.toggle("active", active > 0);
+  }
+
+  function buildSearchStatusHtml(rawQuery) {
+    const raw = String(rawQuery || "").trim();
+    const q = normalizeSearchQuery(raw);
+    if (!q || !state.data) return "";
+
+    // State 2: Check held-back (flagged, not published as alerts)
+    const heldMatches = (state.data.held_back || []).filter((h) =>
+      `${h.address} ${h.council} ${h.postcode_outward} ${h.agent_name} ${h.listing_id}`.toLowerCase().includes(q)
+    );
+    if (heldMatches.length) {
+      const first = heldMatches[0];
+      const [reasonLabel] = HELD_BACK_REASONS[first.reason] || ["Held back"];
+      return `
+        <div class="lookup-status-card">
+          <div><strong>Found in Flagged (Held Back):</strong> ${heldMatches.length === 1
+            ? `${esc(first.address)} (${esc(first.council || "")}) was flagged but not published as an alert (${esc(reasonLabel.toLowerCase())}).`
+            : `${heldMatches.length} listings matching “${esc(raw)}” were flagged but held back from public alerts.`}</div>
+          <div class="lookup-status-actions">
+            <button type="button" class="btn btn-sm primary" onclick="window.__openHeldBackFromSearch(${jsArg(first.listing_id)})">Inspect why it was held back →</button>
+            <button type="button" class="btn btn-sm" onclick="window.__resetAllFilters()">Reset filters</button>
+          </div>
+        </div>`;
+    }
+
+    // State 3: Check indexed councils
+    const regs = state.data.registers || [];
+    const matchedReg = regs.find((r) => r.council && r.council.toLowerCase().includes(q));
+    if (matchedReg) {
+      const stale = daysBetween(matchedReg.snapshot_date) > 180;
+      return `
+        <div class="lookup-status-card status-clear">
+          <div><strong>No active alerts in ${esc(matchedReg.council)}.</strong> Our copy of ${esc(matchedReg.council)}’s HMO register is dated ${esc(fmtDate(matchedReg.snapshot_date))}${stale ? " (currently paused — over 180 days old)" : ""}.</div>
+          <div class="lookup-status-actions">
+            ${matchedReg.table_path ? `<button type="button" class="btn btn-sm" onclick="window.__openRegister(${jsArg(matchedReg.council)}, '')">Browse our register copy</button>` : ""}
+            ${safeHttpUrl(matchedReg.register_url) ? `<a class="btn btn-sm" href="${esc(safeHttpUrl(matchedReg.register_url))}" target="_blank" rel="noopener">Live council register ↗</a>` : ""}
+            <button type="button" class="btn btn-sm" onclick="window.__resetAllFilters()">Reset filters</button>
+          </div>
+        </div>`;
+    }
+
+    // State 4: Check unindexed councils
+    const cov = (state.data.stats && state.data.stats.authority_coverage) || {};
+    const unindexed = (cov.unindexed_councils_in_audit || []).find((c) => String(c).toLowerCase().includes(q));
+    if (unindexed) {
+      return `
+        <div class="lookup-status-card status-unindexed">
+          <div><strong>${esc(unindexed)} is not yet indexed.</strong> We currently index ${cov.indexed_councils || regs.length} of ${cov.total_ew_authorities || 318} councils in England &amp; Wales, so adverts in ${esc(unindexed)} cannot be checked against an HMO register yet.</div>
+          <div class="lookup-status-actions">
+            <button type="button" class="btn btn-sm" onclick="window.__jumpToCouncils()">View council coverage →</button>
+            <button type="button" class="btn btn-sm" onclick="window.__resetAllFilters()">Reset filters</button>
+          </div>
+        </div>`;
+    }
+
+    return `
+      <div class="lookup-status-card">
+        <div><strong>No active alert found for “${esc(raw)}”.</strong> Either this listing had no high-confidence issue in our latest run, or its council is not among the ${cov.indexed_councils || regs.length} of ${cov.total_ew_authorities || 318} councils currently indexed.</div>
+        <div class="lookup-status-actions">
+          <button type="button" class="btn btn-sm" onclick="window.__jumpToCouncils()">Check if your council is indexed →</button>
+          <button type="button" class="btn btn-sm" onclick="window.__resetAllFilters()">Reset filters</button>
+        </div>
+      </div>`;
+  }
+
   const HELD_BACK_REASONS = {
     low_confidence: ["Low confidence", "Available records do not provide enough evidence to publish this as an alert."],
     refuted: ["Suggested house ruled out", "Street View did not match the suggested address, so checks tied to that house were set aside."],
@@ -1199,7 +1347,7 @@
   // Flagged properties that aren't alerts. Published lean (no photos or evidence), so they
   // get a plain list and grey pins rather than a dossier.
   function getHeldBack({ ignoreSv = false } = {}) {
-    const q = state.search.trim().toLowerCase();
+    const q = normalizeSearchQuery(state.search);
     return ((state.data && state.data.held_back) || []).filter((h) => {
       if (state.council !== "ALL" && h.council !== state.council) return false;
       if (!ignoreSv && state.svOnly && !isSvConfirmed(h)) return false;
@@ -1473,12 +1621,17 @@
     markerById = {};
 
     if (!list.length) {
-      listEl.innerHTML = `<div class="loading-state">No alerts match your current filters. Try clicking Reset or choosing another council.</div>`;
+      const statusHtml = state.search.trim()
+        ? buildSearchStatusHtml(state.search)
+        : `<div class="loading-state">No alerts match your current filters.<div style="margin-top:10px;"><button type="button" class="btn btn-sm" onclick="window.__resetAllFilters()">Reset filters</button></div></div>`;
+      listEl.innerHTML = statusHtml;
       const panel = document.getElementById("dossier-panel");
       if (panel) panel.innerHTML = `<div class="loading-state">No alerts match your current filters.</div>`;
+      updateMobileFilterBadge();
       syncSvRay();
       return;
     }
+    updateMobileFilterBadge();
 
     const frag = document.createDocumentFragment();
 
@@ -1540,37 +1693,27 @@
       card.className = `prop-card tier-${tier}${svOk ? " sv-confirmed" : ""}${isSelected ? " selected" : ""}`;
       card.dataset.id = p.listing_id;
 
-      const svBadgeHtml = svMatched
+      const topIssue = topFlag(p.calibrated_flags) || (p.calibrated_flags || [])[0] || null;
+      const primaryIssueLabel = topIssue
+        ? (topIssue.shadow_lead ? "Shadow HMO model lead" : topIssue.label)
+        : "Housing compliance alert";
+      const extraFlagCount = Math.max(0, (p.calibrated_flags || []).filter((f) => f.status !== "paused").length - 1);
+
+      const primaryProofHtml = svMatched
         ? `<span class="chip sv-confirmed" title="${confirmBasis(p) === "number"
           ? `House number ${esc(String(p.sv_verification.door_number_read || ""))} read in the advert's photos and verified against Street View.`
-          : "The advert's outside photo matches Google Street View of this house more closely than a neighbouring house."}">✓ Street View matched</span>`
-        : (svCheckedNoMatch
-          ? `<span class="chip sv-checked" title="OpenRent exterior photo compared against Google Street View; no single house matched above threshold.">Street View checked</span>`
-          : "");
-      const addrChipHtml = (svMatched || ab.key === "confirmed")
-        ? ""
-        : `<span class="chip ${ab.cls}" title="${esc(ab.text || "")}">${esc(ab.label)}</span>`;
+          : "The advert's outside photo matches Google Street View of this house more closely than a neighbouring house."}">✓ ${confirmBasis(p) === "number" && p.sv_verification.door_number_read ? `Door #${esc(String(p.sv_verification.door_number_read))} confirmed` : "Street View matched"}</span>`
+        : (p.street_alternative_status === "stronger_match"
+          ? `<span class="chip fresh" title="${esc(ab.text || "")}">✓ Whole street checked</span>`
+          : (svCheckedNoMatch
+            ? `<span class="chip sv-checked" title="OpenRent exterior photo compared against Google Street View; no single house matched above threshold.">Street View checked</span>`
+            : `<span class="chip ${ab.cls}" title="${esc(ab.text || "")}">${esc(ab.label)}</span>`));
 
-      const simBadgeHtml = p.simultaneous_room_cluster && p.simultaneous_room_cluster.simultaneous_room_count >= 3
-        ? `<span class="chip purple" title="Co-occurring separate room ads by same operator at same pin">${p.simultaneous_room_cluster.simultaneous_room_count} Simultaneous Rooms</span>`
-        : "";
-
-      const chips = (p.calibrated_flags || []).slice(0, 3).map((f) => {
-        if (f.status === "paused") {
-          return `<span class="chip missing">${esc(f.label)} (Paused)</span>`;
-        }
-        if (f.shadow_lead) {
-          return `<span class="chip purple">Shadow HMO model lead</span>`;
-        }
-        return `<span class="chip ${f.category === "statutory" ? "statutory" : "indicative"}">${esc(f.label)}</span>`;
-      }).join("");
-
-      const portCount = (state.portfolioCounts && state.portfolioCounts[p.agent_name]) || 1;
-      const detectedDays = daysBetween(p.detected_at);
-      const regBadgeCls = p.register_status || "missing";
-      const regText = p.register_snapshot_date
-        ? `Register: ${fmtDate(p.register_snapshot_date)}`
-        : "No register snapshot";
+      const isSavedCard = state.savedSet.has(p.listing_id);
+      const bedRentBits = [
+        p.bedrooms ? `${p.bedrooms} beds` : "Room let",
+        p.rent_pcm ? `£${Math.round(p.rent_pcm)}/mo` : null,
+      ].filter(Boolean).join(" · ");
 
       card.innerHTML = `
         <div class="card-top">
@@ -1578,19 +1721,12 @@
             <div class="card-title">${esc(dispAddr)}</div>
             <div class="card-sub">${esc(p.council)} · ${esc(p.full_postcode || p.determined_postcode || p.postcode_outward || "")}</div>
           </div>
-          <span class="verdict-badge verdict-${tier}" title="${esc(formatLikelihoodSummary(p.p_calibrated, p.p_calibrated_ci95))}">${esc(tierLabel)}</span>
+          <span class="verdict-badge verdict-${tier}" title="${esc(evidenceStrengthLabel(p))} — ${esc(formatLikelihoodSummary(p.p_calibrated, p.p_calibrated_ci95))}">${esc(tierLabel)}</span>
         </div>
-        <div class="card-facts">
-          <span><strong>${p.rent_pcm ? "£" + Math.round(p.rent_pcm) + "/mo" : "Rent N/A"}</strong></span>
-          <span>${p.bedrooms ? p.bedrooms + " beds" : "Room let"}</span>
-          <span>Est. breach: <strong>${pct(p.p_calibrated)}</strong></span>
-          <span>Landlord: <strong>${esc(p.agent_name)}</strong>${portCount > 1 ? ` (${portCount})` : ""}</span>
-          ${p.advert_last_seen ? `<span>Advert seen ${esc(fmtDate(p.advert_last_seen))}</span>` : ""}
-        </div>
-        <div class="chips-row">${addrChipHtml}${p.sv_check_pending ? `<span class="chip sv-pending" title="A Street View photo check could settle the address but hasn't run yet">Street View check pending</span>` : ""}${svBadgeHtml}${simBadgeHtml}${chips}</div>
-        <div class="card-time">
-          <span>${tier === "likely_illegal" ? "Classified" : "Flagged"} ${fmtDate(p.detected_at)} (${detectedDays}d ago)</span>
-          <span class="chip ${regBadgeCls}">${esc(regText)}</span>
+        <div class="card-issue-line"><strong>${esc(primaryIssueLabel)}</strong>${extraFlagCount ? ` (+${extraFlagCount})` : ""}${bedRentBits ? ` · ${esc(bedRentBits)}` : ""}</div>
+        <div class="card-proof-row">
+          ${primaryProofHtml}
+          ${isSavedCard ? `<span class="chip aging">★ Saved</span>` : ""}
         </div>
       `;
 
@@ -1726,11 +1862,15 @@
     const glowExplainHtml = sv.match_regions
       ? `<p class="method-reconcile">The glow marks the regions of the advert photo and of Street View that the image model (DINOv2) finds alike, and each number marks the same feature in both photos (enlarge a photo to read the numbers). Sky and clouds are detected and left out, and only matches that fit one consistent change of viewpoint between the two photos are shown. This explains the image model's part of the similarity score; the score also weighs colour, window layout and other measures.${isRuledOut ? " Here the house was ruled out, so the glow shows only features that look alike, such as windows, not that it is the same house; it starts switched off." : ""}</p>`
       : "";
+    const comparePayload = imgs.length ? esc(JSON.stringify(imgs.map((im) => ({ src: im.src, cap: im.cap, detail: im.detail, glow: im.glow || null })))) : "";
+    const compareBtn = imgs.length >= 2
+      ? `<button type="button" class="btn btn-xs" onclick="window.__openCompareLightbox(this.dataset.imgs, ${jsArg(svAddr)})" data-imgs="${comparePayload}">Compare side-by-side ⤢</button>`
+      : "";
     const galleryHtml = imgs.length
-      ? `<p class="sv-compare-explainer">${plainOutcome} Click or press Enter on a photo to enlarge it.</p>
-        ${glowToggle}
-        <div class="sv-compare-grid">${imgs.map((im) => `
-          <div class="sv-img-card" tabindex="0" role="button" aria-label="${esc(im.cap)}" onclick="window.__openLightbox(${jsArg(im.src)},${jsArg(im.cap + " — " + im.detail)}${im.glow ? `,${jsArg(im.glow)}` : ""})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
+      ? `<p class="sv-compare-explainer">${plainOutcome} Click a photo or use Compare side-by-side to inspect full size.</p>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">${glowToggle}${compareBtn}</div>
+        <div class="sv-compare-grid${imgs.length >= 3 ? " sv-compare-has-neighbour" : ""}">${imgs.map((im) => `
+          <div class="sv-img-card" tabindex="0" role="button" aria-label="${esc(im.cap)}" data-imgs="${comparePayload}" onclick="window.__openCompareLightbox(this.dataset.imgs, ${jsArg(svAddr)})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
             <div class="sv-img-frame">
               <img src="${esc(im.src)}" alt="${esc(im.cap)}" loading="lazy">
               ${im.glow ? `<img class="sv-glow" src="${esc(im.glow)}" alt="" aria-hidden="true" loading="lazy">` : ""}
@@ -2363,28 +2503,61 @@
 
     const monthly = Number(p.rent_pcm) || 0;
     const annualRro = monthly ? `£${Math.round(monthly * 24).toLocaleString("en-GB")}` : "up to 24 months' rent";
+    const activeRole = state.activeRoleTab || "tenant";
+    const showAddressSection = Boolean(
+      (addr.bullets && addr.bullets.length)
+      || (addr.links && addr.links.length)
+      || addr.technical
+      || svNoMatchNote(p)
+      || p.sv_check_pending
+      || (addr.key !== "confirmed" && addr.key !== "street")
+    );
+
+    const rolePanels = {
+      tenant: `
+        <div><strong>If you live here or are considering renting a room:</strong> Tenants in an unlicensed HMO can apply to the First-tier Tribunal for a <strong>Rent Repayment Order</strong> of up to 24 months' rent (up to about <strong>${esc(annualRro)}</strong> here).</div>
+        <div class="role-actions">
+          ${regLookup ? `<a class="btn btn-sm primary" href="${esc(regLookup.url)}" target="_blank" rel="noopener">Verify on ${esc(p.council)} Register ↗</a>` : ""}
+          <a class="btn btn-sm" href="https://england.shelter.org.uk/housing_advice/private_renting/houses_in_multiple_occupation_hmo" target="_blank" rel="noopener">Shelter HMO Guide ↗</a>
+        </div>
+      `,
+      officer: `
+        <div><strong>For ${esc(p.council)} housing enforcement:</strong> Under Renters' Rights Act 2025 investigatory powers (in force 27 Dec 2025), councils can require platforms to disclose exact landlord &amp; address details using OpenRent Ref <code>#${esc(numId)}</code>. Civil penalties reach up to £40,000 per offence.</div>
+        <div class="role-actions">
+          <button type="button" class="btn btn-sm primary" onclick="window.__copyCaseSummary(${jsArg(p.listing_id)})">Copy Officer Case Summary</button>
+          ${p.evidence_sha256 ? `<button type="button" class="btn btn-sm" onclick="window.__copyText(${jsArg(p.evidence_sha256)}, 'Evidence SHA-256 hash copied.')">Copy Archive Hash</button>` : ""}
+        </div>
+      `,
+      landlord: `
+        <div><strong>Landlord or managing agent?</strong> Findings reflect public register snapshots and may not show recently granted licences, pending duly made applications, or valid exemptions. See <em>What Would Make This Legal</em> in Full Check Notes below.</div>
+        <div class="role-actions">
+          <button type="button" class="btn btn-sm primary" onclick="window.__openCorrectionModal(${jsArg(p.listing_id)})">Report a Licence or Correction</button>
+        </div>
+      `,
+    };
 
     panel.innerHTML = `
       <div class="dossier-header">
         <div>
           <h2>${esc(dispAddr)}</h2>
-          <div class="dossier-subtitle">${esc(p.council)} · Postcode <strong>${esc(fullPc || p.determined_postcode || p.postcode_outward || "N/A")}</strong> · ${p.bedrooms || "?"} beds · ${monthly ? "£" + Math.round(monthly) + "/mo" : "Rent N/A"} · Landlord <strong>${esc(p.agent_name)}</strong></div>
+          <div class="dossier-subtitle">${esc(p.council)} · Postcode <strong>${esc(fullPc || p.determined_postcode || p.postcode_outward || "N/A")}</strong> · ${p.bedrooms || "?"} beds · ${monthly ? "£" + Math.round(monthly) + "/mo" : "Rent N/A"} · Alias <strong>${esc(p.agent_name)}</strong></div>
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0;">
           <button type="button" class="btn btn-sm ${isSaved ? "active" : ""}" onclick="window.__toggleSave(${jsArg(p.listing_id)})">${isSaved ? "★ Saved" : "☆ Save"}</button>
           <button type="button" class="btn btn-sm" onclick="window.__copyShareLink(${jsArg(p.listing_id)})">Share</button>
+          <button type="button" class="btn btn-sm dossier-close-tablet" onclick="window.__closeTabletDossier()" aria-label="Close property details">✕</button>
         </div>
       </div>
 
       <div class="verdict-callout tier-${tier}">
         <div class="verdict-callout-top">
-          <span>${esc(tierLabel)}</span>
-          <span>${esc(formatLikelihoodSummary(p.p_calibrated, p.p_calibrated_ci95))}</span>
+          <span>${esc(evidenceStrengthLabel(p))} · ${esc(tierLabel)}</span>
         </div>
         <p>${esc(buildDossierTakeaway(p))}</p>
+        <div class="proof-pills">${buildProofPills(p)}</div>
       </div>
 
-      ${addressSectionHtml(p)}
+      ${showAddressSection ? addressSectionHtml(p) : ""}
 
       <div class="section-block">
         <span class="section-label">How This Was Worked Out</span>
@@ -2430,9 +2603,19 @@
         ${registerCopyHtml(p, regLookup)}
       </div>
 
+      <div class="section-block">
+        <span class="section-label">Next Steps</span>
+        <div class="role-tabs" role="tablist" aria-label="Choose your role">
+          <button type="button" role="tab" class="role-tab${activeRole === "tenant" ? " active" : ""}" aria-selected="${activeRole === "tenant" ? "true" : "false"}" onclick="window.__switchRoleTab('tenant', ${jsArg(p.listing_id)})">For Tenants</button>
+          <button type="button" role="tab" class="role-tab${activeRole === "officer" ? " active" : ""}" aria-selected="${activeRole === "officer" ? "true" : "false"}" onclick="window.__switchRoleTab('officer', ${jsArg(p.listing_id)})">For Council Officers</button>
+          <button type="button" role="tab" class="role-tab${activeRole === "landlord" ? " active" : ""}" aria-selected="${activeRole === "landlord" ? "true" : "false"}" onclick="window.__switchRoleTab('landlord', ${jsArg(p.listing_id)})">For Landlords</button>
+        </div>
+        <div class="role-panel" role="tabpanel">${rolePanels[activeRole] || rolePanels.tenant}</div>
+      </div>
+
       <details class="expand-box">
         <summary>
-          <span>Full Check Notes</span>
+          <span>Full Check Notes &amp; Legal Defences</span>
           <span></span>
         </summary>
         <div class="expand-body">
@@ -2458,19 +2641,6 @@
           ` : ""}
         </div>
       </details>
-
-      <details class="expand-box">
-        <summary>
-          <span>Tenant Rights &amp; Corrections</span>
-          <span class="chip fresh">Up to ${esc(annualRro)} rent back</span>
-        </summary>
-        <div class="expand-body">
-          <p>Tenants in an unlicensed HMO can claim back up to 24 months' rent through a <strong>Rent Repayment Order</strong> (up to about <strong>${esc(annualRro)}</strong> here), and councils can impose a civil penalty of up to £40,000 (Renters' Rights Act 2025).</p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
-            <button type="button" class="btn btn-sm" onclick="window.__openCorrectionModal(${jsArg(p.listing_id)})">Landlord or agent? Report a licence or correction</button>
-          </div>
-        </div>
-      </details>
     `;
     const svDetails = panel.querySelector(".sv-section-card");
     if (svDetails) svDetails.addEventListener("toggle", syncSvRay);
@@ -2490,6 +2660,9 @@
     renderPropertiesView({ preserveFocusId: preserveFocus ? listingId : null });
     if (switchMobile && window.innerWidth <= 860) {
       setMobileTab("dossier");
+    } else if (window.innerWidth <= 1120 && window.innerWidth > 860) {
+      const ws = document.getElementById("view-properties");
+      if (ws) ws.classList.add("tablet-dossier-open");
     }
 
     if (flyTo && state.view === "properties") {
@@ -2525,10 +2698,19 @@
   function updateUrlParams(listingId, agentName) {
     try {
       const url = new URL(window.location.href);
-      if (listingId) url.searchParams.set("listing", listingId);
-      else url.searchParams.delete("listing");
-      if (agentName && agentName !== "Unattributed Agent") url.searchParams.set("landlord", agentName);
-      else url.searchParams.delete("landlord");
+      const setOrDel = (k, v, def) => {
+        if (v && v !== def) url.searchParams.set(k, v);
+        else url.searchParams.delete(k);
+      };
+      setOrDel("listing", listingId, null);
+      setOrDel("landlord", agentName && agentName !== "Unattributed Agent" ? agentName : null, null);
+      setOrDel("tier", state.tier, "ALL");
+      setOrDel("council", state.council, "ALL");
+      setOrDel("rule", state.rule, "ALL");
+      setOrDel("sort", state.sortBy, "illegal_first");
+      setOrDel("sv", state.svOnly ? "1" : "", "");
+      setOrDel("svChecked", state.svCheckedOnly ? "1" : "", "");
+      setOrDel("q", state.search.trim(), "");
       window.history.replaceState({}, "", url.toString());
     } catch {}
   }
@@ -2740,7 +2922,7 @@
     const scrapedByCouncil = {};
     ((scrape && scrape.by_council) || []).forEach((c) => { scrapedByCouncil[c.council] = Number(c.n_listings || 0); });
 
-    const regHtml = regs.map((r) => {
+    const regRowsData = regs.map((r) => {
       const ageToday = daysBetween(r.snapshot_date);
       const stale = ageToday != null && ageToday > 180;
       const expectedHmos = Number(r.expected_hmos || 0);
@@ -2787,11 +2969,18 @@
       const shareStr = totalEwHmos > 0 && expectedHmos > 0
         ? ` · ~${expectedHmos.toLocaleString("en-GB")} expected HMOs (${((expectedHmos / totalEwHmos) * 100).toFixed(1)}% of E&amp;W)`
         : "";
-      return `
+      const scrapedCount = scrapedByCouncil[r.council] || 0;
+      return {
+        council: r.council,
+        ageToday: ageToday == null ? 9999 : ageToday,
+        hmoLicences,
+        compRaw,
+        scrapedCount,
+        html: `
         <div class="row-card">
           <div>
             <strong>${esc(r.council)}</strong>
-            <div class="card-sub">Export date: ${fmtDate(r.snapshot_date)} (${ageToday}d old today) · ${hmoLicences.toLocaleString("en-GB")} HMO licences${selNote}${shareStr}${scrape ? ` · ${(scrapedByCouncil[r.council] || 0).toLocaleString("en-GB")} OpenRent adverts scraped` : ""}</div>
+            <div class="card-sub">Export date: ${fmtDate(r.snapshot_date)} (${ageToday}d old today) · ${hmoLicences.toLocaleString("en-GB")} HMO licences${selNote}${shareStr}${scrape ? ` · ${scrapedCount.toLocaleString("en-GB")} OpenRent adverts scraped` : ""}</div>
             ${completenessLine(r.completeness)}
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -2801,8 +2990,10 @@
             <button type="button" class="btn btn-xs" onclick="window.__filterCouncil(${jsArg(r.council)})">Filter</button>
           </div>
         </div>
-      `;
-    }).join("");
+      `,
+      };
+    });
+    state.councilRowsData = regRowsData;
 
     const covPct = ((regs.length / Math.max(1, totalEw)) * 100).toFixed(1);
     const activeBarPct = ((activeToday / Math.max(1, totalEw)) * 100).toFixed(2);
@@ -2945,7 +3136,23 @@
     }
 
     bindScrapeCoveragePopover(scrape, regs);
-    document.getElementById("registers-list").innerHTML = regHtml || `<div class="loading-state">No HMO registers indexed.</div>`;
+    renderRegistersList();
+  }
+
+  function renderRegistersList() {
+    const rows = (state.councilRowsData || []).slice();
+    const q = (state.councilSearch || "").trim().toLowerCase();
+    const sortBy = state.councilSort || "name";
+    const filtered = q ? rows.filter((r) => r.council.toLowerCase().includes(q)) : rows;
+    filtered.sort((a, b) => {
+      if (sortBy === "freshest") return a.ageToday - b.ageToday;
+      if (sortBy === "licences_desc") return b.hmoLicences - a.hmoLicences;
+      if (sortBy === "completeness_desc") return b.compRaw - a.compRaw;
+      if (sortBy === "scraped_desc") return b.scrapedCount - a.scrapedCount;
+      return a.council.localeCompare(b.council);
+    });
+    document.getElementById("registers-list").innerHTML = filtered.map((r) => r.html).join("")
+      || `<div class="loading-state">No indexed councils match “${esc(state.councilSearch)}”.</div>`;
   }
 
   function placeBarPopover(wrap, pop, segEl) {
@@ -3223,6 +3430,13 @@
     renderPropertiesView();
   };
   window.__openLightbox = (src, caption, glow) => {
+    const singleEl = document.getElementById("lightbox-single");
+    const cmpEl = document.getElementById("lightbox-compare");
+    const glowWrap = document.getElementById("lightbox-glow-wrap");
+    if (singleEl) singleEl.classList.remove("hidden");
+    if (cmpEl) { cmpEl.classList.add("hidden"); cmpEl.innerHTML = ""; }
+    if (glowWrap) glowWrap.classList.add("hidden");
+    document.getElementById("lightbox-title").textContent = "Street View Image Preview";
     document.getElementById("lightbox-img").src = src;
     const glowEl = document.getElementById("lightbox-glow");
     const glowOn = glow && !document.querySelector(".expand-body.sv-glow-off");
@@ -3231,6 +3445,78 @@
     else glowEl.removeAttribute("src");
     document.getElementById("lightbox-caption").textContent = caption;
     openModal("modal-lightbox");
+  };
+  window.__openCompareLightbox = (imgsJson, titleAddr) => {
+    let imgs = [];
+    try { imgs = JSON.parse(imgsJson || "[]"); } catch { imgs = []; }
+    if (!imgs.length) return;
+    const singleEl = document.getElementById("lightbox-single");
+    const cmpEl = document.getElementById("lightbox-compare");
+    const glowWrap = document.getElementById("lightbox-glow-wrap");
+    const glowChk = document.getElementById("lightbox-glow-toggle");
+    const hasGlow = imgs.some((im) => im.glow);
+    const glowInitiallyOn = hasGlow && !document.querySelector(".expand-body.sv-glow-off");
+    if (singleEl) singleEl.classList.add("hidden");
+    if (cmpEl) {
+      cmpEl.classList.remove("hidden");
+      cmpEl.classList.toggle("cols-3", imgs.length >= 3);
+      cmpEl.classList.toggle("sv-glow-off", !glowInitiallyOn);
+      cmpEl.innerHTML = imgs.map((im) => `
+        <div class="lightbox-compare-item">
+          <div class="lightbox-compare-stack">
+            <img src="${esc(im.src)}" alt="${esc(im.cap)}">
+            ${im.glow ? `<img class="lightbox-glow" src="${esc(im.glow)}" alt="" aria-hidden="true">` : ""}
+          </div>
+          <div class="lightbox-compare-cap"><strong>${esc(im.cap)}</strong><br>${esc(im.detail || "")}</div>
+        </div>
+      `).join("");
+    }
+    if (glowWrap && glowChk) {
+      glowWrap.classList.toggle("hidden", !hasGlow);
+      glowChk.checked = glowInitiallyOn;
+    }
+    document.getElementById("lightbox-title").textContent = titleAddr ? `Side-by-Side Comparison — ${titleAddr}` : "Side-by-Side Street View Comparison";
+    document.getElementById("lightbox-caption").textContent = "Compare the OpenRent exterior photo directly against Google Street View of the target house and neighbouring control.";
+    openModal("modal-lightbox");
+  };
+  window.__switchRoleTab = (role, listingId) => {
+    state.activeRoleTab = role;
+    const p = ((state.data && state.data.properties) || []).find((x) => x.listing_id === listingId);
+    if (p) renderDossier(p);
+  };
+  window.__closeTabletDossier = () => {
+    const ws = document.getElementById("view-properties");
+    if (ws) ws.classList.remove("tablet-dossier-open");
+  };
+  window.__copyCaseSummary = (id) => {
+    const p = ((state.data && state.data.properties) || []).find((x) => x.listing_id === id);
+    if (!p) return;
+    const numId = String(p.listing_id || "").replace(/^openrent-/, "");
+    const dispAddr = p.determined_address || p.address || "";
+    const top = topFlag(p.calibrated_flags) || (p.calibrated_flags || [])[0] || {};
+    const lines = [
+      `Landlord Radar — Council Enforcement Case Brief`,
+      `Property: ${dispAddr} (${p.council || ""})`,
+      `Postcode: ${p.full_postcode || p.determined_postcode || p.postcode_outward || "N/A"}`,
+      `OpenRent Advert: #${numId} (${openrentUrl(p)})`,
+      `Advertised: ${p.bedrooms || "?"} beds · ${p.rent_pcm ? "£" + Math.round(p.rent_pcm) + "/mo" : "Rent N/A"} · Last seen ${fmtDate(p.advert_last_seen || p.detected_at)}`,
+      `Primary Finding: ${top.label || "Housing compliance alert"} (${TIER_PLAIN_LABELS[p.verdict_tier] || p.verdict_label})`,
+      `Address Basis: ${addressBasis(p).headline || addressBasis(p).label}`,
+      `Register Snapshot Checked: ${p.register_snapshot_date ? fmtDate(p.register_snapshot_date) : "None"}`,
+      p.evidence_sha256 ? `Evidence Archive SHA-256: ${p.evidence_sha256}` : null,
+      `Public Record URL: ${window.location.href}`,
+    ].filter(Boolean).join("\n");
+    copyText(lines, "Officer case summary copied to clipboard.");
+  };
+  window.__openHeldBackFromSearch = (id) => {
+    openHeldBack(id);
+  };
+  window.__jumpToCouncils = () => {
+    switchView("councils");
+  };
+  window.__resetAllFilters = () => {
+    const btn = document.getElementById("btn-reset-filters");
+    if (btn) btn.click();
   };
   window.__openCorrectionModal = (id) => {
     const p = (state.data.properties || []).find((x) => x.listing_id === id);
@@ -3544,10 +3830,13 @@
     const slice = registerView.shown.slice(start, start + REGISTER_PAGE);
     const keep = registerView.keep;
     const dateCols = new Set([t.columns.indexOf("issued"), t.columns.indexOf("expires")]);
+    const noMatchMsg = q
+      ? `No licences match “${esc(q)}” in ${esc(registerView.district === "other" ? "entries with no postcode" : registerView.district)}. Try switching postcode district above or clearing the search.`
+      : "No licences match.";
     document.getElementById("register-body").innerHTML = slice.map((row) => `<tr>${keep.map((ci) => {
       const v = row[ci];
       return `<td>${v == null || v === "" ? "" : esc(dateCols.has(ci) ? fmtDate(v) : String(v))}</td>`;
-    }).join("")}</tr>`).join("") || `<tr><td colspan="${keep.length}">No licences match.</td></tr>`;
+    }).join("")}</tr>`).join("") || `<tr><td colspan="${keep.length}">${noMatchMsg}</td></tr>`;
     document.getElementById("register-count").textContent =
       `${n.toLocaleString("en-GB")} of ${t.rows.length.toLocaleString("en-GB")} licences in ${registerView.district === "other" ? "entries with no postcode" : registerView.district}${n ? ` · showing ${(start + 1).toLocaleString("en-GB")}–${(start + slice.length).toLocaleString("en-GB")}` : ""}`;
     document.getElementById("register-page").textContent = `Page ${registerView.page + 1} of ${pages.toLocaleString("en-GB")}`;
@@ -3647,17 +3936,98 @@
   document.querySelectorAll(".tier-pill").forEach((pill) => {
     pill.addEventListener("click", () => {
       setActiveTier(pill.dataset.tier);
+      updateUrlParams(state.selectedId, state.selectedAgent);
       renderPropertiesView();
     });
   });
 
-  document.getElementById("input-search").addEventListener("input", (e) => { state.search = e.target.value; renderPropertiesView(); });
-  document.getElementById("select-council").addEventListener("change", (e) => { state.council = e.target.value; renderPropertiesView(); });
-  document.getElementById("select-rule").addEventListener("change", (e) => { state.rule = e.target.value; renderPropertiesView(); });
-  document.getElementById("select-sort").addEventListener("change", (e) => { state.sortBy = e.target.value; renderPropertiesView(); });
-  document.getElementById("chk-sv-only").addEventListener("change", (e) => { state.svOnly = e.target.checked; renderPropertiesView(); });
-  document.getElementById("chk-sv-checked").addEventListener("change", (e) => { state.svCheckedOnly = e.target.checked; renderPropertiesView(); });
+  let searchDebounceTimer = null;
+  document.getElementById("input-search").addEventListener("input", (e) => {
+    state.search = e.target.value;
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(() => {
+      updateUrlParams(state.selectedId, state.selectedAgent);
+      renderPropertiesView();
+    }, 150);
+  });
+  document.getElementById("select-council").addEventListener("change", (e) => { state.council = e.target.value; updateUrlParams(state.selectedId, state.selectedAgent); renderPropertiesView(); });
+  document.getElementById("select-rule").addEventListener("change", (e) => { state.rule = e.target.value; updateUrlParams(state.selectedId, state.selectedAgent); renderPropertiesView(); });
+  document.getElementById("select-sort").addEventListener("change", (e) => { state.sortBy = e.target.value; updateUrlParams(state.selectedId, state.selectedAgent); renderPropertiesView(); });
+  document.getElementById("chk-sv-only").addEventListener("change", (e) => { state.svOnly = e.target.checked; updateUrlParams(state.selectedId, state.selectedAgent); renderPropertiesView(); });
+  document.getElementById("chk-sv-checked").addEventListener("change", (e) => { state.svCheckedOnly = e.target.checked; updateUrlParams(state.selectedId, state.selectedAgent); renderPropertiesView(); });
   document.getElementById("chk-saved-only").addEventListener("change", (e) => { state.savedOnly = e.target.checked; renderPropertiesView(); });
+
+  const councilSearchEl = document.getElementById("input-council-search");
+  if (councilSearchEl) {
+    councilSearchEl.addEventListener("input", (e) => { state.councilSearch = e.target.value; renderRegistersList(); });
+  }
+  const councilSortEl = document.getElementById("select-council-sort");
+  if (councilSortEl) {
+    councilSortEl.addEventListener("change", (e) => { state.councilSort = e.target.value; renderRegistersList(); });
+  }
+
+  const toggleListBtn = document.getElementById("btn-toggle-list");
+  if (toggleListBtn) {
+    toggleListBtn.addEventListener("click", () => {
+      const ws = document.getElementById("view-properties");
+      const collapsed = ws.classList.toggle("list-collapsed");
+      toggleListBtn.setAttribute("aria-pressed", collapsed ? "true" : "false");
+      toggleListBtn.textContent = collapsed ? "Show list ›" : "‹ Hide list";
+      setTimeout(() => map.invalidateSize(), 60);
+    });
+  }
+  const tabletBackdrop = document.getElementById("tablet-dossier-backdrop");
+  if (tabletBackdrop) tabletBackdrop.addEventListener("click", window.__closeTabletDossier);
+
+  const mobileMenuBtn = document.getElementById("btn-mobile-menu");
+  const navActionsMenu = document.getElementById("nav-actions-menu");
+  if (mobileMenuBtn && navActionsMenu) {
+    mobileMenuBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const open = navActionsMenu.classList.toggle("open");
+      mobileMenuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+    navActionsMenu.addEventListener("click", () => {
+      navActionsMenu.classList.remove("open");
+      mobileMenuBtn.setAttribute("aria-expanded", "false");
+    });
+    document.addEventListener("click", (e) => {
+      if (!navActionsMenu.contains(e.target) && e.target !== mobileMenuBtn) {
+        navActionsMenu.classList.remove("open");
+        mobileMenuBtn.setAttribute("aria-expanded", "false");
+      }
+    });
+  }
+
+  const toggleFiltersBtn = document.getElementById("btn-toggle-filters");
+  const filtersBoxEl = document.getElementById("filters-box");
+  if (toggleFiltersBtn && filtersBoxEl) {
+    toggleFiltersBtn.addEventListener("click", () => {
+      const open = filtersBoxEl.classList.toggle("filters-open");
+      toggleFiltersBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+  }
+
+  const jumpAuditsBtn = document.getElementById("btn-jump-audits");
+  if (jumpAuditsBtn) {
+    jumpAuditsBtn.addEventListener("click", () => {
+      switchView("about");
+      setTimeout(() => {
+        const el = document.getElementById("audit-cards");
+        if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+    });
+  }
+  const jumpCouncilsBtn = document.getElementById("btn-jump-councils");
+  if (jumpCouncilsBtn) jumpCouncilsBtn.addEventListener("click", () => switchView("councils"));
+
+  const lightboxGlowToggle = document.getElementById("lightbox-glow-toggle");
+  if (lightboxGlowToggle) {
+    lightboxGlowToggle.addEventListener("change", (e) => {
+      const cmpEl = document.getElementById("lightbox-compare");
+      if (cmpEl) cmpEl.classList.toggle("sv-glow-off", !e.target.checked);
+    });
+  }
 
   document.getElementById("btn-reset-filters").addEventListener("click", () => {
     state.search = "";
@@ -3675,6 +4045,7 @@
     document.getElementById("chk-sv-only").checked = false;
     document.getElementById("chk-sv-checked").checked = false;
     document.getElementById("chk-saved-only").checked = false;
+    updateUrlParams(state.selectedId, state.selectedAgent);
     renderPropertiesView();
   });
 
@@ -3716,6 +4087,7 @@
       });
 
       renderFreshnessPill();
+      renderContextTrustStrip();
       renderTierCounts();
       populateSelects();
       populateMethodSection();
@@ -3727,6 +4099,44 @@
       const params = new URLSearchParams(window.location.search);
       const qListing = params.get("listing");
       const qLandlord = params.get("landlord");
+      const qTier = params.get("tier");
+      const qCouncil = params.get("council");
+      const qRule = params.get("rule");
+      const qSort = params.get("sort");
+      const qSv = params.get("sv");
+      const qSvChecked = params.get("svChecked");
+      const qSearch = params.get("q");
+
+      if (qTier && ["ALL", "likely_illegal", "high_priority", "flagged"].includes(qTier)) {
+        setActiveTier(qTier);
+      }
+      if (qCouncil) {
+        state.council = qCouncil;
+        const cSel = document.getElementById("select-council");
+        if (cSel && Array.from(cSel.options).some((o) => o.value === qCouncil)) cSel.value = qCouncil;
+      }
+      if (qRule) {
+        state.rule = qRule;
+        const rSel = document.getElementById("select-rule");
+        if (rSel && Array.from(rSel.options).some((o) => o.value === qRule)) rSel.value = qRule;
+      }
+      if (qSort) {
+        state.sortBy = qSort;
+        const sSel = document.getElementById("select-sort");
+        if (sSel && Array.from(sSel.options).some((o) => o.value === qSort)) sSel.value = qSort;
+      }
+      if (qSv === "1") {
+        state.svOnly = true;
+        document.getElementById("chk-sv-only").checked = true;
+      }
+      if (qSvChecked === "1") {
+        state.svCheckedOnly = true;
+        document.getElementById("chk-sv-checked").checked = true;
+      }
+      if (qSearch) {
+        state.search = qSearch;
+        document.getElementById("input-search").value = qSearch;
+      }
 
       let matched = null;
       if (qListing) {
