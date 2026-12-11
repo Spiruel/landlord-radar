@@ -470,3 +470,34 @@ def test_register_staleness_backtest_runs_and_summarises():
     summ = public_summary({"register_staleness_backtest": res})
     card = next(c for c in summ["cards"] if c["id"] == "register_staleness_backtest")
     assert "register-age" in card["title"].lower() and len(card["bars"]) == 2
+
+
+def test_scheme_expiry_accepts_verified_lapse_only_after_end(tmp_path):
+    from landlord_radar.licensing import load_designations
+
+    schemes_yaml = tmp_path / "schemes.yaml"
+    schemes_yaml.write_text(
+        """
+- council: TestLapsed
+  scheme: additional
+  start: "2021-01-01"
+  end: "2026-11-01"
+  lapse_verified: "2026-11-05"
+- council: TestCheckedTooEarly
+  scheme: additional
+  start: "2021-01-01"
+  end: "2026-11-01"
+  lapse_verified: "2026-10-01"
+""",
+        encoding="utf-8",
+    )
+    expiry = scheme_expiry_check(schemes_yaml, today=dt.date(2026, 12, 6))
+    assert [r["council"] for r in expiry["lapsed_verified"]] == ["TestLapsed"]
+    assert [r["council"] for r in expiry["expired"]] == ["TestCheckedTooEarly"]
+    assert not expiry["ok"]
+
+    schemes_yaml.write_text(schemes_yaml.read_text().split("- council: TestCheckedTooEarly")[0], encoding="utf-8")
+    assert scheme_expiry_check(schemes_yaml, today=dt.date(2026, 12, 6))["ok"]
+    # The designation still stops applying after its end date.
+    (d,) = load_designations(schemes_yaml)
+    assert d.in_force_on(dt.date(2026, 10, 1)) and not d.in_force_on(dt.date(2026, 11, 2))

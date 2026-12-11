@@ -1443,7 +1443,10 @@ def scheme_expiry_check(schemes_path: Path, today: dt.date | None = None, *, war
     ref_day = today or dt.date.today()
     expiring: list[dict[str, Any]] = []
     expired: list[dict[str, Any]] = []
+    lapsed: list[dict[str, Any]] = []
     for d in load_designations(schemes_path):
+        if d.end is None:
+            continue
         days_left = (d.end - ref_day).days
         rec = {
             "council": d.council,
@@ -1451,11 +1454,20 @@ def scheme_expiry_check(schemes_path: Path, today: dt.date | None = None, *, war
             "end": d.end.isoformat(),
             "days_remaining": days_left,
         }
-        if days_left < 0:
+        if days_left < 0 and d.lapse_verified is not None and d.lapse_verified >= d.end:
+            # Confirmed ended without renewal; in_force_on already stops it applying.
+            lapsed.append({**rec, "lapse_verified": d.lapse_verified.isoformat()})
+        elif days_left < 0:
             expired.append(rec)
         elif days_left <= warn_days:
             expiring.append(rec)
-    return {"checked_on": ref_day.isoformat(), "expired": expired, "expiring_soon": expiring, "ok": not expired}
+    return {
+        "checked_on": ref_day.isoformat(),
+        "expired": expired,
+        "expiring_soon": expiring,
+        "lapsed_verified": lapsed,
+        "ok": not expired,
+    }
 
 
 def public_summary(
@@ -1890,18 +1902,21 @@ def public_summary(
              "pass" if (not bad_rpq and not bad_luv) else "fail", gate=True)
 
     se = report.get("scheme_expiry") or {}
-    if se.get("expired") or se.get("expiring_soon"):
+    if se.get("expired") or se.get("expiring_soon") or se.get("lapsed_verified"):
         se_items = [
             {"label": f"{r['council']} ({r['scheme']}): EXPIRED {r['end']}", "hits": 1, "n": 1, "ok": False, "tested": True, "display_only": True}
             for r in se.get("expired", [])
         ] + [
             {"label": f"{r['council']} ({r['scheme']}): expires {r['end']} ({r['days_remaining']}d remaining)", "hits": 0, "n": 1, "ok": True, "tested": True, "display_only": True}
             for r in se.get("expiring_soon", [])
+        ] + [
+            {"label": f"{r['council']} ({r['scheme']}): ended {r['end']}, no renewal (checked {r['lapse_verified']})", "hits": 0, "n": 1, "ok": True, "tested": True, "display_only": True}
+            for r in se.get("lapsed_verified", [])
         ]
         card(G3, "scheme_expiry", "Council licensing scheme expiry",
              "Are any local Additional or Selective schemes expired or expiring within 14 days?",
              "Local Housing Act 2004 designations expire after at most 5 years unless renewed.",
-             f"{len(se.get('expired', []))} expired, {len(se.get('expiring_soon', []))} expiring within 14 days.",
+             f"{len(se.get('expired', []))} expired, {len(se.get('expiring_soon', []))} expiring within 14 days, {len(se.get('lapsed_verified', []))} confirmed ended.",
              "Review schemes.yaml before relying on additional or selective flags after end dates.",
              "fail" if se.get("expired") else "watch", gate=True, items=se_items)
 

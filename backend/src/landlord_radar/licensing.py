@@ -53,6 +53,10 @@ class Designation:
     # Polygons as ((outer_ring, *hole_rings), ...), each ring a tuple of
     # (lng, lat) in WGS84 - see load_boundary.
     boundary: tuple[tuple[tuple[tuple[float, float], ...], ...], ...] = ()
+    # Date someone checked the council's own pages and confirmed the scheme
+    # ended without renewal. Only quiets the expiry audit; in_force_on still
+    # stops the designation applying after `end`.
+    lapse_verified: dt.date | None = None
 
     def in_force_on(self, when: dt.date) -> bool:
         if when < self.start:
@@ -191,6 +195,9 @@ def load_designations(path: str | Path) -> list[Designation]:
                 wards=tuple(row.get("wards", ())),
                 notes=row.get("notes", ""),
                 boundary=boundary,
+                lapse_verified=(
+                    dt.date.fromisoformat(str(row["lapse_verified"])) if row.get("lapse_verified") else None
+                ),
             )
         )
     return out

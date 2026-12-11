@@ -122,6 +122,7 @@
   scheme: additional
   start: "2021-12-09"
   end: "2026-12-08"
+  lapse_verified: "2026-12-11"
   min_occupants: 3
   min_households: 2
   postcode_outward: ["SW2", "SW4", "SW8", "SW9", "SW16", "SE5", "SE11", "SE24", "SE27"]
@@ -139,6 +140,10 @@
     renewal is not automatic - re-verify this entry against
     lambeth.gov.uk before trusting any additional-licensing flag generated
     after that date; do not assume renewal. Researched 2026-09-07.
+    LAPSED: checked 2026-12-11 - lambeth.gov.uk says the scheme expires
+    8 December 2026 and is no longer taking applications; no renewal
+    designation found. Kept so adverts seen before the end date are still
+    judged under it; in_force_on stops it applying after.
 
 # --- Nottingham and Liverpool, researched 2026-11-17 -------------------------
 # These use `boundary` (a polygon file under data/boundaries/, fetched by
