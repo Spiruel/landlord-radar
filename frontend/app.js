@@ -1034,7 +1034,6 @@
             items: [
               ["Repeat Landlords tab", "Find anonymised landlord aliases linked to 2+ leads and trace them on the map."],
               ["Council Registers tab", "See every indexed council HMO register, its live snapshot age, and national coverage weighted by expected HMOs across 318 authorities."],
-              ["Right of reply & corrections", "Landlords, agents, or officers can report a valid licence reference or correction from any property view."],
             ],
           }
         : {
@@ -1049,7 +1048,6 @@
             items: [
               ["Council Registers tab", "See every indexed council HMO register, its live snapshot age, and national coverage weighted by expected HMOs across 318 authorities."],
               ["About tab", "See the scale and cost of unlicensed HMOs, guidance for councils, and the screening checks behind every lead."],
-              ["Right of reply & corrections", "Landlords, agents, or officers can report a valid licence reference or correction from any property view."],
             ],
           },
     ];
@@ -1146,7 +1144,6 @@
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       closeModal("modal-lightbox");
-      closeModal("modal-report");
       closeModal("modal-scatter");
       closeModal("modal-register");
       closeTutorial(false);
@@ -2703,10 +2700,6 @@
           <div style="font-size:0.75rem;color:var(--text-2);">ID: <code>${esc(p.listing_id)}</code> · Alias: <strong>${esc(p.agent_name)}</strong> · Coords: ${p.lat}, ${p.lng} · Pin accuracy: ±${p.uncertainty_radius_m || "?"}m${p.evidence_sha256 ? ` · Archive SHA-256: <code title="${esc(p.evidence_sha256)}">${esc(String(p.evidence_sha256).slice(0, 12))}</code> <button type="button" class="btn btn-xs btn-copy-inline" onclick="window.__copyText(${jsArg(p.evidence_sha256)}, 'Full SHA-256 hash copied.')">Copy hash</button>${p.evidence_archived_at ? ` (archived ${esc(fmtDate(p.evidence_archived_at))})` : ""}` : ""}</div>
         </div>
       </details>
-
-      <div class="correction-row">
-        <button type="button" class="btn btn-xs" onclick="window.__openCorrectionModal(${jsArg(p.listing_id)})">Report a correction</button>
-      </div>
     `;
     const svDetails = panel.querySelector(".sv-section-card");
     if (svDetails) svDetails.addEventListener("toggle", syncSvRay);
@@ -3612,36 +3605,6 @@
     updateUrlParams(state.selectedId, state.selectedAgent);
     renderPropertiesView();
   };
-  window.__openCorrectionModal = (id) => {
-    const p = (state.data.properties || []).find((x) => x.listing_id === id);
-    if (!p) return;
-    const issueTitle = `Right of Reply / Licence Update — ${p.listing_id} (${p.council})`;
-    const body = [
-      "Hello Landlord Radar maintainers,",
-      "",
-      "I am the landlord, managing agent, or council officer for this listing and wish to provide a licence reference or correction:",
-      `- Listing ID: ${p.listing_id}`,
-      `- Advertised Street / Area: ${p.determined_address || p.address} (${p.council})`,
-      `- Public Alias: ${p.agent_name}`,
-      p.evidence_sha256 ? `- Evidence SHA-256: ${p.evidence_sha256}` : null,
-      "",
-      "Details / Licence Reference / Reason for Correction:",
-      "[Please include council licence reference number, issue date, exemption reference, or clarify why an HMO licence is not required (e.g. single family / resident landlord + <=2 lodgers / pending duly made application ref).]",
-    ].filter((line) => line !== null).join("\n");
-    document.getElementById("report-title").textContent = "Report a Licence or Correction";
-    const noteEl = document.getElementById("report-modal-note");
-    if (noteEl) noteEl.textContent = "Send us a valid council licence number, exemption reference, or correction so we can verify and update this record.";
-    const copyBtn = document.getElementById("btn-copy-report");
-    copyBtn.textContent = "Copy Correction Text";
-    copyBtn.dataset.mode = "correction";
-    const emailBtn = document.getElementById("btn-email-report");
-    emailBtn.textContent = "Submit via GitHub Issue ↗";
-    emailBtn.setAttribute("target", "_blank");
-    emailBtn.setAttribute("rel", "noopener");
-    emailBtn.href = `https://github.com/Spiruel/landlord-radar/issues/new?title=${encodeURIComponent(issueTitle)}&body=${encodeURIComponent(body)}`;
-    document.getElementById("report-textarea").value = body;
-    openModal("modal-report");
-  };
 
   // ---- Probability scatter: Right house (p_identity) against Rule breached (p_breach) ----
   // The two stay separate axes (CLAUDE.md invariant 1); the faint curves only mark where
@@ -4110,17 +4073,9 @@
   document.getElementById("input-landlord-search").addEventListener("input", renderLandlordsView);
   document.getElementById("chk-multi-council").addEventListener("change", renderLandlordsView);
 
-  document.getElementById("btn-close-report").addEventListener("click", () => closeModal("modal-report"));
-  document.getElementById("modal-report").addEventListener("click", (e) => {
-    if (e.target === e.currentTarget) closeModal("modal-report");
-  });
   document.getElementById("btn-close-lightbox").addEventListener("click", () => closeModal("modal-lightbox"));
   document.getElementById("modal-lightbox").addEventListener("click", (e) => {
     if (e.target === e.currentTarget) closeModal("modal-lightbox");
-  });
-  document.getElementById("btn-copy-report").addEventListener("click", () => {
-    const txt = document.getElementById("report-textarea").value;
-    copyText(txt, "Correction text copied to clipboard.");
   });
   document.getElementById("btn-dismiss-banner").addEventListener("click", () => document.getElementById("deep-link-banner").classList.add("hidden"));
 

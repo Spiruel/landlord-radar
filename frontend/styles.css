@@ -1184,17 +1184,6 @@ html[data-theme="dark"] .btn.primary {
   margin-bottom: 10px;
 }
 
-#report-textarea {
-  width: 100%;
-  background: var(--bg-subtle);
-  color: var(--text-0);
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  padding: 10px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.75rem;
-}
-
 .modal-actions {
   display: flex;
   gap: 8px;
@@ -2481,17 +2470,6 @@ html[data-theme="dark"] .btn.primary {
 .about-toc a:hover {
   border-color: var(--accent);
   color: var(--accent);
-}
-.correction-row {
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  font-size: 0.80rem;
-  color: var(--text-2);
 }
 
 /* 4-State Search Status Card */
