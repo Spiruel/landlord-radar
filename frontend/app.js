@@ -2886,6 +2886,13 @@
           : i.display_only
             ? `<li class="${i.ok ? "ok" : "bad"}"><span>${i.ok ? "✓" : "✗"}</span> ${esc(i.label)}</li>`
             : `<li class="${i.ok ? "ok" : "bad"}"><span>${i.ok ? "✓" : "✗"}</span> ${esc(i.label)} <em>${i.hits} of ${Number(i.n).toLocaleString("en-GB")}</em></li>`).join("")}</ul>` : "";
+        // Card text with several lines (one short sentence each) is shown as bullets.
+        const lines = (txt, cls) => {
+          const ls = String(txt || "").split("\n").filter(Boolean);
+          return ls.length > 1
+            ? `<ul class="aud-lines ${cls}">${ls.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`
+            : `<p class="${cls}">${esc(ls[0] || "")}</p>`;
+        };
         const groups = [];
         (s.cards || []).forEach((c) => {
           let g = groups.find((x) => x.name === c.group);
@@ -2909,8 +2916,10 @@
                 <span class="aud-chips">${c.gate ? '<span class="chip stale">Stops publishing</span>' : ""}<span class="chip ${cls}">${st}</span></span>
               </div>
               ${bars(c.bars || [])}${items(c.items || [])}
-              <p class="sg-test-result"><strong>Found:</strong> ${esc(resTxt)}</p>
-              <details class="aud-how"><summary>How it's tested</summary><p class="sg-test-how">${esc(c.how)}</p><p class="sg-test-how"><strong>Rule:</strong> ${esc(c.rule)}</p></details>
+              ${resTxt.includes("\n")
+                ? `<div class="sg-test-result"><strong>Found:</strong>${lines(resTxt, "sg-test-result")}</div>`
+                : `<p class="sg-test-result"><strong>Found:</strong> ${esc(resTxt)}</p>`}
+              <details class="aud-how"><summary>How it's tested</summary>${lines(c.how, "sg-test-how")}<p class="sg-test-how"><strong>Rule:</strong> ${esc(c.rule)}</p></details>
             </div>`;
           }).join("")}</div>`).join("");
       })

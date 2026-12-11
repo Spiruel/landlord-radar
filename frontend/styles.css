@@ -2062,6 +2062,8 @@ html[data-theme="dark"] .btn.primary {
 .register-count { margin: 4px 0; }
 
 .aud-intro p { margin: 0 0 8px; font-size: 0.82rem; line-height: 1.5; color: var(--text-1); }
+.aud-lines { margin: 4px 0 0; padding-left: 1.1em; display: flex; flex-direction: column; gap: 3px; }
+.aud-lines li { margin: 0; }
 .aud-group { margin: 14px 0 4px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-2); }
 .aud-chips { display: inline-flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 .aud-q { margin: 0; font-size: 0.8rem; font-weight: 600; color: var(--text-0); }

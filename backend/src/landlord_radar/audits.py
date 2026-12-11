@@ -1651,6 +1651,13 @@ def public_summary(
              bars=scope_bars)
 
     # --- Group 2: confounders and placebos -----------------------------------------
+    # Prose here is itemised: one short sentence per line, shown as bullets on the site.
+    def _lines(*parts):
+        return "\n".join(p for p in parts if p)
+
+    def _r(x, nd):
+        return "n/a" if x is None else f"{x:.{nd}f}"
+
     rs = report.get("register_signal_placebo") or {}
     if rs.get("groups"):
         lg, sm = rs["groups"].get("large_lets"), rs["groups"].get("small_lets_1_2_bed")
@@ -1661,22 +1668,22 @@ def public_summary(
         if sm:
             bars += [_bar("1–2 bed lets: real register", sm["observed"], "accent"),
                      _bar("1–2 bed lets: shuffled register", sm["placebo_mean"], "muted")]
-        card(G2, "register_signal", "Shuffled-register placebo",
-             "Does our copy of the register actually know where HMOs are?",
-             "Each advert's street is checked for an HMO licence. Then each advert is given a random street of "
-             "the same size in the same postcode district instead, 200 times over. If the register were noise, "
-             "the real streets would do no better than the random ones.",
-             (f"Large lets sit on a street with an HMO licence {_pct(lg['observed'])} of the time, against "
-              f"{_pct(lg['placebo_mean'])} for random streets ({lg['lift']}× chance)"
-              + (f"; for 1–2 bed lets it is {sm['lift']}×, so the register points at large shared homes "
-                 "specifically." if sm else ".")) if lg else "Not enough adverts.",
+        card(G2, "register_signal", "Random streets test",
+             "Does our copy of the register really show where shared houses are?",
+             _lines("We check if each advert's street has an HMO licence.",
+                    "Then we swap in a random street of the same size in the same area. We do this 200 times.",
+                    "If the register were just noise, real streets would do no better than random ones."),
+             _lines(f"Large lets are on a licensed street {_pct(lg['observed'])} of the time.",
+                    f"Random streets: {_pct(lg['placebo_mean'])}. That is {lg['lift']:.1f}× chance.",
+                    (f"For 1–2 bed lets it is {sm['lift']:.1f}× chance. So the register points to large shared "
+                     "homes, not homes in general.") if sm else "") if lg else "Not enough adverts.",
              "Publishing stops if large lets do no better than chance, or no better than small lets.",
              "pass" if rs.get("ok") else "fail", gate=True, bars=bars)
     lp = ((report.get("landlord_placebo") or {}).get("name_council") or {})
     if lp:
         bars, lines = [], []
         names = {"none": "Shuffled anywhere", "council": "Within council",
-                 "district_x_size": "Within district and size", "street_x_size": "Within street and size"}
+                 "district_x_size": "Within area and size", "street_x_size": "Within street and size"}
         for sname, lab in names.items():
             r = lp.get(f"flagged|{sname}")
             if r:
@@ -1687,50 +1694,49 @@ def public_summary(
             bars = [_bar("Observed", 1.0, "accent", f"{obs:.0f} pairs")] + [
                 _bar(lab, (m / obs) if obs else 0, "muted", f"{m:.0f}") for lab, _o, m, _p in lines]
         cal = report.get("landlord_test_calibration") or {}
-        cal_txt = ""
+        cal_lines = []
         c_co, c_st = (cal.get("council") or {}), (cal.get("street_x_size") or {})
         if c_co.get("share_p_below_005") is not None:
-            cal_txt = (" To check the test itself, it was run on 100 sets of made-up flags that ignore the landlord. "
-                       f"Comparing within councils it raised a false alarm {_pct(c_co['share_p_below_005'], 0)} of the "
-                       "time; a fair test does so about 5%.")
+            cal_lines += ["We also tested the test, on 100 sets of made-up flags that ignore the landlord.",
+                          f"Within councils it gave a false alarm {_pct(c_co['share_p_below_005'], 0)} of the time. "
+                          "A fair test does this about 5% of the time."]
             if c_st.get("share_p_below_005") is not None:
-                cal_txt += (f" Comparing within street and size it did so {_pct(c_st['share_p_below_005'], 0)} of the "
-                            "time: that strict version is cautious, so it could miss a weak landlord effect.")
-        verdict = ""
+                cal_lines.append(f"Within street and size it did so {_pct(c_st['share_p_below_005'], 0)} of the time. "
+                                 "That strict version is cautious, so it could miss a weak landlord effect.")
+        verdict = []
         if lines:
             strict = {k: lp.get(f"flagged|{k}") for k in ("district_x_size", "street_x_size")}
             pw = {k: ((v or {}).get("power") or {}) for k, v in strict.items()}
-            verdict = (f"Landlords have {obs:.0f} pairs of flagged homes. Shuffling flags anywhere gives "
-                       f"{lines[0][2]:.0f}")
+            verdict.append(f"Landlords have {obs:.0f} pairs of flagged homes.")
+            verdict.append(f"Shuffled anywhere: {lines[0][2]:.0f} pairs.")
             for lab, _o, m, pv in lines[1:]:
-                verdict += f"; {lab.lower()} {m:.0f} (p = {pv})"
-            verdict += ". "
+                verdict.append(f"{lab}: {m:.0f} pairs (p = {pv}).")
             ds, ss = strict["district_x_size"], strict["street_x_size"]
             ds_p = ds["stats"]["flagged_pairs"]["p_upper"] if ds else None
             ss_p = ss["stats"]["flagged_pairs"]["p_upper"] if ss else None
             if ss and not pw["street_x_size"].get("powered", True):
-                verdict += (f"The street-and-size shuffle can't tell us anything: only "
-                            f"{_pct(pw['street_x_size'].get('share_flagged_in_mixed_strata'), 0)} of flagged homes "
-                            "share a street and size with another landlord's home, so there is almost nothing to "
-                            "swap. ")
+                verdict.append(f"The street-and-size shuffle tells us nothing. Only "
+                               f"{_pct(pw['street_x_size'].get('share_flagged_in_mixed_strata'), 0)} of flagged homes "
+                               "share a street and size with another landlord's home, so there is little to swap.")
                 if ds_p is not None and ds_p < 0.05 and pw["district_x_size"].get("powered", True):
-                    verdict += ("Within district and size the clustering is still more than chance, so a landlord "
-                                "effect is possible but not shown: it could also be the streets landlords work in. ")
+                    verdict.append("Within area and size the pattern is still more than chance. So a landlord "
+                                   "effect is possible but not proven. It could also be the streets landlords work in.")
                 else:
-                    verdict += "Within district and size it is no more than chance. "
+                    verdict.append("Within area and size it is no more than chance.")
             elif ss_p is not None and ss_p < 0.05:
-                verdict += "It survives even the street-and-size shuffle, which points at the landlords themselves. "
+                verdict.append("It survives even the street-and-size shuffle. That points to the landlords themselves.")
             elif ss_p is not None:
-                verdict += "It disappears under the street-and-size shuffle: it is about the streets, not the landlords. "
-            verdict += ("Either way the site doesn't rank landlords as worse than each other, and a landlord's other "
-                        "homes never raise a finding.")
+                verdict.append("It goes away under the street-and-size shuffle. So it is about the streets, not the landlords.")
+            verdict.append("Either way, the site does not rank landlords. A landlord's other homes never raise a finding.")
         card(G2, "landlord_placebo", "Is it the landlord, or the street?",
-             "When one landlord has several flagged homes, is that about the landlord?",
-             "Flags are shuffled between homes, keeping each landlord's set of homes fixed, first anywhere and then "
-             "only between homes that share a council, a district and size, or a street and size. If a landlord "
-             "effect is real it survives the strictest shuffle; if it is about the area (a patchy register, a "
-             "street with no licences) it disappears.",
-             verdict + cal_txt, "Reported, not a limit: read before claiming anything about landlords.",
+             "When one landlord has several flagged homes, is that down to the landlord?",
+             _lines("We shuffle the flags between homes. Each landlord keeps the same homes.",
+                    "First we shuffle anywhere. Then only between homes in the same council, the same area and "
+                    "size, or the same street and size.",
+                    "A real landlord effect would survive the strictest shuffle.",
+                    "If it is about the area, such as a patchy register, it goes away."),
+             _lines(*verdict, *cal_lines) or "Not enough data.",
+             "Reported, not a limit. Read it before claiming anything about landlords.",
              "watch", bars=bars)
     lag = report.get("register_lag_confounder") or {}
     if lag.get("by_lag"):
@@ -1738,17 +1744,18 @@ def public_summary(
         lag_rows = lag.get("by_lag_within_council") or lag["by_lag"]
         rows = sorted(lag_rows, key=lambda r: order.index(r["lag_band"]) if r["lag_band"] in order else 9)
         tr = lag.get("trend") or {}
+        trend_txt = f"p = {_r(tr.get('p_upper'), 2)}"
         card(G2, "register_lag", "Licences granted since our copy",
-             "Are we flagging homes whose licence is simply newer than our copy of the register?",
-             "A licence granted after our copy was taken isn't in it. If that mattered, large lets advertised "
-             "long after the copy would more often be on a street with no licence in our copy. That raw signal "
-             "(adjusted within each council to remove council-level differences) is compared by how "
-             "long after the copy the advert was seen.",
-             (f"Within each council it rises no more than chance would (trend {tr.get('corr_lag_with_strong', 'n/a')}, "
-              f"p = {tr.get('p_upper', 'n/a')}). Bars show the council-adjusted rate across time bands." if lag.get("ok", True) else
-              f"It rises with the gap (trend {tr.get('corr_lag_with_strong', 'n/a')}, p = {tr.get('p_upper', 'n/a')}): "
-              "newer licences are likely being missed, so the oldest copies need refreshing.")
-             + f" All claims for a council pause once its copy is over {REGISTER_MAX_AGE_DAYS} days old.",
+             "Are we flagging homes whose licence is just newer than our copy of the register?",
+             _lines("A licence granted after we copied the register is not in our copy.",
+                    "If that mattered, adverts seen long after the copy would more often be on a street with no licence.",
+                    "We compare this rate by how long after the copy the advert was seen.",
+                    "We adjust for differences between councils."),
+             _lines(*((f"Within each council, it rises no more than chance would ({trend_txt}).",
+                       "The bars show the rate over time, adjusted for council.") if lag.get("ok", True) else
+                      (f"It rises as the gap grows ({trend_txt}).",
+                       "So newer licences are likely being missed. The oldest copies need refreshing.")),
+                    f"All claims for a council pause once its copy is over {REGISTER_MAX_AGE_DAYS} days old."),
              "Reported, not a limit.", "pass" if lag.get("ok", True) else "watch",
              bars=[_bar(f"{r['lag_band'][:1].upper()}{r['lag_band'][1:]} (n={r['n']:,})",
                         r.get("adjusted_rate", r.get("rate")), "accent",
@@ -1757,34 +1764,37 @@ def public_summary(
     if rsb.get("horizons"):
         hs = rsb["horizons"]
         parts = [
-            f"at {h['months']} months, {_pct(h['observed_still_unlicensed'], 1)} actually stayed unlicensed vs {_pct(h['predicted_still_unlicensed'], 1)} predicted"
+            f"After {h['months']} months, {_pct(h['observed_still_unlicensed'], 1)} stayed unlicensed. "
+            f"We predicted {_pct(h['predicted_still_unlicensed'], 1)}."
             for h in hs
         ]
         new_shares = [h["share_grants_on_new_streets"] for h in hs if h.get("share_grants_on_new_streets") is not None]
         new_share_txt = (
-            f" Across those windows, only {_pct(new_shares[-1], 0)} of logged licences fell on previously unlicensed streets "
-            "(many logged dates are renewals of already-licensed homes), which makes the formula conservative on average."
+            f"Only {_pct(new_shares[-1], 0)} of logged licences were on streets with no licence before. "
+            "Many are renewals. So on average the formula is cautious."
             if new_shares else ""
         )
         worsts = [h["worst_optimistic"] for h in hs if h.get("worst_optimistic")]
         worst = min(worsts, key=lambda w: w["diff_obs_minus_pred"], default=None)
         worst_txt = (
-            f" However, in {worst['council']} it was optimistic ({_pct(worst['observed_still_unlicensed'], 0)} actual vs "
-            f"{_pct(worst['predicted_still_unlicensed'], 0)} predicted, n={worst['n']})."
+            f"But in {worst['council']} it was too hopeful: {_pct(worst['observed_still_unlicensed'], 0)} actual, "
+            f"against {_pct(worst['predicted_still_unlicensed'], 0)} predicted (n={worst['n']})."
             if worst and worst["diff_obs_minus_pred"] < -0.05 else ""
         )
         bars_rsb = []
         for h in hs:
             bars_rsb.append(_bar(f"{h['months']}m actual", h["observed_still_unlicensed"], "accent"))
             bars_rsb.append(_bar(f"{h['months']}m model", h["predicted_still_unlicensed"], "muted"))
-        card(G2, "register_staleness_backtest", "Register-age discount backtest",
-             "Does our register-age formula accurately predict whether a home stays unlicensed?",
-             "Across councils with dated licences, the last 2, 4, and 6 months of grants before the copy's effective date "
-             "are held out. Large lets on streets with no licence at cutoff are checked to see how many still stayed unlicensed "
-             "by the effective date, versus what exp(-h x months) predicted. Pending applications never appear on registers.",
-             f"Across {hs[-1]['n_adverts']:,} large lets checked: " + "; ".join(parts) + "." + new_share_txt + worst_txt
-             + " So this discount is an approximate safeguard, not a verified probability.",
-             "Reported; watch if any council falls more than 5 points below model prediction.",
+        card(G2, "register_staleness_backtest", "Checking the register-age discount",
+             "Does our register-age formula predict well whether a home stays unlicensed?",
+             _lines("We take councils whose licences have dates.",
+                    "We hide the last 2, 4 and 6 months of licences before each copy's date.",
+                    "Then we check how many large lets on unlicensed streets stayed unlicensed.",
+                    "We compare that with what our formula, exp(−h × months), predicted.",
+                    "Pending applications never show on registers."),
+             _lines(f"We checked {hs[-1]['n_adverts']:,} large lets.", *parts, new_share_txt, worst_txt,
+                    "So this discount is a rough safeguard, not a proven probability."),
+             "Reported. We watch it if any council falls more than 5 points below the prediction.",
              "watch" if rsb.get("any_optimistic_council") else "pass", bars=bars_rsb)
     cc = report.get("completeness_confounder") or {}
     if cc.get("councils"):
@@ -1799,17 +1809,19 @@ def public_summary(
                 pub_low = sum((r.get("published") or 0) for r in rows)
         worst = max(cc["councils"], key=lambda r: r["strong_rate"])
         card(G2, "completeness", "Patchy registers",
-             "Do councils whose register copy is missing licences get flagged more?",
-             "Each copy is measured against the council's own count of licensed HMOs and against gaps in its "
-             "licence issue dates. Strong \"no licence\" rates on large lets are compared across councils by "
-             "how complete their copy is.",
-             f"Before calibration, yes, in places: {worst['council']} ({_pct(worst['completeness'], 0)} complete) "
-             f"has a {_pct(worst['strong_rate'])} strong rate. Calibration scales each finding by the chance that a "
-             "home missing from a copy that complete is really unlicensed (with about "
-             f"{NATIONAL_UNLICENSED_SHARE:.0%} of licensable HMOs unlicensed nationally, a copy holding 60% of "
-             f"licences leaves about {p_unlicensed_given_not_found(0.6):.0%}), so {pub_low} of the alerts published come from councils whose copy is under 60% "
-             f"complete. Rank correlation across councils: {cc.get('spearman', 'n/a')}.",
-             "Reported, not a limit; a strong negative link (below −0.6) would be flagged.",
+             "Do councils with gaps in our register copy get flagged more?",
+             _lines("We measure each copy against the council's own count of licensed HMOs.",
+                    "We also look for gaps in licence issue dates.",
+                    "Then we compare strong \"no licence\" rates on large lets by how complete each copy is."),
+             _lines(f"Before adjusting, yes in places. {worst['council']} ({_pct(worst['completeness'], 0)} complete) "
+                    f"has a {_pct(worst['strong_rate'])} strong rate.",
+                    "We then scale each finding by the chance that a home missing from that copy is really unlicensed.",
+                    f"About {NATIONAL_UNLICENSED_SHARE:.0%} of licensable HMOs are unlicensed nationally. So with a copy "
+                    f"holding 60% of licences, a missing home is unlicensed about "
+                    f"{p_unlicensed_given_not_found(0.6):.0%} of the time.",
+                    f"{pub_low} published alerts come from councils whose copy is under 60% complete.",
+                    f"Rank correlation across councils: {cc.get('spearman', 'n/a')}."),
+             "Reported, not a limit. A strong negative link (below −0.6) would be flagged.",
              "pass" if cc.get("ok", True) else "watch", bars=bars)
     fr = report.get("fairness_by_rent") or {}
     if fr.get("by_quintile"):
@@ -1818,34 +1830,37 @@ def public_summary(
         lo, hi = min(r["flagged"] for r in q), max(r["flagged"] for r in q)
         tr = fr.get("trend_flagged") or {}
         cov = [r["street_in_epc"] for r in q]
+        cheaper_more = ((tr.get("p_two_sided") or 1) < 0.01 and q[0]["flagged"] > q[-1]["flagged"]
+                        and max(cov) - min(cov) < 0.05)
         card(G2, "rent", "Cheaper lets",
-             "Are cheaper lets flagged more, because of the data rather than the homes?",
-             "Within each council and size, lets are split into fifths by rent. Flag rates are compared, along "
-             "with how often each fifth's street is in the EPC address data (worse data could mean worse "
-             "judgements for cheaper homes).",
-             f"Flag rates run from {_pct(lo)} to {_pct(hi)} across the fifths (trend p = {tr.get('p_two_sided', 'n/a')}),"
-             f" and {_pct(min(cov), 0)}–{_pct(max(cov), 0)} of each fifth's streets are in the address data."
-             + (" Cheaper lets are flagged more. The address data is just as good for them, so it isn't poorer "
-                "data; the likeliest reason is that a cheaper let of a given size is more often let room by room, "
-                "which is what needs a licence. That explanation is not yet tested."
-                if (tr.get("p_two_sided") or 1) < 0.01 and q[0]["flagged"] > q[-1]["flagged"]
-                and max(cov) - min(cov) < 0.05 else ""),
+             "Are cheaper lets flagged more because of poor data rather than the homes?",
+             _lines("Within each council and size, we split lets into fifths by rent.",
+                    "We compare flag rates across the fifths.",
+                    "We also check how often each fifth's street is in the address data. "
+                    "Worse data could mean worse calls for cheaper homes."),
+             _lines(f"Flag rates run from {_pct(lo)} to {_pct(hi)} across the fifths (trend p = {tr.get('p_two_sided', 'n/a')}).",
+                    f"{_pct(min(cov), 0)}–{_pct(max(cov), 0)} of each fifth's streets are in the address data.",
+                    *(("Cheaper lets are flagged more. The address data is just as good for them, so poor data is "
+                       "not the cause.",
+                       "The likely reason is that cheaper lets of a given size are more often let by the room, "
+                       "which needs a licence. We have not tested this yet.") if cheaper_more else ())),
              "Reported, not a limit.", "pass" if (tr.get("p_two_sided") or 1) >= 0.01 else "watch",
              bars=[_bar(labs.get(r["rent_quintile"], str(r["rent_quintile"])), r["flagged"]) for r in q])
     rl = report.get("register_loss_stress") or {}
     if rl.get("by_rate"):
         r10 = next((r for r in rl["by_rate"] if abs(r["drop_rate"] - 0.1) < 1e-9), rl["by_rate"][0])
         card(G2, "register_loss", "If the register missed a licence",
-             "What happens to a licensed home that's missing from our copy of the register?",
-             f"For {rl['n_houses']:,} licensed homes, their own licence is deleted from our copy (one at a time, "
-             "then with a share of other licences missing too) and the home is checked again as an advert would "
-             "describe it.",
-             (f"With only its own licence missing, {_pct((rl.get('only_own_missing') or {}).get('rate'))} would "
-              "be called unlicensed; with 10% of other licences missing too, "
-              if rl.get("only_own_missing") else "")
-             + f"{_pct(r10['false_strong_given_own_missing'])} of them would then be called unlicensed (the rest are "
-             "saved by other licences on the street or by abstaining). This is why findings are scaled down by "
-             "each copy's completeness, and why every alert says to check the live register.",
+             "What happens to a licensed home that is missing from our register copy?",
+             _lines(f"We take {rl['n_houses']:,} licensed homes and delete each one's licence from our copy.",
+                    "We do this one at a time, then with some other licences missing too.",
+                    "Then we check each home again, as an advert would describe it."),
+             _lines((f"With only its own licence missing, {_pct((rl.get('only_own_missing') or {}).get('rate'))} "
+                     "would be called unlicensed.") if rl.get("only_own_missing") else "",
+                    f"With {_pct(r10['drop_rate'], 0)} of other licences missing too, "
+                    f"{_pct(r10['false_strong_given_own_missing'])} would be called unlicensed.",
+                    "The rest are saved by other licences on the street, or we hold back.",
+                    "This is why findings are scaled down by how complete each copy is.",
+                    "It is also why every alert says to check the live register."),
              "Reported, not a limit.", "watch",
              bars=[_bar(f"{_pct(r['drop_rate'], 0)} of licences missing", r["false_strong_given_own_missing"], "priority")
                    for r in rl["by_rate"]])
@@ -1867,17 +1882,20 @@ def public_summary(
         pow_num = cls.get("unlicensed_numbered") or {}
         pow_st = cls.get("unlicensed_street_only") or {}
         sep = placebo_report.get("separation_auc") or {}
-        card(G2, "end_to_end_placebos", "End-to-end innocent adverts",
-             "If we send innocent adverts through the full pipeline, do any get published?",
-             "Synthetic adverts written like OpenRent listings (licensed HMOs by street or door number, whole "
-             "sharers, selective lets, family homes, live-in landlords, Band C homes on Band F/G streets, "
-             "multi-room ads from one licensed HMO, 1–2 bed flats, and uncovered councils) are run through "
-             "ingest, triage, calibration, and public sanitisation alongside true unlicensed positive controls.",
-             f"{n_pub_placebo} accusations published across {n_placebo_total:,} innocent adverts. "
-             f"Positive-control detection: {_pct(pow_num.get('licence_finding_rate'), 0)} numbered, "
-             f"{_pct(pow_st.get('licence_finding_rate'), 0)} street-only (AUC: numbered {sep.get('numbered', 'n/a')}, "
-             f"street-only {sep.get('street_only', 'n/a')}).",
-             "Publishing stops if any placebo is published/accused, >2% of named licensed doors miss their licence, or power falls below threshold (50% numbered / 45% street-only).",
+        card(G2, "end_to_end_placebos", "Innocent adverts, start to finish",
+             "If we send innocent adverts through the whole system, do any get published?",
+             _lines("We write fake adverts in the style of OpenRent listings. All of them are innocent.",
+                    "They include licensed shared houses (by street or door number), selective lets, family homes, "
+                    "live-in landlords, 1–2 bed flats, and councils we don't cover.",
+                    "They go through every step, up to what the public sees.",
+                    "We also send truly unlicensed adverts, to check we still catch real cases."),
+             _lines(f"{n_pub_placebo} accusations published across {n_placebo_total:,} innocent adverts.",
+                    f"Real cases caught: {_pct(pow_num.get('licence_finding_rate'), 0)} with a door number, "
+                    f"{_pct(pow_st.get('licence_finding_rate'), 0)} with only a street.",
+                    f"How well it tells innocent from guilty (AUC, where 1 is perfect): "
+                    f"{_r(sep.get('numbered'), 2)} with a door number, {_r(sep.get('street_only'), 2)} with only a street."),
+             "Publishing stops if any innocent advert is published or accused. It also stops if over 2% of named "
+             "licensed homes miss their licence, or if we catch under 50% of numbered or 45% of street-only real cases.",
              "pass" if placebo_report.get("ok") else "fail", gate=True, items=items_pl)
 
     # --- Group 3: hard limits ------------------------------------------------------
