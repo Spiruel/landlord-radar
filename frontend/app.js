@@ -2705,7 +2705,6 @@
       </details>
 
       <div class="correction-row">
-        <span>Have a valid licence reference or correction?</span>
         <button type="button" class="btn btn-xs" onclick="window.__openCorrectionModal(${jsArg(p.listing_id)})">Report a correction</button>
       </div>
     `;
