@@ -22,7 +22,7 @@
 #   PI_HOST   - default raspberrypi.local
 #   PI_USER   - default pi
 #   PI_DIR    - remote path for the repo, default ~/landlord-radar
-#   SCRAPER_ARGS - args passed to main.py by `run`, default "--mode incremental --tier high_confidence --max-runtime-min 340"
+#   SCRAPER_ARGS - args passed to main.py by `run`, default "--mode incremental --tier active --max-runtime-min 340"
 #   REGISTER_COUNCILS - councils for `registers`, default
 #                       "nottingham camden leicester sheffield bathnes"
 #                       (choices: see scripts/acquire_council_registers.py).
@@ -46,7 +46,7 @@ SSH_OPTS=(-o ConnectTimeout=10)
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRAPER_DIR="openrent_hmo_scraper"
-SCRAPER_ARGS="${SCRAPER_ARGS:---mode incremental --tier high_confidence --max-runtime-min 340}"
+SCRAPER_ARGS="${SCRAPER_ARGS:---mode incremental --tier active --max-runtime-min 340}"
 PIDFILE="${SCRAPER_DIR}/scraper.pid"
 LOGFILE="${SCRAPER_DIR}/scraper.log"
 
@@ -220,11 +220,11 @@ cmd_cron() {
   echo "Setting up @reboot, 6-hourly high-confidence incremental, and weekly active full cron jobs on the Pi..."
   check_reachable
   ssh "${SSH_OPTS[@]}" "$PI_TARGET" "bash -lc '
-    CRON_REBOOT=\"@reboot sleep 20 && /usr/bin/flock -n ${PI_DIR}/${SCRAPER_DIR}/scraper.lock bash -lc \\\"export PATH=\\\\\\\"\\\$HOME/.local/bin:\\\$PATH\\\\\\\"; cd ${PI_DIR}/${SCRAPER_DIR} && exec env PYTHONUNBUFFERED=1 uv run main.py --mode incremental --tier high_confidence --max-runtime-min 340 > ${LOGFILE##*/} 2>&1\\\"\"
-    CRON_INC=\"0 */6 * * * /usr/bin/flock -n ${PI_DIR}/${SCRAPER_DIR}/scraper.lock bash -lc \\\"export PATH=\\\\\\\"\\\$HOME/.local/bin:\\\$PATH\\\\\\\"; cd ${PI_DIR}/${SCRAPER_DIR} && exec env PYTHONUNBUFFERED=1 uv run main.py --mode incremental --tier high_confidence --max-runtime-min 340 > ${LOGFILE##*/} 2>&1\\\"\"
+    CRON_REBOOT=\"@reboot sleep 20 && /usr/bin/flock -n ${PI_DIR}/${SCRAPER_DIR}/scraper.lock bash -lc \\\"export PATH=\\\\\\\"\\\$HOME/.local/bin:\\\$PATH\\\\\\\"; cd ${PI_DIR}/${SCRAPER_DIR} && exec env PYTHONUNBUFFERED=1 uv run main.py --mode incremental --tier active --max-runtime-min 340 > ${LOGFILE##*/} 2>&1\\\"\"
+    CRON_INC=\"0 */6 * * * /usr/bin/flock -n ${PI_DIR}/${SCRAPER_DIR}/scraper.lock bash -lc \\\"export PATH=\\\\\\\"\\\$HOME/.local/bin:\\\$PATH\\\\\\\"; cd ${PI_DIR}/${SCRAPER_DIR} && exec env PYTHONUNBUFFERED=1 uv run main.py --mode incremental --tier active --max-runtime-min 340 > ${LOGFILE##*/} 2>&1\\\"\"
     CRON_FULL=\"0 2 * * 0 /usr/bin/flock -n ${PI_DIR}/${SCRAPER_DIR}/scraper.lock bash -lc \\\"export PATH=\\\\\\\"\\\$HOME/.local/bin:\\\$PATH\\\\\\\"; cd ${PI_DIR}/${SCRAPER_DIR} && exec env PYTHONUNBUFFERED=1 uv run main.py --mode full --tier active > ${LOGFILE##*/} 2>&1\\\"\"
     (crontab -l 2>/dev/null | grep -v \"openrent_hmo_scraper\"; echo \"\$CRON_REBOOT\"; echo \"\$CRON_INC\"; echo \"\$CRON_FULL\") | crontab -
-    echo \"Cron jobs installed (@reboot + 6-hourly high_confidence incremental + Sunday 02:00 active full).\"
+    echo \"Cron jobs installed (@reboot + 6-hourly active incremental + Sunday 02:00 active full).\"
     echo \"Current crontab:\"
     crontab -l
   '"
