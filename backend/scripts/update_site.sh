@@ -15,6 +15,7 @@
 #   2. run_openrent_pipeline.py             load listings and registers into data/landlord_radar.duckdb
 #      fit_register_staleness.py            each council's export lag and grant rate (register_staleness)
 #      fit_identity.py                      how often each kind of finding names the right house (identity_fit)
+#      hash_advert_photos.py                photo fingerprints, so one home advertised twice is published once
 #   3. run_vision_batch.py --all-flagged --street-sweep
 #                                           Street View on every flagged property not yet checked
 #                                           (alerts first, then the held-back ones marked "pending"); ends by rebuilding
@@ -115,6 +116,11 @@ uv run python scripts/fit_identity.py &
 pid_id=$!
 wait "$pid_stale"
 wait "$pid_id"
+# Photo fingerprints for adverts sharing a street with another advertiser, so the export
+# below publishes one home advertised twice only once (street_identity.duplicate_homes).
+# A fetch failure only leaves those adverts unmerged until the next run.
+uv run python scripts/hash_advert_photos.py \
+  || echo "warning: hash_advert_photos.py failed; duplicate adverts may be published twice" >&2
 step_done
 
 if [ "$VISION" = 1 ]; then
