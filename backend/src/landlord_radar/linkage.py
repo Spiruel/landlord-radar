@@ -311,9 +311,11 @@ class AddressIndex:
         if not addr.street_key:
             return []
         ids = list(self._by_street.get((addr.postcode_outward, addr.street_key), []))
-        if ids:
+        if ids or addr.postcode_outward:
+            # A district is known: a street of the same name elsewhere is a different
+            # street (Edgehill Road LE4 is not Edgehill Road CR4, 14 Dec 2026).
             return ids
-        # Fall back to street name alone when the listing has no postcode.
+        # Fall back to street name alone only when the listing has no postcode.
         for (_ow, street), keys in self._by_street.items():
             if street == addr.street_key:
                 ids.extend(keys)

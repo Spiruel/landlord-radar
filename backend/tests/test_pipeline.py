@@ -127,6 +127,23 @@ def test_address_index_known_street_keys_is_postcode_agnostic():
     assert "sharston" not in idx.known_street_keys
 
 
+def test_same_named_street_in_another_district_is_not_this_street():
+    """Edgehill Road LE4 (Leicester) has no licences; Edgehill Road CR4 (Mitcham) has
+    some. The Leicester advert must not see Mitcham's licences (14 Dec 2026: loading
+    Merton's register dropped a Leicester alert this way). Only an advert with no
+    postcode at all may fall back to the street name alone."""
+    idx = LicenceIndex()
+    idx.add("M130", normalise_address("130 Edgehill Road, Mitcham, CR4 2HW"))
+    leicester = normalise_address("Edgehill Road, LE4")
+    assert idx.street_records(leicester) == []
+    assert idx.on_street(leicester) == []
+    ev = absence_posterior(leicester, idx, street_known=True)
+    assert ev.licences_on_street == 0 and not ev.is_street_level_only
+    no_postcode = normalise_address("Edgehill Road")
+    assert no_postcode.postcode_outward is None
+    assert idx.street_records(no_postcode) == ["M130"]
+
+
 def test_same_address_different_formatting_matches():
     """Measured cost of comma-less input: the locality token contaminates the
     street key, dropping street agreement from EXACT to NEAR and the posterior
