@@ -91,3 +91,16 @@ registers:
   council: Barnet
   snapshot_date: '2026-10-21'
   wdtk_source: https://open.barnet.gov.uk/dataset/29r12/hmo-register
+- path: merton_manual_2026-01-08.csv
+  council: Merton
+  snapshot_date: '2026-01-08'
+  wdtk_source: 'WDTK reply 2026-02-11 (HMO Register January 2026 all Licences): https://www.whatdotheyknow.com/request_event/19643544'
+- path: hounslow_manual_2026-06-23.csv
+  council: Hounslow
+  snapshot_date: '2026-06-23'
+  wdtk_source: 'WDTK FOI-853258138 reply 2026-07-02: https://www.whatdotheyknow.com/request_event/20289403'
+- path: rochdale_manual_2026-12-02.csv
+  council: Rochdale
+  snapshot_date: '2026-12-02'
+  wdtk_source: Rochdale public HMO register PDF, last updated 2026-12-02 (parsed to
+    CSV)
