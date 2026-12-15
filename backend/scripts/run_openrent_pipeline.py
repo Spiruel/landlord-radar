@@ -359,7 +359,11 @@ def main() -> None:
     except FileNotFoundError as e:
         console.print(f"[red]{e}[/red]")
         sys.exit(1)
-    console.print(f"Loaded {len(listings)} listing(s) from {args.openrent_db.name}")
+    # One advert can sit under several web addresses (OpenRent changes the address when
+    # the headline is edited), so count both.
+    n_adverts = len({l.listing_id for l in listings})
+    console.print(f"Loaded {len(listings):,} web address(es), {n_adverts:,} advert(s), "
+                  f"from {args.openrent_db.name}")
     # Double-check each advert's street against its map pin (address_checks): repair a
     # misspelt street to the real one near the pin, and record how far the pin is from
     # the named street so a street-wide claim needs the two to agree.
