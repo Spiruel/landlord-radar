@@ -174,6 +174,24 @@
     return s.toLowerCase();
   }
 
+  // Aliases are hyphenated ("posh-editor"); let "posh editor" find them too.
+  function foldSearch(text) {
+    return String(text || "").toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ");
+  }
+  function matchesSearch(hay, q) {
+    return foldSearch(hay).includes(foldSearch(q));
+  }
+  function hasAlias(name) {
+    return Boolean(name) && name !== "Unattributed Agent";
+  }
+  // A landlord alias as a button: clicking it lists every lead under that alias.
+  function aliasChip(name) {
+    if (!hasAlias(name)) return "";
+    const n = (state.portfolioCounts || {})[name] || 0;
+    const count = n > 1 ? ` <span class="alias-count">${n} leads</span>` : "";
+    return `<button type="button" class="alias-chip" title="Anonymous landlord alias. Click to show every lead under it." onclick="event.stopPropagation();window.__searchAlias(${jsArg(name)})"><span class="alias-label">Landlord</span> ${esc(name)}${count}</button>`;
+  }
+
   function evidenceStrengthLabel(p) {
     const tier = p.verdict_tier || "high_priority";
     if (tier === "likely_illegal") return "High-Confidence Lead";
@@ -1218,8 +1236,8 @@
       if (!ignoreSv && state.svCheckedOnly && !svWasCompared(p)) return false;
       if (q) {
         const svAddr = p.sv_refutation_fixed ? "" : ((p.sv_verification && p.sv_verification.sv_reverse_address) || "");
-        const hay = `${p.address} ${p.determined_address || ""} ${p.full_postcode || ""} ${p.determined_postcode || ""} ${svAddr} ${p.agent_name} ${p.council} ${p.listing_id}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        const hay = `${p.address} ${p.determined_address || ""} ${p.full_postcode || ""} ${p.determined_postcode || ""} ${svAddr} ${p.agent_name} ${p.council} ${p.listing_id}`;
+        if (!matchesSearch(hay, q)) return false;
       }
       return true;
     });
@@ -1354,7 +1372,7 @@
 
     // State 2: Check held-back (flagged, not published as alerts)
     const heldMatches = (state.data.held_back || []).filter((h) =>
-      `${h.address} ${h.council} ${h.postcode_outward} ${h.agent_name} ${h.listing_id}`.toLowerCase().includes(q)
+      matchesSearch(`${h.address} ${h.council} ${h.postcode_outward} ${h.agent_name} ${h.listing_id}`, q)
     );
     if (heldMatches.length) {
       const first = heldMatches[0];
@@ -1438,7 +1456,7 @@
       if (!ignoreSv && state.svOnly && !isSvConfirmed(h)) return false;
       if (!ignoreSv && state.svCheckedOnly && !svCheckRan(h)) return false;
       if (state.rule !== "ALL" && !(h.findings || []).includes(state.rule)) return false;
-      if (q && !`${h.address} ${h.council} ${h.postcode_outward} ${h.agent_name} ${h.listing_id}`.toLowerCase().includes(q)) return false;
+      if (q && !matchesSearch(`${h.address} ${h.council} ${h.postcode_outward} ${h.agent_name} ${h.listing_id}`, q)) return false;
       return true;
     }).sort((a, b) => {
       if (state.sortBy === "sv_first") {
@@ -1525,7 +1543,7 @@
           <span><strong>${h.rent_pcm ? "£" + Math.round(h.rent_pcm) + "/mo" : "Rent N/A"}</strong></span>
           <span>${h.bedrooms ? h.bedrooms + " beds" : "Room let"}</span>
           ${hasScore ? `<span>Est. breach: <strong>${pct(h.p_calibrated)}</strong></span>` : ""}
-          <span>Landlord: <strong>${esc(h.agent_name || "")}</strong></span>
+          ${aliasChip(h.agent_name)}
           ${safeHUrl ? `<a href="${esc(safeHUrl)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">OpenRent ↗</a>` : ""}
         </div>
         <div class="chips-row">${findingChips(h)}</div>
@@ -1630,7 +1648,7 @@
       <div class="dossier-header">
         <div>
           <h2>${esc(h.address)}</h2>
-          <div class="dossier-subtitle">${esc(h.council || "")} · ${esc(h.postcode_outward || "")}${h.bedrooms ? ` · ${h.bedrooms} beds` : ""}${h.rent_pcm ? ` · £${Math.round(h.rent_pcm)}/mo` : ""} · Landlord <strong>${esc(h.agent_name || "")}</strong></div>
+          <div class="dossier-subtitle">${esc(h.council || "")} · ${esc(h.postcode_outward || "")}${h.bedrooms ? ` · ${h.bedrooms} beds` : ""}${h.rent_pcm ? ` · £${Math.round(h.rent_pcm)}/mo` : ""}${hasAlias(h.agent_name) ? ` · Landlord <a href="#" class="alias-link" onclick="event.preventDefault();window.__searchAlias(${jsArg(h.agent_name)})"><strong>${esc(h.agent_name)}</strong></a>` : ""}</div>
         </div>
       </div>
 
@@ -1808,6 +1826,7 @@
         <div class="card-issue-line"><strong>${esc(primaryIssueLabel)}</strong>${extraFlagCount ? ` (+${extraFlagCount})` : ""}${bedRentBits ? ` · ${esc(bedRentBits)}` : ""}</div>
         <div class="card-proof-row">
           ${primaryProofHtml}
+          ${aliasChip(p.agent_name)}
         </div>
       `;
 
@@ -2609,6 +2628,7 @@
         <div>
           <h2>${esc(dispAddr)}</h2>
           <div class="dossier-subtitle">${esc(p.council)} · Postcode <strong>${esc(fullPc || p.determined_postcode || p.postcode_outward || "N/A")}</strong> · ${p.bedrooms || "?"} beds · ${monthly ? "£" + Math.round(monthly) + "/mo" : "Rent N/A"} · <a href="${esc(openrentLink)}" target="_blank" rel="noopener">OpenRent #${esc(numId)} ↗</a></div>
+          ${hasAlias(p.agent_name) ? `<div class="dossier-alias">${aliasChip(p.agent_name)}</div>` : ""}
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0;">
           <button type="button" class="btn btn-sm dossier-close-tablet" onclick="window.__closeTabletDossier()" aria-label="Close property details">✕</button>
@@ -3498,6 +3518,14 @@
     setActiveTier("ALL");
     document.getElementById("input-search").value = name;
     switchView("properties");
+    renderPropertiesView();
+  };
+  // Search for an alias without leaving the current tab (alerts or held back)
+  window.__searchAlias = (name) => {
+    state.search = name;
+    document.getElementById("input-search").value = name;
+    switchView("properties");
+    updateUrlParams(state.selectedId, state.selectedAgent);
     renderPropertiesView();
   };
   window.__filterCouncil = (council) => {

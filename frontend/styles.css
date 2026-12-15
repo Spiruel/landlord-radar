@@ -2602,3 +2602,33 @@ html[data-theme="dark"] .btn.primary {
     width: 100%;
   }
 }
+
+/* Anonymous landlord alias: shown on every lead, click to list all leads under it */
+.alias-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--border, #cbd5e1);
+  border-radius: 999px;
+  background: var(--bg-2, #f1f5f9);
+  color: var(--text-0, #0f172a);
+  font: inherit;
+  font-size: 0.75rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  cursor: pointer;
+}
+.alias-chip:hover, .alias-chip:focus-visible { border-color: var(--text-2, #64748b); }
+.alias-chip .alias-label {
+  font-family: system-ui, sans-serif;
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-2, #64748b);
+}
+.alias-chip .alias-count {
+  font-family: system-ui, sans-serif;
+  font-weight: 600;
+  color: var(--priority, #b45309);
+}
+.dossier-alias { margin-top: 6px; }
